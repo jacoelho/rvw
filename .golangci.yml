@@ -106,6 +106,8 @@ linters:
             - $gostd
             - github.com/alecthomas/chroma/v2
             - github.com/jacoelho/rvw
+            - golang.org/x/exp/apidiff$
+            - golang.org/x/tools/go/packages$
           deny:
             - pkg: encoding/json$
               desc: use encoding/json/v2 and encoding/json/jsontext
@@ -119,6 +121,8 @@ linters:
             - "!**/*_test.go"
           allow:
             - $gostd
+            - github.com/jacoelho/rvw/internal/language$
+            - github.com/jacoelho/rvw/internal/language/go/interfaces$
             - github.com/jacoelho/rvw/internal/review$
             - github.com/jacoelho/rvw/internal/round$
             - github.com/jacoelho/rvw/internal/server$
@@ -133,6 +137,8 @@ linters:
           allow:
             - $gostd
             - github.com/jacoelho/rvw/internal/highlight$
+            - github.com/jacoelho/rvw/internal/iface$
+            - github.com/jacoelho/rvw/internal/language$
             - github.com/jacoelho/rvw/internal/review$
             - github.com/jacoelho/rvw/internal/round$
             - github.com/jacoelho/rvw/internal/source$
@@ -155,7 +161,39 @@ linters:
             - "!**/*_test.go"
           allow:
             - $gostd
+            - github.com/jacoelho/rvw/internal/iface$
             - github.com/jacoelho/rvw/internal/source$
+
+        # The interface-change capability: its vocabulary and rules, over snapshot lines.
+        iface-production:
+          list-mode: strict
+          files:
+            - "**/internal/iface/*.go"
+            - "!**/*_test.go"
+          allow:
+            - $gostd
+            - github.com/jacoelho/rvw/internal/source$
+
+        language-production:
+          list-mode: strict
+          files:
+            - "**/internal/language/*.go"
+            - "!**/*_test.go"
+          allow:
+            - $gostd
+
+        # The Go extractor reads trees through iface.Tree and type-checks with the go toolchain.
+        go-interfaces-production:
+          list-mode: strict
+          files:
+            - "**/internal/language/go/interfaces/*.go"
+            - "!**/*_test.go"
+          allow:
+            - $gostd
+            - github.com/jacoelho/rvw/internal/iface$
+            - github.com/jacoelho/rvw/internal/source$
+            - golang.org/x/exp/apidiff$
+            - golang.org/x/tools/go/packages$
 
         # Git facts come only from the git executable (AGENTS.md).
         source-production:
@@ -174,6 +212,7 @@ linters:
           allow:
             - $gostd
             - github.com/alecthomas/chroma/v2
+            - github.com/jacoelho/rvw/internal/language$
 
         worddiff-production:
           list-mode: strict
@@ -197,6 +236,7 @@ linters:
         - name: context-keys-type
         - name: dot-imports
         - name: empty-lines
+        - name: flag-parameter
         - name: error-return
         - name: error-strings
         - name: exported

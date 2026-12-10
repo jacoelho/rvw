@@ -198,10 +198,10 @@ func TestResolveCancelled(t *testing.T) {
 	repo := open(t, r.dir)
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
-	if _, err := repo.Resolve(ctx, source.Last(), quiet); !errors.Is(err, context.Canceled) {
+	if _, err := repo.Resolve(ctx, quiet, source.Last()); !errors.Is(err, context.Canceled) {
 		t.Fatalf("Resolve with a cancelled context = %v; want context.Canceled", err)
 	}
-	snap, err := repo.Resolve(t.Context(), source.Last(), quiet)
+	snap, err := repo.Resolve(t.Context(), quiet, source.Last())
 	if err != nil {
 		t.Fatalf("Resolve after a cancelled one: %v", err)
 	}

@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"syscall"
 	"testing"
@@ -325,8 +326,8 @@ func TestSignalsKeepDraft(t *testing.T) {
 	if !strings.Contains(p.stderr.String(), resumedNotice) {
 		t.Errorf("rerun did not resume the draft; stderr:\n%s", p.stderr)
 	}
-	if _, ok := logRecord(p.stderr.String(), "the seed was ignored because a draft exists"); !ok {
-		t.Errorf("rerun with --seed did not say the seed was ignored; stderr:\n%s", p.stderr)
+	if _, ok := logRecord(p.stderr.String(), "the seed's comments were ignored because a draft exists"); !ok {
+		t.Errorf("rerun with --seed did not say the seed's comments were ignored; stderr:\n%s", p.stderr)
 	}
 	s := p.session()
 	if s.Summary != "before restore" || len(s.Viewed) != 1 || s.Viewed[0] != 0 || len(s.Comments) != 1 {
@@ -369,6 +370,46 @@ func TestInvalidSeedWithDraft(t *testing.T) {
 	if resumed, s := w.inspectDraft("branch", "main"); !resumed || s.Summary != "kept" {
 		t.Errorf("the draft changed: resumed=%v summary %q", resumed, s.Summary)
 	}
+}
+
+// TestSeedStepPaths covers REQ-CMT-014 through rvw: a step path that names no changed file fails
+// a fresh run, and on a restored draft it is dropped and named on stderr.
+func TestSeedStepPaths(t *testing.T) {
+	t.Parallel()
+	w := featureWorld(t)
+	seed := w.seedFile("steps.json", `{"steps":[{"title":"Feature","files":["a.go","gone.go"]}]}`)
+	p := w.run("branch", "main", "--seed", seed)
+	if code := p.cmd.ProcessState.ExitCode(); code != 1 || !strings.Contains(p.stderr.String(), `gone.go`) {
+		t.Errorf("fresh run: exit %d, want 1 naming gone.go; stderr:\n%s", code, p.stderr)
+	}
+
+	p = w.start(procOptions{}, "branch", "main")
+	p.waitURL()
+	p.must(http.MethodPut, "/api/summary", `{"summary":"kept"}`, http.StatusNoContent)
+	p.signal(syscall.SIGINT)
+	if code := p.exitCode(); code != 130 {
+		t.Fatalf("exit %d, want 130", code)
+	}
+	p = w.start(procOptions{}, "branch", "main", "--seed", seed)
+	p.waitURL()
+	rec, ok := logRecord(p.stderr.String(), "review step and diagram node paths that name no changed file were dropped")
+	if !ok || !strings.Contains(rec["paths"], "gone.go") || strings.Contains(rec["paths"], "a.go") {
+		t.Errorf("restored run did not name gone.go alone as dropped (%v); stderr:\n%s", rec, p.stderr)
+	}
+	var s struct {
+		Steps []struct {
+			Title string `json:"title"`
+			Files []int  `json:"files"`
+		} `json:"steps"`
+	}
+	if err := json.Unmarshal(p.must(http.MethodGet, "/api/session", "", http.StatusOK), &s); err != nil {
+		t.Fatal(err)
+	}
+	if len(s.Steps) != 1 || s.Steps[0].Title != "Feature" || !slices.Equal(s.Steps[0].Files, []int{0}) {
+		t.Errorf("restored steps %+v, want Feature with a.go", s.Steps)
+	}
+	p.signal(syscall.SIGINT)
+	p.exitCode()
 }
 
 // TestCorruptDraftMovedAside checks that a saved draft that cannot be read is moved aside

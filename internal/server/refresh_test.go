@@ -15,13 +15,19 @@ import (
 	"github.com/jacoelho/rvw/internal/source"
 )
 
-// status polls GET /api/status, with check=1 when check is set.
-func (f *fixture) status(check bool) statusDTO {
+func (f *fixture) status() statusDTO {
 	f.t.Helper()
-	path := "/api/status"
-	if check {
-		path += "?check=1"
-	}
+	return f.getStatus("/api/status")
+}
+
+// checkStatus polls GET /api/status with check=1, which looks for a change first.
+func (f *fixture) checkStatus() statusDTO {
+	f.t.Helper()
+	return f.getStatus("/api/status?check=1")
+}
+
+func (f *fixture) getStatus(path string) statusDTO {
+	f.t.Helper()
 	r := f.do(http.MethodGet, path, "")
 	f.mustStatus(r, http.StatusOK, "GET "+path)
 	var st statusDTO
@@ -65,18 +71,18 @@ func TestChangeNoticeAppears(t *testing.T) {
 	repo := uncommittedRepo(t)
 	f := newFixture(t, repo, fixtureOptions{src: source.Uncommitted(), checkInterval: time.Millisecond})
 	f.serveRun()
-	if st := f.status(true); st.Changed || st.Generation != 1 {
+	if st := f.checkStatus(); st.Changed || st.Generation != 1 {
 		t.Fatalf("before any change: changed %v, generation %d; want false, 1", st.Changed, st.Generation)
 	}
 	repo.write("b.txt", "new\n")
 	time.Sleep(5 * time.Millisecond) // past the check interval
 	for k := range 3 {
-		if f.status(false).Changed {
+		if f.status().Changed {
 			t.Fatalf("poll %d without check=1 reported a change: it ran the check", k)
 		}
 	}
 	deadline := time.Now().Add(5 * time.Second)
-	for !f.status(true).Changed {
+	for !f.checkStatus().Changed {
 		if time.Now().After(deadline) {
 			t.Fatal("changed still false 5 s after an untracked file was added")
 		}
@@ -84,7 +90,7 @@ func TestChangeNoticeAppears(t *testing.T) {
 	}
 	repo.remove("b.txt")
 	time.Sleep(5 * time.Millisecond)
-	if !f.status(true).Changed {
+	if !f.checkStatus().Changed {
 		t.Error("changed went back to false after the change was undone; want it to stay reported")
 	}
 }
@@ -101,7 +107,7 @@ func TestChangeCheckFailureKeepsStatusWorking(t *testing.T) {
 		t.Fatal(err)
 	}
 	for k := range 5 {
-		if f.status(true).Changed {
+		if f.checkStatus().Changed {
 			t.Fatalf("poll %d: changed with HEAD unreadable", k)
 		}
 		time.Sleep(3 * time.Millisecond)
@@ -158,7 +164,7 @@ func TestRefreshCarriesTheDraftToANewGeneration(t *testing.T) {
 	if len(want) != 0 {
 		t.Errorf("comments missing after refresh: %v", want)
 	}
-	if st := f.status(true); st.Generation != 2 || st.Changed {
+	if st := f.checkStatus(); st.Generation != 2 || st.Changed {
 		t.Errorf("status after refresh: generation %d, changed %v; want 2, false", st.Generation, st.Changed)
 	}
 	// A later refresh to the same trees keeps the list, so a page loaded after it still shows it.

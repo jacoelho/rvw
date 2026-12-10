@@ -31,26 +31,39 @@ const (
 	KindUncommitted Kind = "uncommitted"
 )
 
+// Head says which tree a branch source reviews against its base.
+type Head uint8
+
+// The heads a branch source can review.
+const (
+	// HeadCommit is HEAD's tree.
+	HeadCommit Head = iota
+	// HeadUncommitted is the uncommitted tree: HEAD plus uncommitted changes.
+	HeadUncommitted
+)
+
 // Source is a validated review source request. Construct it with Last, Branch or Uncommitted.
 type Source struct {
-	kind        Kind
-	baseRef     string
-	uncommitted bool
+	kind    Kind
+	baseRef string
+	head    Head
 }
 
 // Last reviews HEAD against its first parent.
 func Last() Source { return Source{kind: KindLast} }
 
 // Uncommitted reviews the uncommitted tree against HEAD.
-func Uncommitted() Source { return Source{kind: KindUncommitted, uncommitted: true} }
+func Uncommitted() Source { return Source{kind: KindUncommitted, head: HeadUncommitted} }
 
-// Branch reviews HEAD, or the uncommitted tree when uncommitted is set, against the merge base of
-// baseRef and HEAD. The base ref must not be empty.
-func Branch(baseRef string, uncommitted bool) (Source, error) {
+// Branch reviews head against the merge base of baseRef and HEAD. The base ref must not be empty.
+func Branch(baseRef string, head Head) (Source, error) {
 	if baseRef == "" {
 		return Source{}, errors.New("branch needs a base ref")
 	}
-	return Source{kind: KindBranch, baseRef: baseRef, uncommitted: uncommitted}, nil
+	if head != HeadCommit && head != HeadUncommitted {
+		return Source{}, fmt.Errorf("unknown head %d", head)
+	}
+	return Source{kind: KindBranch, baseRef: baseRef, head: head}, nil
 }
 
 // Kind returns the source kind.
@@ -60,7 +73,7 @@ func (s Source) Kind() Kind { return s.kind }
 func (s Source) BaseRef() string { return s.baseRef }
 
 // IncludesUncommitted reports whether the head is the uncommitted tree.
-func (s Source) IncludesUncommitted() bool { return s.uncommitted }
+func (s Source) IncludesUncommitted() bool { return s.head == HeadUncommitted }
 
 // String describes the source for people, in messages and logs.
 func (s Source) String() string {
@@ -70,7 +83,7 @@ func (s Source) String() string {
 	case KindUncommitted:
 		return "uncommitted changes"
 	case KindBranch:
-		if s.uncommitted {
+		if s.head == HeadUncommitted {
 			return "branch " + s.baseRef + "..HEAD plus uncommitted changes"
 		}
 		return "branch " + s.baseRef + "..HEAD"
@@ -346,7 +359,7 @@ func (r *Repo) OriginHead(ctx context.Context) (string, error) {
 
 // Resolve builds the snapshot for src. progress receives what Resolve is doing while it runs.
 // err is named so the deferred cleanup below can add a failed index deletion to it.
-func (r *Repo) Resolve(ctx context.Context, src Source, progress *slog.Logger) (_ *Snapshot, err error) {
+func (r *Repo) Resolve(ctx context.Context, progress *slog.Logger, src Source) (_ *Snapshot, err error) {
 	if src.kind == "" {
 		return nil, errors.New("source not set")
 	}
@@ -361,7 +374,7 @@ func (r *Repo) Resolve(ctx context.Context, src Source, progress *slog.Logger) (
 	if snap.baseCommit, snap.baseTree, err = r.base(ctx, src, head); err != nil {
 		return nil, err
 	}
-	if src.uncommitted {
+	if src.head == HeadUncommitted {
 		progress.Info("snapshotting uncommitted changes", "how", "git add -A into a private index")
 		snap.headTree, snap.index, err = r.uncommittedTree(ctx)
 	} else {

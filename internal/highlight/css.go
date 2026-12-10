@@ -67,7 +67,7 @@ func cssStatementEnd(s string, i int) int {
 		case '{', ';', '}':
 			return i
 		case '"', '\'':
-			i = quoteEnd(s, i, c, false)
+			i = quoteEnd(s, i, c, endsAtLineBreak)
 		case '\\':
 			i = escapeEnd(s, i)
 		case '/':
@@ -121,7 +121,7 @@ func cssCommon(o *out, s string, i int) int {
 		o.tok(i, e, ClassComment)
 		return e
 	case c == '"' || c == '\'':
-		e := quoteEnd(s, i, c, false)
+		e := quoteEnd(s, i, c, endsAtLineBreak)
 		o.tok(i, e, ClassString)
 		return e
 	case isDigit(c) || c == '.' && isDigit(nextByte(s, i)):
@@ -194,7 +194,7 @@ func cssAttribute(o *out, s string, i int) int {
 		case ']':
 			return i + 1
 		case '"', '\'':
-			e := quoteEnd(s, i, c, false)
+			e := quoteEnd(s, i, c, endsAtLineBreak)
 			o.tok(i, e, ClassString)
 			i = e
 		default:

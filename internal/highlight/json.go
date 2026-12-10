@@ -14,7 +14,7 @@ func scanJSON(o *out, s string, i int) {
 		c := s[i]
 		switch {
 		case c == '"':
-			e := quoteEnd(s, i, '"', false)
+			e := quoteEnd(s, i, '"', endsAtLineBreak)
 			class := ClassString
 			if nextIs(s, e, ':') {
 				class = ClassType

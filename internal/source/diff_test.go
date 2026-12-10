@@ -159,8 +159,18 @@ func TestChangedFileClassification(t *testing.T) {
 			if !sameBlobType && (added != want.Added || deleted != want.Deleted) {
 				t.Errorf("hunks add %d delete %d lines; git numstat %+v", added, deleted, want)
 			}
-			checkSide(t, "old", d.Facts.Old, d.Old, oldData, f.OldPath != "")
-			checkSide(t, "new", d.Facts.New, d.New, newData, f.NewPath != "")
+			for _, side := range []struct {
+				name          string
+				path          string
+				facts         source.SideFacts
+				content, data []byte
+			}{{"old", f.OldPath, d.Facts.Old, d.Old, oldData}, {"new", f.NewPath, d.Facts.New, d.New, newData}} {
+				if side.path == "" {
+					checkAbsentSide(t, side.name, side.facts)
+				} else {
+					checkSide(t, side.name, side.facts, side.content, side.data)
+				}
+			}
 		})
 	}
 
@@ -191,17 +201,17 @@ func TestChangedFileClassification(t *testing.T) {
 	t.Run("submodule has no content", func(t *testing.T) {
 		t.Parallel()
 		i := fileIndex(t, snap, "sub")
-		if _, err := linesOf(t.Context(), snap, i, true, 1, 1); err == nil {
+		if _, err := linesOf(t.Context(), snap, i, source.SideNew, 1, 1); err == nil {
 			t.Error("Lines of a submodule: no error")
 		}
 	})
 
 	t.Run("absent side has no lines", func(t *testing.T) {
 		t.Parallel()
-		if _, err := linesOf(t.Context(), snap, fileIndex(t, snap, "empty.txt"), false, 1, 1); err == nil {
+		if _, err := linesOf(t.Context(), snap, fileIndex(t, snap, "empty.txt"), source.SideOld, 1, 1); err == nil {
 			t.Error("Lines of an added file's old side: no error")
 		}
-		if _, err := linesOf(t.Context(), snap, fileIndex(t, snap, "deleted.txt"), true, 1, 1); err == nil {
+		if _, err := linesOf(t.Context(), snap, fileIndex(t, snap, "deleted.txt"), source.SideNew, 1, 1); err == nil {
 			t.Error("Lines of a deleted file's new side: no error")
 		}
 	})
@@ -230,12 +240,17 @@ func sideBlob(t *testing.T, r *repo, rev, path string) []byte {
 	return r.blob(rev, path)
 }
 
-func checkSide(t *testing.T, name string, got source.SideFacts, content, data []byte, present bool) {
+func checkAbsentSide(t *testing.T, name string, got source.SideFacts) {
 	t.Helper()
-	if got.Present != present {
-		t.Errorf("%s side Present = %t, want %t", name, got.Present, present)
+	if got.Present {
+		t.Errorf("%s side Present = true, want false", name)
 	}
-	if !present {
+}
+
+func checkSide(t *testing.T, name string, got source.SideFacts, content, data []byte) {
+	t.Helper()
+	if !got.Present {
+		t.Errorf("%s side Present = false, want true", name)
 		return
 	}
 	if !bytes.Equal(content, data) || got.Size != int64(len(data)) || got.Lines != len(blobLines(data)) {
@@ -299,11 +314,11 @@ func TestLineFidelity(t *testing.T) {
 		oldN, newN := h.OldStart, h.NewStart
 		for _, l := range h.Lines {
 			if l.Op != source.OpAdd {
-				checkLine(t, snap, false, oldN, l.Text)
+				checkLine(t, snap, source.SideOld, oldN, l.Text)
 				oldN++
 			}
 			if l.Op != source.OpDelete {
-				checkLine(t, snap, true, newN, l.Text)
+				checkLine(t, snap, source.SideNew, newN, l.Text)
 				newN++
 			}
 		}
@@ -311,30 +326,30 @@ func TestLineFidelity(t *testing.T) {
 	for _, side := range []struct {
 		content []byte
 		text    string
-		new     bool
-	}{{d.Old, oldText, false}, {d.New, newText, true}} {
+		side    source.Side
+	}{{d.Old, oldText, source.SideOld}, {d.New, newText, source.SideNew}} {
 		want := blobLines([]byte(side.text))
-		got, err := linesOf(t.Context(), snap, 0, side.new, 1, len(want))
+		got, err := linesOf(t.Context(), snap, 0, side.side, 1, len(want))
 		if err != nil {
 			t.Fatal(err)
 		}
 		if !reflect.DeepEqual(got, want) {
-			t.Errorf("Lines(new=%t) = %q, want %q", side.new, got, want)
+			t.Errorf("Lines(%s) = %q, want %q", side.side, got, want)
 		}
 		if string(side.content) != side.text {
-			t.Errorf("Diff content (new=%t) = %q, want %q", side.new, side.content, side.text)
+			t.Errorf("Diff content (%s) = %q, want %q", side.side, side.content, side.text)
 		}
 	}
 }
 
-func checkLine(t *testing.T, snap *source.Snapshot, newSide bool, n int, want string) {
+func checkLine(t *testing.T, snap *source.Snapshot, side source.Side, n int, want string) {
 	t.Helper()
-	got, err := linesOf(t.Context(), snap, 0, newSide, n, n)
+	got, err := linesOf(t.Context(), snap, 0, side, n, n)
 	if err != nil {
-		t.Fatalf("Lines(new=%t, %d): %v", newSide, n, err)
+		t.Fatalf("Lines(%s, %d): %v", side, n, err)
 	}
 	if len(got) != 1 || got[0] != want {
-		t.Errorf("Lines(new=%t, %d) = %q, patch line %q", newSide, n, got, want)
+		t.Errorf("Lines(%s, %d) = %q, patch line %q", side, n, got, want)
 	}
 }
 
@@ -348,14 +363,14 @@ func TestLinesBoundsHugeLine(t *testing.T) {
 	r.commit("huge")
 	snap := resolve(t, r.dir, source.Last())
 
-	got, err := linesOf(t.Context(), snap, 0, true, 2, 2)
+	got, err := linesOf(t.Context(), snap, 0, source.SideNew, 2, 2)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if len(got) != 1 || got[0] != "x" {
 		t.Errorf("Lines(2, 2) = %q, want [\"x\"]", got)
 	}
-	got, err = linesOf(t.Context(), snap, 0, true, 1, 2)
+	got, err = linesOf(t.Context(), snap, 0, source.SideNew, 1, 2)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -366,7 +381,7 @@ func TestLinesBoundsHugeLine(t *testing.T) {
 		t.Errorf("Lines(1, 1) kept %d bytes, want a non-empty prefix of at most %d", n, source.LargeBytes)
 	}
 	// A quote keeps a few bytes but must know the whole length to state what it omitted.
-	short, err := snap.Lines(t.Context(), 0, true, []source.LineRange{{Start: 1, End: 2}}, 10)
+	short, err := snap.Lines(t.Context(), 0, source.SideNew, []source.LineRange{{Start: 1, End: 2}}, 10)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -430,11 +445,11 @@ func TestDiffOutOfRange(t *testing.T) {
 		if _, err := snap.Diff(t.Context(), i); err == nil {
 			t.Errorf("Diff(%d): no error", i)
 		}
-		if _, err := linesOf(t.Context(), snap, i, true, 1, 1); err == nil {
+		if _, err := linesOf(t.Context(), snap, i, source.SideNew, 1, 1); err == nil {
 			t.Errorf("Lines(%d): no error", i)
 		}
 	}
-	if _, err := linesOf(t.Context(), snap, 0, true, 0, 1); err == nil {
+	if _, err := linesOf(t.Context(), snap, 0, source.SideNew, 0, 1); err == nil {
 		t.Error("Lines from line 0: no error")
 	}
 }
@@ -456,7 +471,7 @@ func TestLinesStopAtEndOfFile(t *testing.T) {
 	snap := resolve(t, r.dir, source.Last())
 	for p, text := range texts {
 		want := blobLines([]byte(text))
-		got, err := linesOf(t.Context(), snap, fileIndex(t, snap, p), true, 1, len(want)+5)
+		got, err := linesOf(t.Context(), snap, fileIndex(t, snap, p), source.SideNew, 1, len(want)+5)
 		if err != nil {
 			t.Fatal(err)
 		}

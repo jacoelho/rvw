@@ -60,7 +60,7 @@ func newBenchServer(b *testing.B, base, head map[string]string, seed string) *be
 		b.Fatal(err)
 	}
 	b.Cleanup(func() { _ = repo.Close() })
-	snap, err := repo.Resolve(ctx, source.Last(), slog.New(slog.DiscardHandler))
+	snap, err := repo.Resolve(ctx, slog.New(slog.DiscardHandler), source.Last())
 	if err != nil {
 		b.Fatal(err)
 	}

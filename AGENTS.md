@@ -9,7 +9,8 @@ exits.
 It reviews exactly three sources: the last commit (`rvw last`), the commits on the current branch
 since a base ref (`rvw branch [<base-ref>]`), and uncommitted changes (`rvw uncommitted`), the last
 two combinable as `rvw branch [<base-ref>] --uncommitted`. It has exactly one output: the review result
-on stdout, as Markdown or, with `--json`, as JSON.
+on stdout, as Markdown or, with `--json`, as JSON. `rvw validate --seed <file|-> <source>` checks a seed against
+a source without starting a review; it writes nothing to stdout.
 
 Do not introduce new review sources or output modes, GitHub access, or an MCP server unless
 explicitly requested. Avoid unrelated feature expansion.

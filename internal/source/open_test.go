@@ -115,7 +115,7 @@ func TestCloseIsFinal(t *testing.T) {
 	r.commit("b")
 	logPath := shimGit(t, `*" cat-file --batch-command "*) echo x >> "$LOG";;`)
 	repo := open(t, r.dir)
-	snap, err := repo.Resolve(t.Context(), source.Last(), quiet)
+	snap, err := repo.Resolve(t.Context(), quiet, source.Last())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -130,7 +130,7 @@ func TestCloseIsFinal(t *testing.T) {
 	if _, err := snap.Diff(t.Context(), i); !errors.Is(err, source.ErrClosed) {
 		t.Errorf("Diff after Close: err = %v, want ErrClosed", err)
 	}
-	if _, err := linesOf(t.Context(), snap, i, true, 1, 2); !errors.Is(err, source.ErrClosed) {
+	if _, err := linesOf(t.Context(), snap, i, source.SideNew, 1, 2); !errors.Is(err, source.ErrClosed) {
 		t.Errorf("Lines after Close: err = %v, want ErrClosed", err)
 	}
 	if n := logLines(t, logPath); n != 1 {
@@ -146,7 +146,7 @@ func TestCloseDuringReads(t *testing.T) {
 	r.write("a.txt", numberedFile("line", 200))
 	r.commit("a")
 	repo := open(t, r.dir)
-	snap, err := repo.Resolve(t.Context(), source.Last(), quiet)
+	snap, err := repo.Resolve(t.Context(), quiet, source.Last())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -156,7 +156,7 @@ func TestCloseDuringReads(t *testing.T) {
 	for range 8 {
 		wg.Go(func() {
 			for range 20 {
-				if _, err := linesOf(t.Context(), snap, i, true, 1, 200); err != nil && !errors.Is(err, source.ErrClosed) {
+				if _, err := linesOf(t.Context(), snap, i, source.SideNew, 1, 200); err != nil && !errors.Is(err, source.ErrClosed) {
 					t.Errorf("Lines racing Close: %v", err)
 					return
 				}

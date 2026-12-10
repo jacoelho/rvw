@@ -877,7 +877,11 @@ func TestConcurrentMutations(t *testing.T) {
 				if _, err := s.CreateComment(t.Context(), id, on(t, s, line(pathA, review.New, 1+i)), id); err != nil {
 					t.Error(err)
 				}
-				if err := s.SetViewed([]int{w}, i%2 == 0); err != nil {
+				setViewed := s.ClearViewed
+				if i%2 == 0 {
+					setViewed = s.MarkViewed
+				}
+				if err := setViewed([]int{w}); err != nil {
 					t.Error(err)
 				}
 				if err := s.SetSummary(id); err != nil {
@@ -992,7 +996,7 @@ func assertEnded(t *testing.T, s *review.Session, want review.Ending) {
 		"CreateComment line": second(s.CreateComment(ctx, "after", on(t, s, line(pathA, review.New, 1)), "x")),
 		"EditComment":        second(s.EditComment("c1", versionOf(t, s, "c1"), "x")),
 		"DeleteComment":      s.DeleteComment("c1", 1),
-		"SetViewed":          s.SetViewed([]int{0}, true),
+		"MarkViewed":         s.MarkViewed([]int{0}),
 		"SetSummary":         s.SetSummary("x"),
 		"Cancel":             s.Cancel(),
 		"Finish":             second(s.Finish(ctx, func(review.Result) error { return nil })),

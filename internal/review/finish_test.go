@@ -128,7 +128,7 @@ func TestDeliveringRejectsMutations(t *testing.T) {
 		"CreateComment": second(s.CreateComment(ctx, "late", on(t, s, reviewTarget), "x")),
 		"EditComment":   second(s.EditComment("c1", versionOf(t, s, "c1"), "x")),
 		"DeleteComment": s.DeleteComment("c1", 1),
-		"SetViewed":     s.SetViewed([]int{0}, true),
+		"MarkViewed":    s.MarkViewed([]int{0}),
 		"SetSummary":    s.SetSummary("late"),
 		"Cancel":        s.Cancel(),
 		"Finish":        second(s.Finish(ctx, d.deliver)),

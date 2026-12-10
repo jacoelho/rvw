@@ -215,7 +215,7 @@ var quiet = slog.New(slog.DiscardHandler)
 
 func resolve(t *testing.T, dir string, src source.Source) *source.Snapshot {
 	t.Helper()
-	snap, err := open(t, dir).Resolve(t.Context(), src, quiet)
+	snap, err := open(t, dir).Resolve(t.Context(), quiet, src)
 	if err != nil {
 		t.Fatalf("Resolve(%s) in %s: %v", src, dir, err)
 	}
@@ -418,8 +418,8 @@ func fileIndex(t *testing.T, snap *source.Snapshot, p string) int {
 }
 
 // linesOf returns the texts of snap.Lines, keeping up to LargeBytes of each line.
-func linesOf(ctx context.Context, snap *source.Snapshot, i int, newSide bool, from, to int) ([]string, error) {
-	quotes, err := snap.Lines(ctx, i, newSide, []source.LineRange{{Start: from, End: to}}, source.LargeBytes)
+func linesOf(ctx context.Context, snap *source.Snapshot, i int, side source.Side, from, to int) ([]string, error) {
+	quotes, err := snap.Lines(ctx, i, side, []source.LineRange{{Start: from, End: to}}, source.LargeBytes)
 	if quotes == nil {
 		return nil, err
 	}
@@ -432,9 +432,9 @@ func linesOf(ctx context.Context, snap *source.Snapshot, i int, newSide bool, fr
 }
 
 // branchSource is source.Branch for a base ref the test knows is valid.
-func branchSource(tb testing.TB, baseRef string, uncommitted bool) source.Source {
+func branchSource(tb testing.TB, baseRef string, head source.Head) source.Source {
 	tb.Helper()
-	src, err := source.Branch(baseRef, uncommitted)
+	src, err := source.Branch(baseRef, head)
 	if err != nil {
 		tb.Fatal(err)
 	}

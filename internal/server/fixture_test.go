@@ -21,6 +21,7 @@ import (
 	"testing/fstest"
 	"time"
 
+	"github.com/jacoelho/rvw/internal/language"
 	"github.com/jacoelho/rvw/internal/review"
 	"github.com/jacoelho/rvw/internal/round"
 	"github.com/jacoelho/rvw/internal/server"
@@ -199,6 +200,8 @@ type fixtureOptions struct {
 	log io.Writer
 	// checkInterval is Config.CheckInterval.
 	checkInterval time.Duration
+	// extractors is Config.Extractors.
+	extractors map[language.ID]server.Extractor
 }
 
 // seedOf parses a seed document the way rvw's --seed does.
@@ -230,7 +233,7 @@ func newFixture(t *testing.T, repo *testRepo, opts fixtureOptions) *fixture {
 	if src == (source.Source{}) {
 		src = source.Last()
 	}
-	snap, err := r.Resolve(ctx, src, slog.New(slog.DiscardHandler))
+	snap, err := r.Resolve(ctx, slog.New(slog.DiscardHandler), src)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -267,7 +270,7 @@ func newFixture(t *testing.T, repo *testRepo, opts fixtureOptions) *fixture {
 		Assets:  fstest.MapFS{"index.html": {Data: []byte(indexHTML)}},
 		Session: sess, Ledger: ledger, Token: token, Deliver: f.delivered.deliver,
 		Log: slog.New(slog.NewTextHandler(logOut, nil)), FinishWait: opts.finishWait, CloseGrace: opts.closeGrace,
-		Refresh: refresher(t, r, src, sess, draftDir), CheckInterval: opts.checkInterval,
+		Refresh: refresher(t, r, src, sess, draftDir), CheckInterval: opts.checkInterval, Extractors: opts.extractors,
 	})
 	return f
 }
@@ -277,7 +280,7 @@ func newFixture(t *testing.T, repo *testRepo, opts fixtureOptions) *fixture {
 func refresher(t *testing.T, r *source.Repo, src source.Source, sess *review.Session, dir string) func(context.Context) (review.Refreshed, error) {
 	t.Helper()
 	return func(ctx context.Context) (review.Refreshed, error) {
-		snap, err := r.Resolve(ctx, src, slog.New(slog.DiscardHandler))
+		snap, err := r.Resolve(ctx, slog.New(slog.DiscardHandler), src)
 		if err != nil {
 			return review.Refreshed{}, err
 		}
@@ -462,11 +465,18 @@ type sessionDTO struct {
 	Summary  string       `json:"summary"`
 	Files    []fileDTO    `json:"files"`
 	Comments []commentDTO `json:"comments"`
+	Steps    []stepDTO    `json:"steps"`
 
 	RenameDetection  string     `json:"rename_detection"`
 	Moved            []movedDTO `json:"moved"`
 	StatusIntervalMs int64      `json:"status_interval_ms"`
 	Generation       uint64     `json:"generation"`
+}
+
+type stepDTO struct {
+	Title string `json:"title"`
+	Note  string `json:"note"`
+	Files []int  `json:"files"`
 }
 
 type movedDTO struct {

@@ -62,12 +62,12 @@ func TestResolveSources(t *testing.T) {
 		base, head string
 	}{
 		{"last", source.Last(), r.tree("HEAD^1"), r.tree("HEAD")},
-		{"branch local", branchSource(t, "main", false), forkTree, r.tree("HEAD")},
-		{"branch tag", branchSource(t, "v-main", false), forkTree, r.tree("HEAD")},
-		{"branch remote-tracking", branchSource(t, "origin/main", false), forkTree, r.tree("HEAD")},
-		{"branch commit id", branchSource(t, r.git("rev-parse", "main"), false), forkTree, r.tree("HEAD")},
-		{"branch ref starting with dash", branchSource(t, "-x", false), forkTree, r.tree("HEAD")},
-		{"branch uncommitted", branchSource(t, "main", true), forkTree, uncommitted},
+		{"branch local", branchSource(t, "main", source.HeadCommit), forkTree, r.tree("HEAD")},
+		{"branch tag", branchSource(t, "v-main", source.HeadCommit), forkTree, r.tree("HEAD")},
+		{"branch remote-tracking", branchSource(t, "origin/main", source.HeadCommit), forkTree, r.tree("HEAD")},
+		{"branch commit id", branchSource(t, r.git("rev-parse", "main"), source.HeadCommit), forkTree, r.tree("HEAD")},
+		{"branch ref starting with dash", branchSource(t, "-x", source.HeadCommit), forkTree, r.tree("HEAD")},
+		{"branch uncommitted", branchSource(t, "main", source.HeadUncommitted), forkTree, uncommitted},
 		{"uncommitted", source.Uncommitted(), r.tree("HEAD"), uncommitted},
 	}
 	for _, tc := range tests {
@@ -145,8 +145,8 @@ func TestResolveRootAndUnborn(t *testing.T) {
 		t.Parallel()
 		r := newRepo(t)
 		r.write("new.txt", "hello\n")
-		for _, src := range []source.Source{source.Last(), branchSource(t, "main", false), branchSource(t, "main", true)} {
-			_, err := open(t, r.dir).Resolve(t.Context(), src, quiet)
+		for _, src := range []source.Source{source.Last(), branchSource(t, "main", source.HeadCommit), branchSource(t, "main", source.HeadUncommitted)} {
+			_, err := open(t, r.dir).Resolve(t.Context(), quiet, src)
 			if err == nil || !strings.Contains(err.Error(), "HEAD is unborn") {
 				t.Errorf("Resolve(%s) on unborn HEAD: err = %v, want it to say HEAD is unborn", src, err)
 			}
@@ -175,16 +175,16 @@ func TestResolveUnresolvable(t *testing.T) {
 		reason string
 		src    source.Source
 	}{
-		{"--help is a ref that does not resolve", r.dir, `base ref "--help" does not resolve to a commit`, branchSource(t, "--help", false)},
-		{"unknown base ref", r.dir, `base ref "no-such-ref" does not resolve to a commit`, branchSource(t, "no-such-ref", true)},
-		{"no merge base", orphan.dir, `no merge base between "main" and HEAD`, branchSource(t, "main", false)},
+		{"--help is a ref that does not resolve", r.dir, `base ref "--help" does not resolve to a commit`, branchSource(t, "--help", source.HeadCommit)},
+		{"unknown base ref", r.dir, `base ref "no-such-ref" does not resolve to a commit`, branchSource(t, "no-such-ref", source.HeadUncommitted)},
+		{"no merge base", orphan.dir, `no merge base between "main" and HEAD`, branchSource(t, "main", source.HeadCommit)},
 		{"nothing to review", clean.dir, "nothing to review: uncommitted changes has no changes", source.Uncommitted()},
-		{"empty branch", clean.dir, "nothing to review: branch main..HEAD has no changes", branchSource(t, "main", false)},
+		{"empty branch", clean.dir, "nothing to review: branch main..HEAD has no changes", branchSource(t, "main", source.HeadCommit)},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			snap, err := open(t, tc.dir).Resolve(t.Context(), tc.src, quiet)
+			snap, err := open(t, tc.dir).Resolve(t.Context(), quiet, tc.src)
 			if err == nil || err.Error() != tc.reason {
 				t.Fatalf("Resolve(%s) = %v, %v; want error %q", tc.src, snap, err, tc.reason)
 			}
@@ -213,20 +213,20 @@ func TestOriginHeadResolves(t *testing.T) {
 		t.Parallel()
 		r := forkFixture(t)
 		setOriginHead(r, "refs/remotes/origin/main")
-		for _, unc := range []bool{false, true} {
+		for _, head := range []source.Head{source.HeadCommit, source.HeadUncommitted} {
 			repo := open(t, r.dir)
 			ref, err := repo.OriginHead(t.Context())
 			if err != nil {
 				t.Fatalf("OriginHead: %v", err)
 			}
-			snap := resolve(t, r.dir, branchSource(t, ref, unc))
-			want := resolve(t, r.dir, branchSource(t, "origin/main", unc))
+			snap := resolve(t, r.dir, branchSource(t, ref, head))
+			want := resolve(t, r.dir, branchSource(t, "origin/main", head))
 			if snap.BaseTree() != want.BaseTree() || snap.HeadTree() != want.HeadTree() {
-				t.Errorf("uncommitted=%v: trees %s..%s; want those of origin/main, %s..%s",
-					unc, snap.BaseTree(), snap.HeadTree(), want.BaseTree(), want.HeadTree())
+				t.Errorf("head %v: trees %s..%s; want those of origin/main, %s..%s",
+					head, snap.BaseTree(), snap.HeadTree(), want.BaseTree(), want.HeadTree())
 			}
 			if got := snap.Source().BaseRef(); got != "origin/main" {
-				t.Errorf("uncommitted=%v: BaseRef = %q, want origin/main", unc, got)
+				t.Errorf("head %v: BaseRef = %q, want origin/main", head, got)
 			}
 		}
 	})
@@ -256,7 +256,7 @@ func TestOriginHeadResolves(t *testing.T) {
 		if err != nil {
 			t.Fatalf("OriginHead: %v", err)
 		}
-		if snap := resolve(t, r.dir, branchSource(t, ref, false)); snap.BaseTree() != remoteBase {
+		if snap := resolve(t, r.dir, branchSource(t, ref, source.HeadCommit)); snap.BaseTree() != remoteBase {
 			t.Errorf("OriginHead = %q resolves to base %s; want the remote-tracking branch's %s", ref, snap.BaseTree(), remoteBase)
 		}
 	})
@@ -270,7 +270,7 @@ func TestOriginHeadResolves(t *testing.T) {
 		if err != nil {
 			t.Fatalf("OriginHead: %v", err)
 		}
-		_, err = repo.Resolve(t.Context(), branchSource(t, ref, false), quiet)
+		_, err = repo.Resolve(t.Context(), quiet, branchSource(t, ref, source.HeadCommit))
 		if err == nil || !strings.Contains(err.Error(), `base ref "origin/gone" does not resolve`) ||
 			strings.Contains(err.Error(), source.ErrOriginHeadUnset.Error()) {
 			t.Errorf("Resolve(%q) err = %v; want the base ref not to resolve", ref, err)
@@ -289,7 +289,7 @@ func TestOriginHeadResolves(t *testing.T) {
 		if err != nil {
 			t.Fatalf("OriginHead: %v", err)
 		}
-		_, err = repo.Resolve(t.Context(), branchSource(t, ref, false), quiet)
+		_, err = repo.Resolve(t.Context(), quiet, branchSource(t, ref, source.HeadCommit))
 		if want := "nothing to review: branch origin/main..HEAD has no changes"; err == nil || err.Error() != want {
 			t.Errorf("Resolve(%q) err = %v; want %q", ref, err, want)
 		}
@@ -307,7 +307,7 @@ func TestOriginHeadResolves(t *testing.T) {
 		if err != nil {
 			t.Fatalf("OriginHead: %v", err)
 		}
-		_, err = repo.Resolve(t.Context(), branchSource(t, ref, true), quiet)
+		_, err = repo.Resolve(t.Context(), quiet, branchSource(t, ref, source.HeadUncommitted))
 		if err == nil || !strings.Contains(err.Error(), "HEAD is unborn") {
 			t.Errorf("Resolve(%q) on unborn HEAD: err = %v, want it to say HEAD is unborn", ref, err)
 		}
@@ -341,7 +341,7 @@ func TestResolveFromLinkedWorktreeAndSubdirectory(t *testing.T) {
 		t.Parallel()
 		r := r.on(t)
 		want := r.uncommittedTree(r.dir)
-		for _, src := range []source.Source{source.Uncommitted(), branchSource(t, "main", true), source.Last()} {
+		for _, src := range []source.Source{source.Uncommitted(), branchSource(t, "main", source.HeadUncommitted), source.Last()} {
 			fromRoot := resolve(t, r.dir, src)
 			fromSub := resolve(t, r.path("sub/dir"), src)
 			if fromSub.BaseTree() != fromRoot.BaseTree() || fromSub.HeadTree() != fromRoot.HeadTree() {
@@ -371,7 +371,7 @@ func TestResolveFromLinkedWorktreeAndSubdirectory(t *testing.T) {
 			t.Fatal(err)
 		}
 		repo := open(t, wt+"/deep")
-		snap, err := repo.Resolve(t.Context(), source.Uncommitted(), quiet)
+		snap, err := repo.Resolve(t.Context(), quiet, source.Uncommitted())
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -408,7 +408,7 @@ func TestUncommittedSeesSameSizeEdit(t *testing.T) {
 	if want == r.tree("HEAD") {
 		t.Fatal("fixture: oracle tree equals HEAD")
 	}
-	snap, err := open(t, r.dir).Resolve(t.Context(), source.Uncommitted(), quiet)
+	snap, err := open(t, r.dir).Resolve(t.Context(), quiet, source.Uncommitted())
 	if err != nil {
 		t.Fatalf("Resolve(uncommitted) = %v; git status reports f.txt modified", err)
 	}

@@ -102,7 +102,7 @@ func newFixture(t *testing.T) *fixture {
 	t.Cleanup(func() { _ = repo.Close() })
 	fx := &fixture{repo: repo, dir: dir}
 	fx.last = resolve(t, repo, source.Last())
-	fx.branch = resolve(t, repo, branchSource(t, first, false))
+	fx.branch = resolve(t, repo, branchSource(t, first, source.HeadCommit))
 	fx.uncommitted = resolve(t, repo, source.Uncommitted())
 	return fx
 }
@@ -156,7 +156,7 @@ func (fx *fixture) fileIndex(t *testing.T, path string) int {
 
 func resolve(t *testing.T, repo *source.Repo, src source.Source) *source.Snapshot {
 	t.Helper()
-	snap, err := repo.Resolve(t.Context(), src, slog.New(slog.DiscardHandler))
+	snap, err := repo.Resolve(t.Context(), slog.New(slog.DiscardHandler), src)
 	if err != nil {
 		t.Fatalf("resolve %s: %v", src, err)
 	}
@@ -340,9 +340,9 @@ func withoutVersions(v review.Draft) review.Draft {
 }
 
 // branchSource is source.Branch for a base ref the test knows is valid.
-func branchSource(tb testing.TB, baseRef string, uncommitted bool) source.Source {
+func branchSource(tb testing.TB, baseRef string, head source.Head) source.Source {
 	tb.Helper()
-	src, err := source.Branch(baseRef, uncommitted)
+	src, err := source.Branch(baseRef, head)
 	if err != nil {
 		tb.Fatal(err)
 	}

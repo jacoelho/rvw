@@ -10,6 +10,7 @@ import (
 	"strings"
 	"unicode/utf8"
 
+	"github.com/jacoelho/rvw/internal/iface"
 	"github.com/jacoelho/rvw/internal/source"
 )
 
@@ -88,46 +89,120 @@ func (s *Session) Quotes(ctx context.Context, ids []string) (map[string]Quote, e
 	return out, nil
 }
 
-// quote reads the quote of each comment: out[k] is cs[k]'s. Each file side is read once, whatever
-// the number of comments on it.
+// quote reads the quote of each comment: out[k] is cs[k]'s, empty for a review or file comment.
 func (v *view) quote(ctx context.Context, cs []Comment) ([]Quote, error) {
+	var spans []quoteSpan
+	var of []int // of[j] is the comment spans[j] quotes
+	for k, c := range cs {
+		if kind := c.Target.Kind(); kind == TargetLine || kind == TargetRange {
+			spans = append(spans, quoteSpan{file: c.File, target: c.Target})
+			of = append(of, k)
+		}
+	}
+	quotes, err := v.quoteSpans(ctx, spans)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]Quote, len(cs))
+	for j, k := range of {
+		out[k] = quotes[j]
+	}
+	return out, nil
+}
+
+// quoteSpan is a line or range target of changed file file.
+type quoteSpan struct {
+	target Target
+	file   int
+}
+
+// quoteSpans reads the quote of each span: out[k] is spans[k]'s. Each file side is read once,
+// whatever the number of spans on it.
+func (v *view) quoteSpans(ctx context.Context, spans []quoteSpan) ([]Quote, error) {
 	type sideKey struct {
 		side Side
 		file int
 	}
 	type quoteGroup struct {
-		comments []int // indexes into cs
-		ranges   []source.LineRange
-		key      sideKey
+		spans  []int
+		ranges []source.LineRange
+		key    sideKey
 	}
-	out := make([]Quote, len(cs))
+	out := make([]Quote, len(spans))
 	var groups []*quoteGroup
 	byKey := map[sideKey]*quoteGroup{}
-	for k, c := range cs {
-		if kind := c.Target.Kind(); kind != TargetLine && kind != TargetRange {
-			continue
-		}
-		key := sideKey{file: c.File, side: c.Target.side}
+	for k, s := range spans {
+		key := sideKey{file: s.file, side: s.target.side}
 		g := byKey[key]
 		if g == nil {
 			g = &quoteGroup{key: key}
 			byKey[key] = g
 			groups = append(groups, g)
 		}
-		g.comments = append(g.comments, k)
-		start, end := c.Target.Lines()
+		g.spans = append(g.spans, k)
+		start, end := s.target.Lines()
 		g.ranges = append(g.ranges, QuoteRange(start, end))
 	}
 	for _, g := range groups {
-		lines, err := v.snap.Lines(ctx, g.key.file, g.key.side == New, g.ranges, QuoteKeep)
+		lines, err := v.snap.Lines(ctx, g.key.file, g.key.side, g.ranges, QuoteKeep)
 		if err != nil {
 			f := v.snap.File(g.key.file)
 			return nil, fmt.Errorf("quote %s: %w", f.Path(), err)
 		}
-		for j, k := range g.comments {
-			start, end := cs[k].Target.Lines()
+		for j, k := range g.spans {
+			start, end := spans[k].target.Lines()
 			out[k] = CutQuote(start, end, lines[j])
 		}
+	}
+	return out, nil
+}
+
+// InterfaceQuote is the code of an interface change's ranges; a side the change has no range on
+// is nil.
+type InterfaceQuote struct {
+	Old, New *Quote
+}
+
+// InterfaceQuotes returns the quotes of the interface changes at the given indexes of
+// InterfaceChanges, in that order. An index out of range is an error.
+func (s *Session) InterfaceQuotes(ctx context.Context, indexes []int) ([]InterfaceQuote, error) {
+	v := s.view()
+	var spans []quoteSpan
+	for _, i := range indexes {
+		if i < 0 || i >= len(v.iface) {
+			return nil, fmt.Errorf("interface change index %d out of range", i)
+		}
+		for _, s := range []struct {
+			r    *iface.Range
+			side Side
+		}{{v.iface[i].Old, Old}, {v.iface[i].New, New}} {
+			if s.r == nil {
+				continue
+			}
+			t, err := rangeTarget(s.r, s.side)
+			if err != nil {
+				return nil, err
+			}
+			spans = append(spans, quoteSpan{file: s.r.Marks.File, target: t})
+		}
+	}
+	quotes, err := v.quoteSpans(ctx, spans)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]InterfaceQuote, len(indexes))
+	next := 0
+	take := func(r *iface.Range) *Quote {
+		if r == nil {
+			return nil
+		}
+		q := quotes[next]
+		next++
+		return &q
+	}
+	for k, i := range indexes {
+		out[k].Old = take(v.iface[i].Old)
+		out[k].New = take(v.iface[i].New)
 	}
 	return out, nil
 }

@@ -14,15 +14,20 @@ agent ──runs──▶ cmd/rvw ─── lifecycle, signals, stdout
                   │
                   ├─ internal/source    git facts: snapshot, file list, patches, contents, gaps, content search
                   ├─ internal/review    the draft: comments, summary, viewed marks, lock, result
-                  └─ internal/server    loopback HTTP: auth, translation, bounded file work
+                  ├─ internal/iface     interface changes: vocabulary, agent entries' rules, join
+                  ├─ internal/language/go/interfaces  derives Go interface changes
+                  └─ internal/server    loopback HTTP: auth, translation, bounded file work, derivation
+                        ├─ internal/language   a path's language
                         ├─ internal/highlight  syntax spans: one linear scanner per language
                         ├─ internal/worddiff   word changes in paired lines
                         └─ web (embedded dist) ◀── browser
 ```
 
-Dependencies point one way: `cmd/rvw` → `server`, `review`, `source`, `web`; `server` → `review`, `source`,
-`highlight`, `worddiff`; `review` → `source`, for the snapshot, its file facts and quoted lines. Nothing depends on
-`server` or `cmd/rvw`. `highlight` and `worddiff` depend on nothing in the module.
+Dependencies point one way: `cmd/rvw` → `server`, `review`, `source`, `language`, `language/go/interfaces`,
+`web`; `server` → `review`, `iface`, `language`, `source`, `highlight`, `worddiff`; `review` → `iface`, `source`,
+for the snapshot, its file facts and quoted lines; `language/go/interfaces` → `iface`, `source`; `iface` → `source`;
+`highlight` → `language`. Nothing depends on `server` or `cmd/rvw`. `language` and `worddiff` depend on nothing
+in the module. `.golangci.yml`'s depguard rules enforce these edges.
 
 ## Ownership
 
@@ -31,11 +36,14 @@ Each fact has one owner. Other modules ask the owner; none recomputes its rules.
 | Owner | Owns | Does not own |
 | --- | --- | --- |
 | `internal/source` | Every Git fact, through its single `git` runner: origin/HEAD's target (`OriginHead`), the snapshot's trees, the changed-file list and renames, patches and hunks, file contents, line counts, the large-file rule, context gaps and which lines are showable, vendored directories, generated Go files, content search: its text rules (`NewSearchText`), bounds, order, pathspec batching, which files it reads (through the mode-only predicate it shares with the diff) and each match's window, split at rune starts | Anything about comments or the session |
-| `internal/review` | The draft and its one writer, `Session`: comment targets and their validation, limits, authorship, the viewed marks, the summary, the draft file and its lock, quoting and the omission note, result order and rendering in Markdown and JSON | Git, HTTP, presentation |
-| `internal/server` | The HTTP boundary: token, Host and cross-origin checks, CSP, request-shape validation, translation between wire JSON and domain types, the file-request slots, the search endpoint and its slot (it only replaces invalid UTF-8 in the match windows), the background reads of line counts, generated files and whitespace-only files, the end of the session | Business rules: it asks `review` and `source` |
+| `internal/review` | The draft and its one writer, `Session`: comment targets and their validation, seed review steps and where their paths place (strict on a fresh start, lenient on a restored draft, carried across a refresh; steps live in the session view, not the draft), seed diagrams, whose node paths follow the same placement rules and which also live in the session view, the agent's interface entries: their seed form and their placement across a refresh (`interface.go`, applying `iface`'s rules; they live in the session view and are dropped, not widened, when a range no longer holds changed lines), limits, authorship, the viewed marks, the summary, the draft file and its lock, quoting and the omission note, result order and rendering in Markdown and JSON | Git, HTTP, presentation |
+| `internal/iface` | The interface-change vocabulary (status, impact, range and its changed-line marks), the agent entries' rules (names, sides, the changed-line rule), the extraction request and result types, placing extracted changes on the snapshot, the join of derived changes with agent entries and when they disagree | Any language's code, Git, HTTP |
+| `internal/language` | A path's language (`Of`), for highlighting and for choosing an extractor | Anything a language's code means |
+| `internal/language/go/interfaces` | Which Go packages a change touches, their module roots, loading both sides offline with `go/packages`, apidiff's verdicts and the declarations they name, the `go` child processes and the temporary directory of one extraction | Which files are eligible beyond its own rules, placement, the join |
+| `internal/server` | The HTTP boundary: token, Host and cross-origin checks, CSP, request-shape validation, translation between wire JSON and domain types, the file-request slots, the search endpoint and its slot (it only replaces invalid UTF-8 in the match windows), the background reads of line counts, generated files and whitespace-only files, the interface derivation of each generation and its slot, the `Extractor` interface it consumes, the end of the session | Business rules: it asks `review`, `iface` and `source` |
 | `internal/round` | The review ledger, its store and lock, retention refs it names, round states, pre-set viewed marks, earlier comments and their statuses (see Review rounds) | Git commands, the draft, HTTP |
-| `cmd/rvw` | Arguments, defaulting an omitted base ref to origin/HEAD's target, the session's start and end, signals, opening the browser, the stdout write, reading the ledger at start and recording a delivered round | Everything above |
-| `web` | Layout and interaction. One client (`Api`) decodes every reply at the boundary; one store (`State`) holds every draft and status fact and changes only after the server saved it; one `CommentEditor` owns a comment's save rules. `State` alone says whether a comment is saved; an editor's row placement derives from it; the editor owns only the base its writes assume. The search palette owns query parsing, fuzzy file ranking and its transient query and results. The review strip (`strip.ts`) draws each file's viewed state from `State` in tree order and holds only which file is shown | Any rule the server owns: gaps, vendored or generated status, result order, quote limits, the omission note, search-text rules |
+| `cmd/rvw` | Arguments, defaulting an omitted base ref to origin/HEAD's target, `rvw validate` (resolve, `review.ValidateSeed`, a note when a draft file exists; no lock, draft, ledger or server), the session's start and end, signals, opening the browser, the stdout write, reading the ledger at start and recording a delivered round | Everything above |
+| `web` | Layout and interaction. One client (`Api`) decodes every reply at the boundary; one store (`State`) holds every draft and status fact and changes only after the server saved it; one `CommentEditor` owns a comment's save rules. `State` alone says whether a comment is saved; an editor's row placement derives from it; the editor owns only the base its writes assume. The search palette owns query parsing, fuzzy file ranking and its transient query and results. `arrangement.ts` alone decides where each file shows and the shown order (review steps, the tree, rvw's groups) as a pure function of `State`'s facts, the steps and the filter; the tree, navigation, the strip and the palette take that order. The review strip (`strip.ts`) draws each file's viewed state from `State` in shown order and holds only which file is shown | Any rule the server owns: gaps, vendored or generated status, result order, quote limits, the omission note, search-text rules |
 
 Consequences that keep ownership single:
 
@@ -121,7 +129,7 @@ Inside a boundary, values are trusted; there is no re-validation.
   load the draft, serve. The lock records the URL only once serving starts. A lock held with no URL recorded is
   retried for up to 0.5 s before it is reported as another session starting: a `git` child forked by rvw shares an
   open lock file until its exec closes it, so a lock released just before a fork stays held for that window.
-- **Draft retention.** A resumed draft ignores the seed. A draft that cannot be restored is moved aside, not
+- **Draft retention.** A resumed draft ignores the seed's comments; its steps are placed on the restored snapshot and any path that names no changed file is dropped and named on stderr (REQ-CMT-014). A draft that cannot be restored is moved aside, not
   overwritten. At start, drafts unused for 30 days, and moved-aside drafts and temporary draft files older than
   30 days, are deleted.
 - **Session end.** Exactly one outcome: finished, delivery failed, cancelled, interrupted, page closed or failed. Once finishing
@@ -327,6 +335,16 @@ Designed for at least 1,000 changed files of 10,000 lines each and up to 4,096 c
   subset and regenerates all three from a checkout, at the commit it records in them; nothing else edits them.
   `fileicon.ts` alone maps a path to an icon (file name, then longest extension), and `app.css` alone gives the icons
   their colours. The sprite adds about 65 KB to the page, which loopback makes negligible.
+- Diagrams are drawn by [pele](https://github.com/obsidianmd/pele) (MIT, pinned in `web/package.json`), its
+  flowchart renderer alone, bundled into `main.js` at about 143 KB minified. `flowchart.ts` alone writes the Mermaid
+  text pele reads, every character of seed text as an entity; `diagram.ts` alone calls pele, brings its SVG in through
+  an inert document so the Content Security Policy's `style-src 'self'` holds, and wires nodes to files (Q-63).
+  It marks the agent's changed nodes and edges with CSS classes after pele draws them, finding an edge by the node
+  pair its id names (`edgeEnds` in `flowchart.ts`), so pele's input carries no styling (Q-64).
+- The Interface changes view (`iface.ts`) renders the rows of `GET /api/interface/derived` (the session's agent
+  entries alone while derivation runs) in a virtual list and reads quotes from `GET /api/interface/quotes` and
+  `GET /api/interface/derived/quotes` only for mounted rows, in batches of at most the quote ID limit. The server derives
+  each line's changed mark from the patch (`source.FileFacts.ChangedLines`); the page only draws it.
 - `web/src/favicon.svg` is the product mark: the favicon, and inlined by the build as the page's
   brand so the end page shows it after the server has gone. `favicon.png` is the same mark
   rasterised at 32px for Safari before 26; re-render it when the SVG changes.
@@ -378,6 +396,42 @@ Designed for at least 1,000 changed files of 10,000 lines each and up to 4,096 c
   reviews stop keeps up to 256 refs per worktree. `git push --mirror` sends them and `git log --all` shows them.
   A ref under `refs/rvw/` that `KeepTrees` could not have written (another name, or not a commit) is never listed,
   deleted or counted.
+
+## Interface changes and language extractors
+
+Contract revision 18 (Q-65) gives interface changes this shape:
+
+```text
+cmd/rvw ── builds map[language.ID]server.Extractor{language.Go: interfaces.New()} and passes it to server
+internal/language                   language.ID and Of(path): the one owner of path-to-language detection
+internal/language/go/interfaces     Go extractor: go/packages (offline go list) + apidiff → extracted changes, impact
+internal/iface                      the capability: Status, Impact, Range, Entry; agent entries' rules; Request,
+                                    Tree, Extracted; Place, Join, Disagrees
+internal/source                     writes a snapshot tree's files to a directory (the only Git reader)
+internal/review                     seed document and session; holds agent entries, calls iface for their rules
+internal/server                     defines Extractor (consumer-owned); each generation runs one derivation after
+                                    serving the UI and places its result on the snapshot
+internal/highlight                  scanners only; asks internal/language for a path's language
+```
+
+Dependencies point one way: `language/go/interfaces` → `iface`, `source`; `iface` → `source` for line ranges
+and changed lines; `review` → `iface`; `server` → `iface`, `language`, `source`; `highlight` → `language`. No language
+package imports another, and `iface` imports no language package.
+
+Ownership and lifecycle:
+
+- `internal/iface` owns every rule that is not a language's: vocabulary, agent entries, placement, join,
+  disagreement. A language package owns how its code yields changes and their impact.
+- The server generation owns a derivation as it owns line counts: started after the UI is served, one at a time
+  (`deriveSlot`), cancelled with the generation on refresh or exit, given 120 s, and kept by an unchanged refresh.
+  It passes each extractor the eligible files and both sides' `source.Tree`, then places the result with `iface.Place`.
+- The Go extractor asks the trees to write each side's module roots into one private temporary directory, at most
+  2 GiB a side, and removes the directory on every exit path, including cancellation.
+- The Go extractor owns its `go` child processes through `go/packages` with the derivation's context, so cancelling
+  it kills them. It sets the environment of REQ-API-003 and nothing else.
+- `review.Session` owns only the agent's entries.
+
+Adding a language is one package under `internal/language/<language>/interfaces` and one map entry in `cmd/rvw`.
 
 ## Trade-offs and known limits
 

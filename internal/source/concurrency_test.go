@@ -40,7 +40,7 @@ func TestLinesRecoversAfterCancellation(t *testing.T) {
 
 	cancelled, cancel := context.WithCancel(t.Context())
 	cancel()
-	if _, err := linesOf(cancelled, snap, bigIdx, true, 1, 10); !errors.Is(err, context.Canceled) {
+	if _, err := linesOf(cancelled, snap, bigIdx, source.SideNew, 1, 10); !errors.Is(err, context.Canceled) {
 		t.Errorf("Lines with a cancelled context: err = %v, want context.Canceled", err)
 	}
 
@@ -51,7 +51,7 @@ func TestLinesRecoversAfterCancellation(t *testing.T) {
 		var err error
 		go func() {
 			defer close(done)
-			lines, err = linesOf(ctx, snap, bigIdx, true, 1, big)
+			lines, err = linesOf(ctx, snap, bigIdx, source.SideNew, 1, big)
 		}()
 		cancel()
 		<-done
@@ -64,7 +64,7 @@ func TestLinesRecoversAfterCancellation(t *testing.T) {
 			t.Errorf("round %d: completed Lines returned %d lines", round, len(lines))
 		}
 
-		got, err := linesOf(t.Context(), snap, smallIdx, true, 4, 6)
+		got, err := linesOf(t.Context(), snap, smallIdx, source.SideNew, 4, 6)
 		if err != nil {
 			t.Fatalf("round %d: Lines after cancellation: %v", round, err)
 		}
@@ -85,11 +85,11 @@ func TestCloseStopsGitProcesses(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	snap, err := repo.Resolve(t.Context(), source.Last(), quiet)
+	snap, err := repo.Resolve(t.Context(), quiet, source.Last())
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := linesOf(t.Context(), snap, 0, true, 1, 2); err != nil {
+	if _, err := linesOf(t.Context(), snap, 0, source.SideNew, 1, 2); err != nil {
 		t.Fatal(err)
 	}
 	if err := repo.Close(); err != nil {
@@ -137,20 +137,19 @@ func TestSnapshotConcurrentReads(t *testing.T) {
 		wg.Go(func() {
 			for k := range 20 {
 				i := (g + k) % files
-				newSide := k%2 == 0
-				blob := blobs[i][0]
-				if newSide {
-					blob = blobs[i][1]
+				side, blob := source.SideOld, blobs[i][0]
+				if k%2 == 0 {
+					side, blob = source.SideNew, blobs[i][1]
 				}
 				all := blobLines(blob)
 				from := 1 + (g*7+k*13)%(lines-10)
-				got, err := linesOf(t.Context(), snap, i, newSide, from, from+9)
+				got, err := linesOf(t.Context(), snap, i, side, from, from+9)
 				if err != nil {
 					t.Errorf("Lines: %v", err)
 					return
 				}
 				if want := all[from-1 : from+9]; !reflect.DeepEqual(got, want) {
-					t.Errorf("Lines(%d, new=%t, %d) = %q, want %q", i, newSide, from, got, want)
+					t.Errorf("Lines(%d, %s, %d) = %q, want %q", i, side, from, got, want)
 				}
 				switch k % 4 {
 				case 0:

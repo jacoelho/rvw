@@ -136,7 +136,11 @@ func (x *tomlScanner) value(i int) int {
 func tomlStringEnd(s string, i int) int {
 	q := s[i]
 	if isTripleQuote(s, i) {
-		e := tripleQuoteEnd(s, i, q == '"')
+		bs := backslashLiteral
+		if q == '"' {
+			bs = backslashEscapes
+		}
+		e := tripleQuoteEnd(s, i, bs)
 		// Up to two more quotes belong to the string: """a""""" is a"".
 		for n := 0; n < 2 && e < len(s) && s[e] == q; n++ {
 			e++
@@ -144,7 +148,7 @@ func tomlStringEnd(s string, i int) int {
 		return e
 	}
 	if q == '"' {
-		return quoteEnd(s, i, '"', false)
+		return quoteEnd(s, i, '"', endsAtLineBreak)
 	}
 	for j := i + 1; j < len(s); j++ {
 		switch s[j] {

@@ -265,7 +265,7 @@ func TestUncommittedSnapshotLeavesRepositoryUnchanged(t *testing.T) {
 					t.Errorf("%s: Close: %v", src, err)
 				}
 			}
-			for _, src := range []source.Source{source.Uncommitted(), branchSource(t, "main", true)} {
+			for _, src := range []source.Source{source.Uncommitted(), branchSource(t, "main", source.HeadUncommitted)} {
 				resolveAndCheck(src)
 				if after := r.state(worktree); !reflect.DeepEqual(after, before) {
 					t.Errorf("%s changed the repository:\nbefore %+v\n after %+v", src, before, after)
@@ -275,7 +275,7 @@ func TestUncommittedSnapshotLeavesRepositoryUnchanged(t *testing.T) {
 			if err != nil {
 				t.Fatalf("OriginHead: %v", err)
 			}
-			resolveAndCheck(branchSource(t, ref, true))
+			resolveAndCheck(branchSource(t, ref, source.HeadUncommitted))
 			if after := r.state(worktree); !reflect.DeepEqual(after, before) {
 				t.Errorf("OriginHead and resolving its target changed the repository:\nbefore %+v\n after %+v", before, after)
 			}

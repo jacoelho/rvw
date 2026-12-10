@@ -46,7 +46,7 @@ func TestSameFiles(t *testing.T) {
 		src.gitIn(dst, nil, "clone", "-q", "--filter=blob:none", "--no-checkout", "file://"+src.dir, dst)
 		cl := &repo{t: t, dir: dst}
 		repo := open(t, dst)
-		first, err := repo.Resolve(t.Context(), source.Last(), quiet)
+		first, err := repo.Resolve(t.Context(), quiet, source.Last())
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -67,7 +67,7 @@ func TestSameFiles(t *testing.T) {
 		for _, rev := range []string{"HEAD~1:a.txt", "HEAD:b.txt", "HEAD~1:c.txt", "HEAD:c.txt"} {
 			cl.git("cat-file", "-p", rev)
 		}
-		second, err := repo.Resolve(t.Context(), source.Last(), quiet)
+		second, err := repo.Resolve(t.Context(), quiet, source.Last())
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -98,11 +98,11 @@ func TestSameFiles(t *testing.T) {
 		r.write("c.txt", "dirty\n")
 		for _, src := range []source.Source{source.Last(), source.Uncommitted()} {
 			repo := open(t, r.dir)
-			a, err := repo.Resolve(t.Context(), src, quiet)
+			a, err := repo.Resolve(t.Context(), quiet, src)
 			if err != nil {
 				t.Fatal(err)
 			}
-			b, err := repo.Resolve(t.Context(), src, quiet)
+			b, err := repo.Resolve(t.Context(), quiet, src)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -138,12 +138,12 @@ func TestSameFiles(t *testing.T) {
 		restoreC := hide("c.txt")
 		hide("d.txt")
 		repo := open(t, r.dir)
-		first, err := repo.Resolve(t.Context(), source.Last(), quiet)
+		first, err := repo.Resolve(t.Context(), quiet, source.Last())
 		if err != nil {
 			t.Fatal(err)
 		}
 		restoreC()
-		second, err := repo.Resolve(t.Context(), source.Last(), quiet)
+		second, err := repo.Resolve(t.Context(), quiet, source.Last())
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -171,7 +171,7 @@ func TestSameFiles(t *testing.T) {
 		// d.txt's old blob is still absent; with its new one absent too, the new one arriving
 		// leaves d.txt Missing: the listing, and so Changed, stays.
 		restoreNew := hideAt("HEAD", "d.txt")
-		third, err := repo.Resolve(t.Context(), source.Last(), quiet)
+		third, err := repo.Resolve(t.Context(), quiet, source.Last())
 		if err != nil {
 			t.Fatal(err)
 		}

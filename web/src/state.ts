@@ -1,7 +1,7 @@
 // The page's copy of the review. The server is authoritative: State is the one writer of every
 // fact here, and applies a change only after the server has saved it.
 
-import { type Api, type ChangedFile, type Comment, type CommentSite, compareOrder, type EarlierComment, type EarlierPlacement, type EarlierStatus, HttpError, type LineCount, type MovedComment, type Placement, type QuoteLimits, type RenameDetection, type SearchLimits, type Session, type Side } from "./api";
+import { type Api, type ChangedFile, type Comment, type CommentSite, type DeriveState, compareOrder, type Diagram, type EarlierComment, type InterfaceChange, type EarlierPlacement, type EarlierStatus, HttpError, type LineCount, type MovedComment, type Placement, type QuoteLimits, type RenameDetection, type ReviewStep, type SearchLimits, type Session, type Side } from "./api";
 
 /**
  * What changed, for listeners to refresh only what shows it:
@@ -11,9 +11,10 @@ import { type Api, type ChangedFile, type Comment, type CommentSite, compareOrde
  * - changed: whether the change under review changed since this generation's snapshot;
  * - superseded: the review moved to another generation; the page must reload;
  * - whitespace: the whitespace-only marks arrived;
- * - hide: the Hide whitespace setting changed.
+ * - hide: the Hide whitespace setting changed;
+ * - derivation: rvw's interface derivation ended (REQ-NAV-019).
  */
-export type Change = "draft" | "counts" | "generated" | "changed" | "superseded" | "whitespace" | "hide";
+export type Change = "draft" | "counts" | "generated" | "changed" | "superseded" | "whitespace" | "hide" | "derivation";
 
 /** The server calls State makes. */
 export type ReviewApi = Pick<Api, "session" | "createComment" | "editComment" | "deleteComment" | "deleteComments" | "setViewed" | "setSummary" | "status" | "setHideWhitespace" | "copyEarlier">;
@@ -41,6 +42,14 @@ export class State {
   /** When the last delivered review was delivered, or undefined when there was none. */
   readonly lastReviewAt: Date | undefined;
   readonly earlier: readonly EarlierComment[];
+  /** The agent's review steps (REQ-NAV-011); empty when the session has none. */
+  readonly steps: readonly ReviewStep[];
+  /** The agent's diagrams (REQ-NAV-014); empty when the session has none. */
+  readonly diagrams: readonly Diagram[];
+  /** The agent's interface changes (REQ-NAV-017); empty when the session has none. */
+  readonly interfaceChanges: readonly InterfaceChange[];
+  /** rvw derives this change's interface changes (REQ-NAV-019). */
+  readonly derives: boolean;
   /**
    * Files with a comment or an earlier comment when the page loaded. Round groups leave them out,
    * and fix that at load so a file does not move between groups as the human comments.
@@ -61,6 +70,7 @@ export class State {
   private whitespaceKnown = false;
   private whitespaceFailure = "";
   private hideWs: boolean;
+  private deriveState: DeriveState;
   private readonly listeners = new Set<(c: Change) => void>();
   /** The last write in flight; writes run one at a time, so they apply in the order they were made. */
   private writing: Promise<unknown> = Promise.resolve();
@@ -82,6 +92,11 @@ export class State {
     this.hideWs = s.hideWhitespace;
     this.lastReviewAt = s.lastReviewAt;
     this.earlier = s.earlier;
+    this.steps = s.steps;
+    this.diagrams = s.diagrams;
+    this.interfaceChanges = s.interfaceChanges;
+    this.derives = s.derives;
+    this.deriveState = s.derives ? "running" : "done";
     for (const c of s.comments) this.commentById.set(c.id, c);
     const commented = new Set<number>();
     for (const c of s.comments) if (c.file !== null) commented.add(c.file);
@@ -303,6 +318,10 @@ export class State {
       for (const i of s.whitespace) this.whitespaceFiles.add(i);
       this.notify("whitespace");
     }
+    if (s.derivation !== this.deriveState) {
+      this.deriveState = s.derivation;
+      this.notify("derivation");
+    }
     if (!this.countsComplete) {
       for (const [i, c] of s.counts) this.countByFile.set(i, c);
       this.countsNext = s.next;
@@ -310,6 +329,11 @@ export class State {
       this.countsFailure = s.countsError;
       if (s.counts.size > 0 || s.countsDone) this.notify("counts");
     }
+  }
+
+  /** How far rvw's interface derivation is. */
+  get derivation(): DeriveState {
+    return this.deriveState;
   }
 
   /** Comments in result order. */

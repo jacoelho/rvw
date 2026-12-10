@@ -55,7 +55,7 @@ func TestLinesRanges(t *testing.T) {
 		{"keep zero", rs{{4, 5}}, 0, [][]source.SideLine{{cut("", 100), cut("", 4)}}},
 		{"keep negative", rs{{4, 5}}, -1, [][]source.SideLine{{cut("", 100), cut("", 4)}}},
 	} {
-		got, err := snap.Lines(t.Context(), a, true, tc.ranges, tc.keep)
+		got, err := snap.Lines(t.Context(), a, source.SideNew, tc.ranges, tc.keep)
 		if err != nil {
 			t.Errorf("%s: Lines(%v, keep %d): %v", tc.name, tc.ranges, tc.keep, err)
 			continue
@@ -67,7 +67,7 @@ func TestLinesRanges(t *testing.T) {
 		}
 	}
 
-	got, err := snap.Lines(t.Context(), hugeFile, true, rs{{1, 1}}, 4*source.LargeBytes)
+	got, err := snap.Lines(t.Context(), hugeFile, source.SideNew, rs{{1, 1}}, 4*source.LargeBytes)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -76,7 +76,7 @@ func TestLinesRanges(t *testing.T) {
 	}
 
 	for _, ranges := range []rs{{{0, 1}}, {{-1, 2}}, {{3, 2}}, {{1, 2}, {0, 1}}} {
-		if got, err := snap.Lines(t.Context(), a, true, ranges, source.LargeBytes); err == nil || got != nil {
+		if got, err := snap.Lines(t.Context(), a, source.SideNew, ranges, source.LargeBytes); err == nil || got != nil {
 			t.Errorf("Lines(%v) = %+v, %v; want no lines and an error", ranges, got, err)
 		}
 	}

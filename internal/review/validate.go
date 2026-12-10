@@ -66,6 +66,22 @@ func (p pathIndex) file(t Target) (int, bool) {
 	return i, ok
 }
 
+// place returns the commentable file a file comment carried over by REQ-DRF-006 lands on: the file
+// with display path display, else the one with new path newPath, else the one with old path oldPath.
+func (p pathIndex) place(display, newPath, oldPath string) (int, bool) {
+	i, ok := p.display[display]
+	if !ok && newPath != "" {
+		i, ok = p.new[newPath]
+	}
+	if !ok && oldPath != "" {
+		i, ok = p.old[oldPath]
+	}
+	if !ok || !p.commentable[i] {
+		return 0, false
+	}
+	return i, true
+}
+
 // validator checks targets against the snapshot. It memoises each file's facts within one batch
 // (a seed, a draft, or one comment) and retains nothing beyond it.
 type validator struct {
@@ -103,18 +119,27 @@ func (v *validator) checkAt(ctx context.Context, i int, t Target) error {
 	if t.Kind() == TargetFile {
 		return nil
 	}
-	facts, ok := v.memo[i]
-	if !ok {
-		var err error
-		if facts, err = v.snap.Facts(ctx, i); err != nil {
-			return err
-		}
-		if v.memo == nil {
-			v.memo = map[int]source.FileFacts{}
-		}
-		v.memo[i] = facts
+	facts, err := v.facts(ctx, i)
+	if err != nil {
+		return err
 	}
 	return commentableLines(facts, t)
+}
+
+// facts returns file i's facts, read once per validator.
+func (v *validator) facts(ctx context.Context, i int) (source.FileFacts, error) {
+	if facts, ok := v.memo[i]; ok {
+		return facts, nil
+	}
+	facts, err := v.snap.Facts(ctx, i)
+	if err != nil {
+		return source.FileFacts{}, err
+	}
+	if v.memo == nil {
+		v.memo = map[int]source.FileFacts{}
+	}
+	v.memo[i] = facts
+	return facts, nil
 }
 
 // check validates a seed or draft target: fileOf, then checkAt.
@@ -148,7 +173,7 @@ func commentableLines(f source.FileFacts, t Target) error {
 	if !f.Large && t.end > side.Lines {
 		return invalid("%s:%s (%s) is beyond the file's %d lines", t.path, span, t.side, side.Lines)
 	}
-	if !f.Showable(t.side == New, source.LineRange{Start: t.start, End: t.end}) {
+	if !f.Showable(t.side, source.LineRange{Start: t.start, End: t.end}) {
 		if f.Large {
 			return invalid("%s:%s (%s) is outside the hunks of a large file", t.path, span, t.side)
 		}

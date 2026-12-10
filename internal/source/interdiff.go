@@ -10,10 +10,19 @@ import (
 // Blob is one side of a file version: its Git mode and blob ID. The zero Blob is an absent side.
 type Blob struct{ Mode, ID string }
 
-// Side returns f's new or old side; the zero Blob when f lacks it.
-func (f ChangedFile) Side(newSide bool) Blob {
+// Side is one side of a file's diff: its old version or its new one.
+type Side string
+
+// The sides.
+const (
+	SideOld Side = "old"
+	SideNew Side = "new"
+)
+
+// SideBlob returns f's version on side; the zero Blob when f lacks it.
+func (f ChangedFile) SideBlob(side Side) Blob {
 	b := Blob{Mode: f.OldMode, ID: f.OldBlob}
-	if newSide {
+	if side == SideNew {
 		b = Blob{Mode: f.NewMode, ID: f.NewBlob}
 	}
 	if b.ID == "" {
@@ -117,11 +126,11 @@ func (s *Snapshot) Interdiff(ctx context.Context, i int, reviewed Blob) (FileDif
 	if f.NewBlob == "" || f.Missing {
 		return FileDiff{}, fmt.Errorf("%s: %w", f.Path(), ErrNotText)
 	}
-	sides, err := s.repo.readTextSides(ctx, reviewed, f.Side(true))
+	sides, err := s.repo.readTextSides(ctx, reviewed, f.SideBlob(SideNew))
 	if err != nil {
 		return FileDiff{}, fmt.Errorf("%s: %w", f.Path(), err)
 	}
-	record := pairRecord(reviewed, f.Side(true), f.NewPath)
+	record := pairRecord(reviewed, f.SideBlob(SideNew), f.NewPath)
 	binary, hunks, err := s.repo.recordHunks(ctx, record, "-p")
 	if err != nil {
 		return FileDiff{}, fmt.Errorf("%s: %w", f.Path(), err)
@@ -137,11 +146,9 @@ func (s *Snapshot) Interdiff(ctx context.Context, i int, reviewed Blob) (FileDif
 	}
 	d := FileDiff{
 		Hunks: hunks, Old: sides.a, New: sides.b, record: record,
-		Facts: FileFacts{Kind: KindText, Old: sides.aFacts, New: sides.bFacts, Hunks: make([]HunkRange, len(hunks))},
+		Facts: FileFacts{Kind: KindText, Old: sides.aFacts, New: sides.bFacts},
 	}
-	for k, h := range hunks {
-		d.Facts.Hunks[k] = h.HunkRange
-	}
+	d.Facts = d.Facts.withHunks(hunks)
 	return d, nil
 }
 
@@ -153,7 +160,7 @@ func (s *Snapshot) Interdiff(ctx context.Context, i int, reviewed Blob) (FileDif
 // It fails with ErrMissing when from's blob is absent locally and ErrNotText when either blob is a
 // gitlink or over a large-file limit, one is a symlink and the other a file, or git compares them
 // as binary; the file must have the side.
-func (s *Snapshot) ChangesFrom(ctx context.Context, i int, newSide bool, from Blob) ([]HunkRange, error) {
+func (s *Snapshot) ChangesFrom(ctx context.Context, i int, side Side, from Blob) ([]HunkRange, error) {
 	if i < 0 || i >= s.FileCount() {
 		return nil, fmt.Errorf("file index %d out of range", i)
 	}
@@ -161,7 +168,7 @@ func (s *Snapshot) ChangesFrom(ctx context.Context, i int, newSide bool, from Bl
 		return nil, err
 	}
 	f := s.File(i)
-	cur := f.Side(newSide)
+	cur := f.SideBlob(side)
 	if cur.ID == "" {
 		return nil, fmt.Errorf("%s has no content on that side", f.Path())
 	}
@@ -181,7 +188,7 @@ func (s *Snapshot) ChangesFrom(ctx context.Context, i int, newSide bool, from Bl
 		return nil, fmt.Errorf("%s: %w", f.Path(), err)
 	}
 	path := f.NewPath
-	if !newSide {
+	if side == SideOld {
 		path = f.OldPath
 	}
 	// Both sides take the current mode, so a mode change never splits the patch into a deletion

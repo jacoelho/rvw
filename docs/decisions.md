@@ -1484,3 +1484,261 @@ Rejected:
   warranted only when a third host appears. The palette's debounce timer and search, the line drag and its swallowed
   click, `factRuns`, `Repo.closed` and `cmd/rvw`'s signal sequence each have one owner that sets their fields
   together. The session phase, `Outcome`, `Fate`, round states and presence are already explicit.
+
+### Q-61 — Agent review steps
+
+Proposed on 2026-12-10 for contract revision 14, which the repository owner accepted on 2026-12-10, with TypeScript unit tests run by `node --test` in `make check`. The owner reviews large changes often, and the tree shows them by
+directory, not by idea. In githubnext/projections a comparator, not the reader or the renderer, orders an extractor's
+change graph into steps for understanding, with every change in exactly one step. Its default comparator layers only
+added and removed entities by dependency and puts every modified one in a single `restructure` step; an order that
+reads as a story comes from author-written rules. In rvw the agent that made the change knows its order, so it supplies
+the steps.
+
+Decision: the seed may hold `steps`, each a title, an optional one-line note and the displayed paths of the files it
+covers (REQ-CMT-014). The review UI opens in Agent order: the steps, then "Other changes" for every file no step shows
+(REQ-NAV-011). rvw's grouping wins over a step: a named vendored, generated, reviewed-unchanged or whitespace-only file
+stays in its row under "Other changes". The human can switch to the tree, and the choice holds for the tab through a
+refresh's reload (REQ-NAV-012). Every list and key that moves through files follows the order shown; the Finish dialog,
+content search and the result keep the result order (REQ-NAV-013, REQ-OUT-003). Steps belong to the session: read from
+the seed on every start, held with the snapshot's view in `internal/review`, placed by a refresh as file comments are
+(REQ-SES-016), and never written to the draft (REQ-DRF-003). The session document carries each step's files as file
+indexes, never as paths. When a draft is restored, the snapshot may have moved on since the seed was written, so step
+paths are placed as a refresh places them instead of refusing the seed (REQ-CMT-014).
+
+In the web UI one DOM-free pure function, `arrange(facts, steps, filter)` in `web/src/arrangement.ts`, returns both
+the sections and the order. It applies group precedence as one ordered rule: vendored, reviewed-unchanged, generated,
+whitespace-only, step, none. The tree is its case with no steps. It replaces `roundGroupOf`, `partition` and
+`orderAll`, so the rows and keys (`rebuild`) and the strip and palette no longer build "main, then groups" twice and
+cannot disagree (REQ-NAV-013). `FileTree` keeps directory shaping, collapse state, reveal and rendering.
+
+The order is the author's account of its own change and can steer attention. Mitigations: every file stays in exactly
+one step and reachable; Agent order is labelled as the agent's; one switch returns to the tree; viewed marks stay per
+file; titles and notes are plain text. A misleading title or note is not preventable; the owner accepts that risk with
+this decision.
+
+Rejected:
+
+- **rvw computing an order**, such as from Go imports. It parses content per language, needs a rule per ecosystem, and
+  orders by structure, not by the change's story, which only the author knows. On `eec822a` (75 files, four features)
+  import layering yields six steps that are the tree's own packages reordered, each feature spanning several, and 21
+  of the 75 files are not Go. Checking agent steps against such a graph costs the same machinery for a hint.
+- **Exhaustive steps**, every changed file named. An agent would have to list up to 1,000 files and track rvw's
+  rename pairing; "Other changes" gives the same guarantee that nothing is hidden.
+- **Steps derived from commits** (`git log` over base..head, commit subjects as titles). The owner's large changes
+  are single commits (42, 67 and 19 files on recent branches); `rvw last` and `rvw uncommitted` have one commit or
+  none; on multi-commit branches 20–53% of files are touched by more than one commit; and commits record the order of
+  construction, not of reading. An agent with a commit series can still build its steps from it.
+- **A server-side arrangement**, `Arrange(facts, steps)` sent on the wire and rendered generically. Generated and
+  whitespace marks arrive by status poll, Hide whitespace regroups on the page, and filter and collapse are page state,
+  so the server could own only membership and would re-send derived state on three paths.
+- **Steps in the draft.** Every draft change rewrites the whole draft, up to about 2 MiB more with 500 steps; a draft
+  key can hold another listing after a blob arrives (Q-58), so a stored step could name no file and the draft would be
+  moved aside as invalid; and the seed is already read on every start.
+- **Steps winning over rvw's grouping.** It would reopen vendored and already-reviewed files the owner chose to hide
+  (Q-23, Q-49), and the agent cannot know a file's round state.
+- **Steps in the result.** The agent wrote them; echoing them adds a second order to the output contract.
+- **Keeping the order choice in localStorage.** The listener's port changes every session, so the origin, and the
+  storage with it, does not carry over; a choice only for the page's life is lost on every refresh's reload.
+- **Recommending an order only in the summary.** The human sees it but the list, keys and strip do not follow it, which
+  leaves large reviews in directory order.
+
+### Q-62 — Checking a seed without starting a review
+
+Proposed on 2026-12-10 for contract revision 15, which the repository owner accepted on 2026-12-10. Today a seed is checked only when `rvw` starts a review: a valid
+seed starts the review at once, so an agent cannot check a seed it is still building, and finds a mistake only when the
+human is about to wait on it. The owner asked for a command that validates the seed.
+
+Decision: `rvw validate --seed <file|-> <source>` resolves the source as a review would and runs the start's seed
+validation with the fresh-start rules, then exits 0 or 1 with the same stderr message a start gives (REQ-CMT-015). It
+takes no lock, reads no draft or ledger, serves nothing and writes nothing to stdout, so it is read-only, can run beside
+a session on the same snapshot, and adds no output mode. When a draft file exists for the snapshot it also says that a
+start would restore it and ignore the seed's comments (REQ-CMT-016). In `cmd/rvw` it shares the source resolution
+and `review`'s seed validation with a start; `internal/review` gains a validation entry that needs no store.
+
+Rejected:
+
+- **An HTTP endpoint.** The server exists only while a review runs, so there is nothing to call before one starts, which
+  is when an agent needs the check.
+- **A `--check` flag on the source commands** (`rvw last --seed f --check`). It turns a blocking review command into a
+  non-blocking one by a flag, so `rvw last` would no longer always mean a review; a verb keeps each command's meaning.
+- **The seed as a positional argument** (`rvw validate seed.json last`). `--seed` already has parsing rules for stdin
+  and values starting with `-` (Formats); a second spelling of the same input would need its own, and a file named
+  `last` or `branch` would be ambiguous.
+- **Checking the seed's shape alone, without a source.** Wrong paths and lines are the errors an agent makes, and step
+  paths cannot be checked without the snapshot; a shape-only pass would succeed on seeds a start refuses.
+- **The restored-draft rules when a draft exists.** They drop stale step paths instead of refusing them, so a seed
+  could pass and then be refused once the draft is gone; the strict rules make a pass hold for every start.
+- **Taking the session lock.** It would make validation fail beside a running session and gives the check nothing it
+  needs: it reads neither the draft nor the ledger.
+- **Errors as JSON.** The positional stderr lines are what a start prints; a second format would have to be kept in step
+  with them, and stdout stays reserved for the review result.
+
+### Q-63 — Agent diagrams of the change
+
+Accepted by the repository owner on 2026-12-10 for contract revision 16. Review steps (Q-61) order the files, but a
+reader of a large change also needs its shape: which parts exist, and what calls or feeds what. The owner asked for
+diagrams, supplied by the agent in the seed, after dogfooding revision 14 on itself.
+
+Decision: the seed may hold up to 10 diagrams, each a list of nodes and directed edges (REQ-CMT-017). A node has an ID,
+a label, an optional note and optional changed files named as a step names them; an edge has two node IDs and an
+optional label. The review UI writes each diagram as a Mermaid flowchart, every character of seed text as a character
+entity, and draws it with pele, a dependency-free Mermaid renderer bundled into the UI, with links and images off
+(REQ-NAV-015). It opens on the first diagram and lists diagrams above the file list in both orders (REQ-NAV-014).
+Activating a node, found by the node ID pele keeps in its drawing, shows its file or lists its files (REQ-NAV-016).
+Diagrams belong to the session like steps: they are not in the draft or the result, they apply when a draft is
+restored, and a refresh re-places their files (REQ-SES-017). Validation reuses the step path rules, so `rvw validate`
+checks diagrams with no change of its own.
+
+pele's flowchart renderer adds about 143 KB minified, 57 KB compressed, to a UI of about 200 KB. It is MIT-licensed, has
+no runtime dependency, and is bundled, so the page still opens no connection. It escapes label text and drops script
+callbacks; rvw relies on that only as a second guard, since the entity encoding already keeps seed text out of the
+syntax. The layout is pele's, so a pele upgrade may move boxes; the version is pinned and upgraded deliberately.
+
+Rejected:
+
+- **Mermaid source in the seed.** Agents write Mermaid fluently, but rvw's Go side cannot parse it, so `rvw validate`
+  and the seed check at start could not refuse a syntax error, an unknown node or a wrong path by position; the
+  failure would first show in the browser, after the review started. JSON nodes and edges are what the Mermaid text
+  describes, checked by the parser the seed already has, and rvw writes the Mermaid itself.
+- **A layout rvw writes itself.** A layered layout with cycle breaking, crossing reduction and label placement is
+  about 500 lines and their tests to own; pele already does it, tested against Mermaid's parser specs.
+- **Mermaid.js.** Its bundle runs to megabytes and loads a layout engine and a DOM sanitiser of its own.
+- **Agent-supplied SVG or HTML.** Arbitrary markup in the page is a script and style injection surface that a
+  sanitiser must get exactly right, and a picture cannot link its parts to files.
+- **Agent-supplied coordinates.** Agents place boxes poorly and cannot know the view's width; the layout would become
+  the agent's bug in every diagram.
+- **Diagrams rvw derives from the change**, such as an import or call graph. It needs per-language parsing, and a
+  graph of every dependency is not an explanation; the owner chose agent-supplied diagrams on 2026-12-10. Q-61 already
+  rejected checking steps against such a graph for its cost.
+- **Nodes that name steps instead of files.** Steps are optional and may be absent; files are the unit the UI opens,
+  and naming them reuses the step path rules, refresh placement included.
+- **Opening on the first file, with diagrams one click away.** The diagram is the overview the agent wrote for the
+  reader's first minute; opening on a file would skip it on every review.
+- **Diagrams in the review result, or comments on a node.** The result is the human's review of the code; a node
+  comment would need a new target kind, and a file comment covers the files a node names.
+- **Clusters, node shapes and styles.** Labels and edges carry the meaning; each would add a format field, a drawing
+  case and a test row for a gain no review has asked for yet.
+
+## Q-64 — Interface changes and diagram change marks
+
+Accepted by the repository owner on 2026-12-10 for contract revision 17. After dogfooding revision 16, the owner compared rvw with githubnext/projections, whose
+graphs mark added, removed and modified parts and whose API view lists each declaration's old and new signature with
+its status and compatibility, and asked for both, then for projections' extractor model to be weighed as a way to add
+such views.
+
+Decision: the seed may list interface changes (REQ-CMT-018): a name, an optional note and impact, and a line range on
+the old side, the new side or both. rvw checks each range against the snapshot's patch: a one-sided range must hold only
+removed (`old`) or added (`new`) lines, and a two-sided entry at least one of either. The status is derived from which
+sides it anchors, so Added, Removed and Modified always describe lines the human can see quoted. The review UI lists
+the entries in one view with counts of each status (REQ-NAV-017). Diagram nodes and edges may carry a change mark,
+drawn in that change's style with a legend (REQ-NAV-018). Interface changes belong to the session, like steps and
+diagrams: not in the draft or the result, applied when a draft is restored, and re-placed on refresh, where an entry
+whose range no longer places or no longer covers changed lines is dropped and named (REQ-SES-018).
+
+What is derived and what is claimed is kept apart on the page: counts, statuses and quoted lines come from the snapshot
+and carry no agent label; names, notes, impacts, diagram marks and the list's completeness are the agent's and say so.
+Checking a range needs which hunk lines are removed or added. `internal/source` already runs the file's patch to
+validate seeded line comments and keeps only hunk headers, so it gains that fact from the same run, once per anchored
+file (REQ-PERF-004). This revision narrows Q-63's rejection of node styles to the one style a change mark needs.
+
+Rejected:
+
+- **Agent-supplied extractions of both revisions, compared by rvw**, as projections' comparator compares extractor
+  output. The agent would write both sides, so the derived status would rest on its own ID choices and buy no trust
+  over a mark it states; a diagram node is a concept with no content to compare; and a second graph per diagram,
+  identity matching and rename declarations would be a second model of the change beside the patch.
+- **Extractor commands that rvw runs**, configured in the repository and read from the base revision, on the base and
+  head trees. Only this makes the list complete rather than the agent's selection, but it runs repository code at review
+  start, which needs trust flags, environment scrubbing, process timeouts and a loading state; its tools can open
+  network connections and write the worktree (INV-PLAT-003, INV-PLAT-004); `rvw uncommitted` would need its snapshot
+  materialised; and type-checking extractors take minutes on a cold cache. An agent can run any extractor itself and
+  write its result into the seed, which `rvw validate` checks. Revisit it if a review shows an agent omitting a breaking
+  change, and then for `rvw branch` alone, with configuration read from the base.
+- **Reading projections' comparison documents.** It couples the seed to another tool's schema and versions.
+- **Classifying impact by language rules**, as projections' `api-compatibility` comparator does. It needs a parser and
+  a rule set per language; the impact stays the agent's claim.
+- **A change field on an interface change.** A stated status could disagree with the ranges; deriving it leaves one
+  source.
+- **Diagram marks derived from node files.** Every node file is a changed file (REQ-CMT-017), so derivation would mark
+  every node with files and bury the agent's meaning; a new concept in a modified file cannot be derived.
+- **Showing interface changes inline in the file view.** The list is an overview to read before the files; inline it
+  would scatter and repeat the diff.
+- **Renames declared by previous IDs, ordered steps and animation.** A rename is one entry with both ranges, and review
+  steps already order the change (Q-61).
+- **The name "declarations".** The list holds CLI flags, HTTP routes and configuration keys as well as code
+  declarations, so the seed key is `interface` and the term Interface change.
+
+## Q-65 — Derived Go interface changes, their impact, and the extractor boundary
+
+Accepted by the repository owner on 2026-12-10 for contract revision 18. After revision 17, the owner asked how rvw could obtain interface
+facts itself, with gopls as the example, then asked for an extractor interface with one package per language. Offered
+a syntax-only design that cannot tell breaking from additive changes, the owner chose type-aware derivation with
+breaking-change detection.
+
+Decision: for Go, rvw type-checks the changed packages on both sides and derives their interface changes and each
+change's impact by Go's compatibility rules (REQ-API-001 to REQ-API-006). It writes the module trees from the snapshot
+into a private temporary directory, runs the local `go` toolchain offline through `golang.org/x/tools/go/packages`,
+and compares the exported objects with `golang.org/x/exp/apidiff`. The derived list is a projection of the snapshot:
+the server generation computes it after the review UI is served, recomputes it on refresh, and never carries or stores
+it (REQ-SES-019). The Interface changes view joins it with the agent's entries by overlapping ranges and shows where
+the agent's impact disagrees (REQ-NAV-019). This is the owner's choice, not Q-64's revisit condition, which has not
+been met. Q-64's rejection of extractor commands configured in the repository stands: rvw runs only the user's own
+`go`, with settings it fixes, and no command the repository names.
+
+Q-64's reasons against running a toolchain, answered:
+
+- *It runs repository code.* `go list` with `CGO_ENABLED=0` and `GOTOOLCHAIN=local` compiles nothing from cgo and
+  cannot switch to a toolchain the module names; `go:generate` directives and tests are not run.
+- *Network and worktree writes.* `GOPROXY=off` forbids downloads and direct VCS fetches, so a module missing from
+  the cache is a load error (REQ-API-006). The toolchain runs in a temporary directory, never in the worktree, and
+  writes only to its own caches.
+- *`uncommitted` needs materialising.* Every source has a snapshot tree; rvw writes it out from Git objects
+  (REQ-API-002).
+- *Minutes on a cold cache.* Still true. The work runs after the UI is served, is bounded at 120 s, and the view says
+  when it ran out (REQ-API-005).
+
+Structure: one capability module, `internal/iface`, owns the interface-change vocabulary (change, status, range,
+impact, origin), the changed-line rule for the agent's entries, seed entry rules, the join and the counts. It defines the
+consumer-owned `Extractor` interface: one call per derivation, given the two sides' trees and the changed paths,
+returning derived changes or per-package failures. Comparison and impact are language rules, so they belong to the
+language package: `internal/language/go/interfaces` (package `interfaces`) owns loading, comparison and the
+`apidiff` mapping. `internal/language` owns path-to-language detection, moved from `internal/highlight`.
+`internal/source` writes a snapshot tree to a directory, since it owns every Git read. `cmd/rvw` builds an explicit
+map from language to extractor; there is no registry. With one implementation, the interface is justified as the
+language boundary at the owner's direction rather than by two implementations.
+
+Measured on this repository: loading two packages with type information takes 0.14 s with a warm build cache, 0.45 s
+when also type-checking every dependency from source, and 3.8 s with an empty build cache. Comparing 8 packages with
+`apidiff` takes 1.2 ms. `apidiff.Change` has a message and a compatibility flag but no position or object.
+
+Rejected:
+
+- **Syntax-only derivation from changed files.** No toolchain, cache or temporary tree, and fast. It cannot classify
+  impact and misses changes through embedded types, aliases and build constraints; the owner wants breaking changes
+  detected.
+- **gopls as a child process.** The same toolchain needs, plus a long-lived language server whose lifecycle rvw would
+  own and a protocol with no compatibility report.
+- **Type-checking the worktree for the head side.** The worktree may differ from the snapshot, and the toolchain must not
+  write in the repository.
+- **`git archive` to write the trees.** `export-ignore` and `export-subst` attributes drop or rewrite files.
+- **Rules of rvw's own for compatibility.** `apidiff` encodes Go's compatibility rules; a second copy would drift.
+- **Marking any agent impact that differs from the derived one.** rvw derives only breaking or not, so every
+  `compatible` claim would be marked against a derived `additive` with nothing wrong. Deriving `compatible` for a
+  modified object instead would mark every `additive` claim, and would need rvw's own reading of `apidiff`'s
+  messages. An entry disagrees when exactly one side is `breaking` (REQ-NAV-019).
+- **Extractor commands configured in the repository.** Q-64's reasons are unchanged.
+- **One package holding every language's extraction.** The owner rejected it: each language's rules would share a
+  package and grow into one another.
+- **A registry that language packages join on import.** That is hidden initialisation by import; the explicit map in
+  `cmd/rvw` shows which languages are derived.
+
+Risks, accepted:
+
+- `apidiff` reports a message per change and no object, so the Go extractor maps each message to its object by the
+  name that begins it. `golang.org/x/exp` promises no compatibility, so the version is pinned and a test over fixture
+  modules fails if the format changes.
+- A module with `replace` directives to paths outside the tree, a workspace (`go.work`), or cgo-only declarations
+  loads differently or not at all; such packages are named as not derived.
+- A changed module whose dependencies are not in the module cache is not derived until the user downloads them.
+- `apidiff` judges compatibility for importers of a package; it does not see a change that breaks only reflection or
+  a `go:linkname` user.

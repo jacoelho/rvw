@@ -207,16 +207,12 @@ func gitHunkHeaders(t *testing.T, r *testRepo, paths ...string) []string {
 	return out
 }
 
-// sideText rebuilds one side's content from lines and whether the last line ends without EOL.
-func sideText(lines []string, noEOL bool) string {
+// sideText rebuilds one side's content from lines and the last line's ending.
+func sideText(lines []string, lastEnd string) string {
 	if len(lines) == 0 {
 		return ""
 	}
-	s := strings.Join(lines, "\n")
-	if !noEOL {
-		s += "\n"
-	}
-	return s
+	return strings.Join(lines, "\n") + lastEnd
 }
 
 // reconstruct rebuilds both sides of file i from its hunks and the context lines of its gaps,
@@ -225,7 +221,13 @@ func (f *fixture) reconstruct(i int, d fileDiffDTO) (oldText, newText string) {
 	f.t.Helper()
 	t := f.t
 	var oldLines, newLines []string
-	var oldNoEOL, newNoEOL bool
+	oldEnd, newEnd := "\n", "\n"
+	ending := func(noEOL bool) string {
+		if noEOL {
+			return ""
+		}
+		return "\n"
+	}
 	gap := func(g *gapDTO, where string) {
 		if g == nil {
 			return
@@ -246,7 +248,7 @@ func (f *fixture) reconstruct(i int, d fileDiffDTO) (oldText, newText string) {
 			}
 			oldLines, newLines = append(oldLines, l.T), append(newLines, l.T)
 		}
-		oldNoEOL, newNoEOL = false, false
+		oldEnd, newEnd = "\n", "\n"
 	}
 	for h, hk := range d.Hunks {
 		gap(hk.GapBefore, fmt.Sprintf("hunk %d", h))
@@ -256,26 +258,26 @@ func (f *fixture) reconstruct(i int, d fileDiffDTO) (oldText, newText string) {
 					t.Fatalf("file %d context line %+v, want old %d new %d", i, l, len(oldLines)+1, len(newLines)+1)
 				}
 				oldLines, newLines = append(oldLines, l.T), append(newLines, l.T)
-				oldNoEOL, newNoEOL = l.NoEOL, l.NoEOL
+				oldEnd, newEnd = ending(l.NoEOL), ending(l.NoEOL)
 			}
 			for _, l := range b.Del {
 				if l.Old != len(oldLines)+1 || l.New != 0 {
 					t.Fatalf("file %d deleted line %+v, want old %d", i, l, len(oldLines)+1)
 				}
 				oldLines = append(oldLines, l.T)
-				oldNoEOL = l.NoEOL
+				oldEnd = ending(l.NoEOL)
 			}
 			for _, l := range b.Add {
 				if l.New != len(newLines)+1 || l.Old != 0 {
 					t.Fatalf("file %d added line %+v, want new %d", i, l, len(newLines)+1)
 				}
 				newLines = append(newLines, l.T)
-				newNoEOL = l.NoEOL
+				newEnd = ending(l.NoEOL)
 			}
 		}
 	}
 	gap(d.GapAfter, "trailing")
-	return sideText(oldLines, oldNoEOL), sideText(newLines, newNoEOL)
+	return sideText(oldLines, oldEnd), sideText(newLines, newEnd)
 }
 
 // TestDiffReconstructsBothSides checks that for each text file, the hunks plus the expandable gaps

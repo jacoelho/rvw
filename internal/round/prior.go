@@ -34,7 +34,7 @@ func Delivered(snap *source.Snapshot, draft review.Draft, at time.Time) Delivery
 			f := snap.File(c.File)
 			e.Key = KeyOf(f)
 			if k := c.Target.Kind(); k == review.TargetLine || k == review.TargetRange {
-				e.Blob = f.Side(c.Target.Side() == review.New)
+				e.Blob = f.SideBlob(c.Target.Side())
 			}
 		}
 		d.Comments = append(d.Comments, e)
@@ -156,7 +156,7 @@ func stateOf(cur, rev Version) State {
 
 // staticStatus is a line or range comment's status as far as the changed-file list decides it.
 func staticStatus(f source.ChangedFile, e Earlier) Status {
-	cur := f.Side(e.Target.Side() == review.New)
+	cur := f.SideBlob(e.Target.Side())
 	switch {
 	case cur.ID == "" || cur.Submodule():
 		return StatusUnplaced
@@ -243,7 +243,7 @@ func (p *Prior) reviewedNew(i int) (source.Blob, bool, error) {
 		return source.Blob{}, false, fmt.Errorf("file index %d out of range", i)
 	}
 	r := p.reviewed[i]
-	if r == nil || !p.states[i].Changed() || r.Version.New == (source.Blob{}) || !p.snap.File(i).HasSide(true) {
+	if r == nil || !p.states[i].Changed() || r.Version.New == (source.Blob{}) || !p.snap.File(i).HasSide(source.SideNew) {
 		return source.Blob{}, false, nil
 	}
 	return r.Version.New, true, nil
@@ -320,8 +320,8 @@ type Placed struct {
 // is non-nil only when ctx ends, since a killed git then reports its own failure instead.
 func (p *Prior) Place(ctx context.Context, i int) ([]Placed, error) {
 	type group struct {
-		blob    source.Blob
-		newSide bool
+		blob source.Blob
+		side source.Side
 	}
 	// changes is a group's hunks, nil when its blob is missing or not text, or why the diff failed.
 	type changes struct {
@@ -337,10 +337,10 @@ func (p *Prior) Place(ctx context.Context, i int) ([]Placed, error) {
 		start, end := c.Target.Lines()
 		pl := Placed{ID: c.ID, Status: c.Status, Start: start, End: end}
 		if c.Status == StatusPending {
-			g := group{blob: c.Blob, newSide: c.Target.Side() == review.New}
+			g := group{blob: c.Blob, side: c.Target.Side()}
 			ch, seen := diffs[g]
 			if !seen {
-				h, err := p.snap.ChangesFrom(ctx, i, g.newSide, g.blob)
+				h, err := p.snap.ChangesFrom(ctx, i, g.side, g.blob)
 				switch {
 				case ctx.Err() != nil:
 					// err may be nil when git finished just before the cancel.

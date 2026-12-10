@@ -100,7 +100,7 @@ func TestRefreshCarriesTheDraftOver(t *testing.T) {
 	if err := s.SetSummary("the summary"); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.SetViewed([]int{indexOf(t, snap, "a.txt"), indexOf(t, snap, "kept.txt")}, true); err != nil {
+	if err := s.MarkViewed([]int{indexOf(t, snap, "a.txt"), indexOf(t, snap, "kept.txt")}); err != nil {
 		t.Fatal(err)
 	}
 	before := commentsByID(s.Draft())
@@ -410,7 +410,7 @@ func TestRefreshToTheSameTreesWithAnotherListing(t *testing.T) {
 	mustCreate(t, s, "F", file("b.txt"), "on b")
 	mustCreate(t, s, "C", line("c.txt", review.New, 11), "on c 11")
 	mustCreate(t, s, "R", reviewTarget, "on the review")
-	if err := s.SetViewed([]int{indexOf(t, first, "b.txt"), indexOf(t, first, "c.txt")}, true); err != nil {
+	if err := s.MarkViewed([]int{indexOf(t, first, "b.txt"), indexOf(t, first, "c.txt")}); err != nil {
 		t.Fatal(err)
 	}
 	before := commentsByID(s.Draft())

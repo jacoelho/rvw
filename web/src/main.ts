@@ -2,7 +2,7 @@
 // the page shown after the session ends.
 
 import { Api, type MovedComment, type Scope, HttpError, isGone, type RenameDetection, Superseded, type Target } from "./api";
-import { count, h } from "./dom";
+import { agentMark, count, h } from "./dom";
 import mark from "./favicon.svg";
 import { mountIcons } from "./fileicon";
 import { FileView, type Step } from "./fileview";
@@ -11,8 +11,13 @@ import { type GoTarget, Palette } from "./palette";
 import { clock, State, targetLabel } from "./state";
 import { ReviewStrip } from "./strip";
 import { FileTree } from "./tree";
+import type { FileOrder } from "./arrangement";
+import { diagramList, DiagramView } from "./diagram";
+import { interfaceEntry, InterfaceView } from "./iface";
 
 const TOKEN_KEY = "rvw.token";
+/** Each rvw session has its own port, so this key's choice lasts one session (REQ-NAV-012). */
+const ORDER_KEY = "rvw.order";
 
 function takeToken(): string {
   const m = /(?:^#|&)token=([^&]+)/.exec(location.hash);
@@ -91,6 +96,12 @@ class Page {
   /** Tells the other tabs of this session that one is closing, so they show presence at once (Q-42). */
   private readonly tabs = new BroadcastChannel("rvw");
   private toastTimer = 0;
+  /** The agent's diagrams over the file view; null when the session has none (REQ-NAV-014). */
+  private readonly diagrams: DiagramView | null = null;
+  private markDiagram: (k: number) => void = () => {};
+  /** The agent's interface changes over the file view; null when the session has none (REQ-NAV-017). */
+  private readonly iface: InterfaceView | null = null;
+  private markIface: (open: boolean) => void = () => {};
 
   constructor(
     private readonly api: Api,
@@ -165,12 +176,50 @@ class Page {
     const treeEl = h("div", "tree");
     const sidebarHead = h("div", "sidebar-head");
     sidebarHead.append(this.filter);
-    sidebar.append(sidebarHead, treeEl);
+    const fileOrder: FileOrder = sessionStorage.getItem(ORDER_KEY) === "tree" ? "tree" : "agent";
+    sidebar.append(sidebarHead);
+    if (state.diagrams.length > 0) {
+      const list = diagramList(state.diagrams, (k) => this.run(this.showDiagram(k)));
+      this.markDiagram = list.mark;
+      sidebar.append(list.el);
+    }
+    const ifaceEntry = state.interfaceChanges.length > 0 || state.derives ? interfaceEntry(() => this.run(this.showInterface()), !state.derives) : null;
+    if (ifaceEntry) {
+      this.markIface = ifaceEntry.mark;
+      sidebar.append(ifaceEntry.el);
+    }
+    // The Files heading separates the file list from what sits above it, and carries the order switch.
+    if (state.diagrams.length > 0 || ifaceEntry || state.steps.length > 0) {
+      const filesHead = h("div", "sidebar-group-head");
+      filesHead.append(h("span", "", "Files"));
+      if (state.steps.length > 0) filesHead.append(this.orderSwitch(fileOrder));
+      sidebar.append(filesHead);
+    }
+    sidebar.append(treeEl);
 
     const content = h("main", "content");
     const fileHeader = h("div", "file-header");
     const diffEl = h("div", "diff");
     content.append(fileHeader, diffEl);
+    if (state.diagrams.length > 0) {
+      this.diagrams = new DiagramView(state, {
+        open: (i) => this.run(this.select(i)),
+        order: () => this.tree.fullOrder(),
+      });
+      content.append(this.diagrams.el);
+    }
+    if (ifaceEntry) {
+      this.iface = new InterfaceView(
+        state,
+        api,
+        {
+          open: (file, side, line) => this.run(this.goTo({ file, side, line })),
+          failed: (err) => this.failed(err),
+        },
+        ifaceEntry.rows,
+      );
+      content.append(this.iface.el);
+    }
 
     const body = h("div", "body");
     body.append(sidebar, content);
@@ -195,6 +244,7 @@ class Page {
       state,
       (i) => this.run(this.select(i)),
       (files, viewed) => this.run(this.state.setViewed(files, viewed)),
+      fileOrder,
     );
     this.strip.draw();
     this.finish = new FinishDialog(state, api, {
@@ -227,6 +277,9 @@ class Page {
         case "counts":
           this.tree.refresh();
           this.renderTotals();
+          break;
+        case "derivation":
+          this.iface?.derivationChanged();
           break;
         case "generated":
           if (this.state.generated.size > 0) this.regroup();
@@ -269,6 +322,7 @@ class Page {
     const order = this.tree.order();
     const first = order.find((i) => !this.tree.isFolded(i)) ?? order[0];
     if (first !== undefined) this.run(this.select(first, true));
+    if (this.diagrams) this.openDiagram(0);
     this.watchPresence();
     this.pollNow();
   }
@@ -306,6 +360,7 @@ class Page {
   /** Shows file i; true once it is shown. */
   private async select(i: number, auto = false): Promise<boolean> {
     this.autoSelected = auto;
+    if (!auto) this.closeOverlay();
     this.tree.select(i, false);
     const shown = (await this.fileView.show(i)) === "shown";
     // show is refused while the editor cannot be left; the tree follows the shown file, and expands
@@ -314,6 +369,67 @@ class Page {
     this.strip.show(this.fileView.file);
     if (shown && !auto) this.showFiles(false);
     return shown;
+  }
+
+  /** Shows diagram k over the file view once the open comment is left, so no unsaved text is hidden. */
+  private async showDiagram(k: number): Promise<void> {
+    if (this.inactive || !(await this.fileView.leaveEditor())) return;
+    this.openDiagram(k);
+    this.showFiles(false);
+  }
+
+  /** Shows the interface changes over the file view once the open comment is left. */
+  private async showInterface(): Promise<void> {
+    if (this.inactive || !this.iface || !(await this.fileView.leaveEditor())) return;
+    this.closeOverlay();
+    this.iface.show();
+    this.markIface(true);
+    app.classList.add("overlay-open");
+    this.iface.el.focus();
+    this.showFiles(false);
+  }
+
+  /** Whether a diagram or the interface changes cover the file view. */
+  private get overlaid(): boolean {
+    return (this.diagrams?.shown ?? -1) >= 0 || (this.iface?.shown ?? false);
+  }
+
+  private openDiagram(k: number): void {
+    if (!this.diagrams) return;
+    this.iface?.hide();
+    this.markIface(false);
+    this.diagrams.show(k);
+    this.markDiagram(k);
+    app.classList.add("overlay-open");
+    this.diagrams.el.focus();
+  }
+
+  private closeOverlay(): void {
+    this.diagrams?.hide();
+    this.markDiagram(-1);
+    this.iface?.hide();
+    this.markIface(false);
+    app.classList.remove("overlay-open");
+  }
+
+  /** Back from a diagram or the interface changes to the file shown last, or to the first file when none was. */
+  private backToFile(): void {
+    const i = this.fileView.file;
+    if (i >= 0) {
+      this.closeOverlay();
+      return;
+    }
+    const first = this.tree.order()[0];
+    if (first !== undefined) this.run(this.select(first));
+  }
+
+  /** d: from a file, the diagram shown last; on a diagram, the next one; D, the previous one. */
+  private cycleDiagram(dir: Step): void {
+    if (!this.diagrams) return;
+    const n = this.state.diagrams.length;
+    const shown = this.diagrams.shown;
+    const k = shown < 0 ? this.diagrams.last : (shown + dir + n) % n;
+    this.run(this.showDiagram(k));
   }
 
   /**
@@ -342,6 +458,7 @@ class Page {
     if (this.inactive) return;
     if (t.file === this.fileView.file && this.fileView.loaded) {
       if (!(await this.fileView.leaveEditor())) return;
+      this.closeOverlay();
     } else if (!(await this.select(t.file))) {
       return;
     }
@@ -528,11 +645,21 @@ class Page {
       } else if (app.classList.contains("files-open")) {
         e.preventDefault();
         this.showFiles(false);
+      } else if (this.overlaid) {
+        e.preventDefault();
+        this.backToFile();
       }
       return;
     }
     if (this.finish.isOpen || e.metaKey || e.ctrlKey || e.altKey) return;
     if (e.target instanceof Element && e.target.closest("input, textarea, select, [contenteditable]")) return;
+    if (e.key === "d" || e.key === "D") {
+      e.preventDefault();
+      this.cycleDiagram(e.key === "d" ? 1 : -1);
+      return;
+    }
+    // Over a diagram or the interface changes, only the keys that leave it act; the rest would act on the hidden file.
+    if (this.overlaid && !["j", "k", "/"].includes(e.key)) return;
     switch (e.key) {
       case "j":
         this.moveFile(1);
@@ -624,6 +751,32 @@ class Page {
     // While counts or marks stream in, poll faster so the tree fills promptly.
     const settled = this.state.countsDone && this.state.whitespaceDone;
     this.poll = window.setTimeout(() => void this.pollStatus(run), settled ? this.state.statusIntervalMs : Math.min(1000, this.state.statusIntervalMs));
+  }
+
+  private orderSwitch(initial: FileOrder): HTMLElement {
+    const group = h("div", "seg compact order-switch");
+    group.setAttribute("role", "group");
+    group.setAttribute("aria-label", "File order");
+    const agent = h("button", "order-btn");
+    agent.append(agentMark(), "Agent order");
+    agent.title = "The order the agent chose for this change";
+    const tree = h("button", "order-btn", "Tree");
+    tree.title = "Files by directory";
+    const show = (order: FileOrder): void => {
+      agent.setAttribute("aria-pressed", String(order === "agent"));
+      tree.setAttribute("aria-pressed", String(order === "tree"));
+    };
+    const choose = (order: FileOrder): void => {
+      sessionStorage.setItem(ORDER_KEY, order);
+      show(order);
+      this.tree.setOrder(order);
+      this.strip.draw();
+    };
+    agent.addEventListener("click", () => choose("agent"));
+    tree.addEventListener("click", () => choose("tree"));
+    show(initial);
+    group.append(agent, tree);
+    return group;
   }
 
   /**

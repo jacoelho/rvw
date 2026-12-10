@@ -61,6 +61,17 @@ your default browser. If the browser cannot be opened, paste the URL yourself.
   carries your comments over: a line or range comment whose lines changed becomes a file comment,
   and one whose file left the change becomes a review comment, with its text kept; the page lists
   the moved comments. Other open tabs reload.
+- When the agent's seed has diagrams, the page opens on the first one, drawn with the bundled
+  [pele](https://github.com/obsidianmd/pele) renderer. They are listed above the file list; clicking a
+  node opens the files it names. Parts the agent marks added, removed or modified are drawn in their
+  own styles, with a legend.
+- When the seed lists interface changes, or the change touches Go packages, an **Interface changes**
+  entry above the file list shows them: counts by status, then each change's name, status, quoted
+  lines with `-` and `+` marks, and the agent's impact and note; each range opens its file at those
+  lines. For Go, rvw derives the exported API changes itself with `go/packages` and apidiff, offline
+  and in the background, and marks each one breaking or additive; it shows which agent entries
+  disagree with that impact, which derived changes the agent did not list, and which packages it
+  could not load and why.
 
 Keys:
 
@@ -75,9 +86,10 @@ Keys:
 | `w` | toggle Wrap lines |
 | `←` / `→` | scroll the split view sideways |
 | `/` | focus the file filter |
+| `d` / `D` | show the agent's diagram shown last, then the next / previous one |
 | `⌘K` | search: files, `path:line`, `:line`, `#text` |
 | `⌘↵` | save the comment; in the Finish dialog, send; elsewhere, open Finish |
-| `Esc` | close the editor, else the dialog |
+| `Esc` | close the editor, else the dialog, else return from a diagram or the interface changes to the file |
 
 In the search palette, plain text finds changed files by fuzzy path; `path:12` opens the best match at line 12;
 `:12` goes to line 12 of the shown file; `#text` searches the changed files' contents (at least 3 characters, a fixed

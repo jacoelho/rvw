@@ -49,7 +49,7 @@ func newRoundsFixture(t *testing.T) roundsFixture {
 	// r2 keeps r1's line 3, inserts two lines after line 1 and edits line 8.
 	r2 := numbered(10, map[int]string{1: "01\nins 1\nins 2", 3: "03 r1", 8: "08 r2"})
 	r.write("a.txt", r2)
-	snap := resolve(t, r.dir, branchSource(t, "base", true))
+	snap := resolve(t, r.dir, branchSource(t, "base", source.HeadUncommitted))
 	return roundsFixture{
 		r: r, snap: snap, i: fileIndex(t, snap, "a.txt"),
 		base: r.objectID("base", "a.txt"), r1: reviewed, r1Text: r1, r2Text: r2,
@@ -144,19 +144,19 @@ func TestChangesFrom(t *testing.T) {
 	f := newRoundsFixture(t)
 	type hr = source.HunkRange
 	for _, tc := range []struct {
-		name    string
-		newSide bool
-		from    source.Blob
-		want    []hr
+		name string
+		side source.Side
+		from source.Blob
+		want []hr
 	}{
 		// @@ -1,0 +2,2 @@ and @@ -8 +10 @@
-		{"r1 to the new side", true, source.Blob{Mode: "100644", ID: f.r1}, []hr{{1, 0, 2, 2}, {8, 1, 10, 1}}},
+		{"r1 to the new side", source.SideNew, source.Blob{Mode: "100644", ID: f.r1}, []hr{{1, 0, 2, 2}, {8, 1, 10, 1}}},
 		// r1's line 3 is base's line 3 edited: @@ -3 +3 @@
-		{"r1 to the old side", false, source.Blob{Mode: "100644", ID: f.r1}, []hr{{3, 1, 3, 1}}},
-		{"another mode diffs lines only", true, source.Blob{Mode: "100755", ID: f.r1}, []hr{{1, 0, 2, 2}, {8, 1, 10, 1}}},
-		{"the side's own blob", false, source.Blob{Mode: "100644", ID: f.base}, nil},
+		{"r1 to the old side", source.SideOld, source.Blob{Mode: "100644", ID: f.r1}, []hr{{3, 1, 3, 1}}},
+		{"another mode diffs lines only", source.SideNew, source.Blob{Mode: "100755", ID: f.r1}, []hr{{1, 0, 2, 2}, {8, 1, 10, 1}}},
+		{"the side's own blob", source.SideOld, source.Blob{Mode: "100644", ID: f.base}, nil},
 	} {
-		got, err := f.snap.ChangesFrom(t.Context(), f.i, tc.newSide, tc.from)
+		got, err := f.snap.ChangesFrom(t.Context(), f.i, tc.side, tc.from)
 		if err != nil {
 			t.Errorf("%s: %v", tc.name, err)
 			continue
@@ -178,7 +178,7 @@ func TestChangesFrom(t *testing.T) {
 		{"gitlink", source.Blob{Mode: "160000", ID: f.r1}, source.ErrNotText},
 		{"large earlier blob", source.Blob{Mode: "100644", ID: f.r.hashed(strings.Repeat("x", source.LargeBytes+1) + "\n")}, source.ErrNotText},
 	} {
-		if _, err := f.snap.ChangesFrom(t.Context(), f.i, true, tc.from); !errors.Is(err, tc.want) {
+		if _, err := f.snap.ChangesFrom(t.Context(), f.i, source.SideNew, tc.from); !errors.Is(err, tc.want) {
 			t.Errorf("%s: ChangesFrom error %v, want %v", tc.name, err, tc.want)
 		}
 	}
@@ -195,11 +195,11 @@ func TestChangesFrom(t *testing.T) {
 		rl.write("big.txt", tc.content)
 		bs := resolve(t, rl.dir, source.Uncommitted())
 		bi := fileIndex(t, bs, "big.txt")
-		if _, err := bs.ChangesFrom(t.Context(), bi, true, smallFrom); !errors.Is(err, source.ErrNotText) {
+		if _, err := bs.ChangesFrom(t.Context(), bi, source.SideNew, smallFrom); !errors.Is(err, source.ErrNotText) {
 			t.Errorf("large current side, %s: ChangesFrom error %v, want ErrNotText", tc.name, err)
 		}
 		same := source.Blob{Mode: "100644", ID: rl.hashed(tc.content)}
-		if got, err := bs.ChangesFrom(t.Context(), bi, true, same); err != nil || got != nil {
+		if got, err := bs.ChangesFrom(t.Context(), bi, source.SideNew, same); err != nil || got != nil {
 			t.Errorf("equal large blobs, %s: ChangesFrom = %+v, %v; want nil", tc.name, got, err)
 		}
 	}
@@ -217,10 +217,10 @@ func TestChangesFrom(t *testing.T) {
 		t.Fatalf("fixture: %+v is not a rename from old.dat", renamed.File(ri))
 	}
 	earlier := source.Blob{Mode: "100644", ID: ra.hashed(numbered(10, map[int]string{2: "02 earlier"}))}
-	if _, err := renamed.ChangesFrom(t.Context(), ri, false, earlier); !errors.Is(err, source.ErrNotText) {
+	if _, err := renamed.ChangesFrom(t.Context(), ri, source.SideOld, earlier); !errors.Is(err, source.ErrNotText) {
 		t.Errorf("old side under a binary path: ChangesFrom error %v, want ErrNotText", err)
 	}
-	if got, err := renamed.ChangesFrom(t.Context(), ri, true, earlier); err != nil || len(got) != 2 {
+	if got, err := renamed.ChangesFrom(t.Context(), ri, source.SideNew, earlier); err != nil || len(got) != 2 {
 		t.Errorf("new side under a text path: ChangesFrom = %+v, %v; want two hunks", got, err)
 	}
 
@@ -229,7 +229,7 @@ func TestChangesFrom(t *testing.T) {
 	r.commit("base")
 	r.write("added.txt", "new\n")
 	snap := resolve(t, r.dir, source.Uncommitted())
-	_, err := snap.ChangesFrom(t.Context(), fileIndex(t, snap, "added.txt"), false, source.Blob{Mode: "100644", ID: f.r1})
+	_, err := snap.ChangesFrom(t.Context(), fileIndex(t, snap, "added.txt"), source.SideOld, source.Blob{Mode: "100644", ID: f.r1})
 	if err == nil || errors.Is(err, source.ErrMissing) || errors.Is(err, source.ErrNotText) {
 		t.Errorf("old side of an added file: ChangesFrom error %v, want a plain failure", err)
 	}
@@ -249,7 +249,7 @@ func TestWhitespaceOnly(t *testing.T) {
 	reviewed := r.objectID("HEAD", "a.txt")
 	// Since r1: line 3 re-indented, line 25 edited again. Since base, line 25 differs from r1 too.
 	r.write("a.txt", numbered(30, map[int]string{3: "  03", 25: "25 r2"}))
-	snap := resolve(t, r.dir, branchSource(t, "base", true))
+	snap := resolve(t, r.dir, branchSource(t, "base", source.HeadUncommitted))
 	i := fileIndex(t, snap, "a.txt")
 
 	full, err := snap.Diff(t.Context(), i)

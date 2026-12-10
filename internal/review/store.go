@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
@@ -82,7 +83,24 @@ func OpenStore(dir, key string) (*Store, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &Store{draftPath: filepath.Join(dir, key+".json"), lock: lock, key: key}, nil
+	return &Store{draftPath: draftPath(dir, key), lock: lock, key: key}, nil
+}
+
+func draftPath(dir, key string) string { return filepath.Join(dir, key+".json") }
+
+// DraftExists reports whether dir holds a draft file for key, without taking its lock or reading
+// it, and returns the file's path.
+func DraftExists(dir, key string) (path string, exists bool, err error) {
+	path = draftPath(dir, key)
+	_, err = os.Stat(path)
+	switch {
+	case err == nil:
+		return path, true, nil
+	case errors.Is(err, fs.ErrNotExist):
+		return path, false, nil
+	default:
+		return path, false, fmt.Errorf("look for draft: %w", err)
+	}
 }
 
 // unownedHoldWait bounds waiting for a held lock that records no URL. A git child forked by this
