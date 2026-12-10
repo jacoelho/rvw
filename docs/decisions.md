@@ -1773,7 +1773,7 @@ Behaviour is unchanged, and tests written before the move pin it: the timeout re
 and vendored files, cancellation on refresh, and placement failure. Three deviations from the contract are kept, not
 fixed, because fixing them changes behaviour: a change to Go test files alone makes rvw derive (REQ-NAV-019 reads
 "Go packages"); the timeout report names test-only, `main` and renamed-away directories (REQ-API-001); and `.GO`
-counts as Go for eligibility while the extractor and REQ-NAV-005 match `.go` case-sensitively. Q-68 proposes contract text for eligibility by old path.
+counts as Go for eligibility while the extractor and REQ-NAV-005 match `.go` case-sensitively. Q-68 accepts eligibility by old path into the contract.
 
 Rejected:
 
@@ -1819,7 +1819,7 @@ human could then read one view's list beside another view's content.
 
 ## Q-68 — Derivation as built
 
-Proposed for contract revision 20; not accepted. The pre-PR review of revisions 18 to 19 found three places where the code and the accepted text of REQ-API-001, REQ-API-005 and REQ-API-006 differ. The owner chose to change the text, not the code.
+Accepted by the repository owner on 2026-12-10 for contract revision 20. The pre-PR review of revisions 18 to 19 found three places where the code and the accepted text of REQ-API-001, REQ-API-005 and REQ-API-006 differ. The owner chose to change the text, not the code.
 
 Decision:
 

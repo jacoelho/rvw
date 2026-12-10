@@ -121,7 +121,7 @@ each row by name (Q-67). New: REQ-NAV-020 and AC-NAV-008. **It changes REQ-NAV-0
 accepted, and REQ-NAV-017 and AC-NAV-007, which revision 17 accepted**: diagrams and the Interface changes entry are no
 longer listed above the file list, but in views of their own beside it.
 
-Contract revision: 20, 2026-12-10, against workspace `main` at 8050366. Proposed, not accepted: derivation matches what
+Contract revision: 20, 2026-12-10, against workspace `main` at 8050366. Accepted by the repository owner on 2026-12-10: derivation matches what
 rvw does where revision 18's text and the code differ (Q-68). **It changes REQ-API-001, REQ-API-005 and REQ-API-006,
 which revision 18 accepted**: a package is eligible through a changed file's old or new path, a refresh stops a running
 derivation only when it serves a new snapshot, and a module whose files cannot be written is a reason a package is not
@@ -984,9 +984,9 @@ Basis: Proposed (Q-19).
 
 #### REQ-API-001 — Packages eligible for derivation
 
-Status: proposed
+Status: accepted
 Statement: After the review UI is served, the rvw command shall derive interface changes for each Go package directory that holds a changed file whose old or new path ends in `.go` and not `_test.go`, that is not in a vendored directory (REQ-NAV-004), and whose package is not `main` on a side where it exists.
-Basis: Accepted (Q-65); the old path, proposed in revision 20 (Q-68). Type information can change through a file the change does not touch only via a changed package, so the changed packages are the ones to compare. Test files and `main` packages export nothing another package imports. A file moved or renamed out of a package changes the package it left, which its displayed path does not name.
+Basis: Accepted (Q-65); the old path, accepted in revision 20 (Q-68). Type information can change through a file the change does not touch only via a changed package, so the changed packages are the ones to compare. Test files and `main` packages export nothing another package imports. A file moved or renamed out of a package changes the package it left, which its displayed path does not name.
 
 #### REQ-API-002 — Trees to type-check
 
@@ -1008,15 +1008,15 @@ Basis: Accepted (Q-65). A type can change through an embedded or aliased type de
 
 #### REQ-API-005 — Bounds of derivation
 
-Status: proposed
+Status: accepted
 Statement: The rvw command shall run one derivation at a time, stop it and its child processes 120 seconds after it starts, write at most 2 GiB of files per side, retain only derived changes, keep at most 5,000 of them, and stop a derivation that is running when a refresh serves a new snapshot (REQ-SES-019) or the session ends.
-Basis: Accepted (Q-65); stopping on a new snapshot alone, proposed in revision 20 (Q-68). A refresh that finds nothing new keeps the same snapshot, so its derivation would give the same result. Measured on this repository: loading two changed packages takes 0.14 s with a warm build cache and 3.8 s with an empty one; a repository with many dependencies and an empty cache takes minutes, so the budget bounds the wait and the view says when it ran out.
+Basis: Accepted (Q-65); stopping on a new snapshot alone, accepted in revision 20 (Q-68). A refresh that finds nothing new keeps the same snapshot, so its derivation would give the same result. Measured on this repository: loading two changed packages takes 0.14 s with a warm build cache and 3.8 s with an empty one; a repository with many dependencies and an empty cache takes minutes, so the budget bounds the wait and the view says when it ran out.
 
 #### REQ-API-006 — Packages not derived
 
-Status: proposed
+Status: accepted
 Statement: If `go` is not on `PATH`, the files of a side's module root holding an eligible package cannot be written (REQ-API-002), a side of an eligible package does not load or type-check, or a limit of REQ-API-005 is reached, then the rvw command shall derive nothing for that package and report it as not derived with the write error, the toolchain's first error or the limit.
-Basis: Accepted (Q-65); the write error, proposed in revision 20 (Q-68). On a case-insensitive volume, two tree paths that differ only in case cannot both be written, and dropping one would type-check a different package. Deriving from one side alone would list every object of the other side as Added or Removed. The toolchain's error names what to fix, such as a module missing from the cache.
+Basis: Accepted (Q-65); the write error, accepted in revision 20 (Q-68). On a case-insensitive volume, two tree paths that differ only in case cannot both be written, and dropping one would type-check a different package. Deriving from one side alone would list every object of the other side as Added or Removed. The toolchain's error names what to fix, such as a module missing from the cache.
 
 ### Performance
 
