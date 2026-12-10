@@ -218,3 +218,17 @@ func TestRefreshPlacesDiagrams(t *testing.T) {
 		t.Fatalf("Diagrams = %+v; want %+v", got, want)
 	}
 }
+
+// TestStartRejectsSeedDiagramNodeOnce covers REQ-CMT-004: a node with a problem is reported once,
+// not again by each edge that names it.
+func TestStartRejectsSeedDiagramNodeOnce(t *testing.T) {
+	t.Parallel()
+	fx := newFixture(t)
+	st := openStore(t, t.TempDir(), fx.key(fx.last))
+	_, _, err := review.Start(t.Context(), st, fx.last, review.Fresh{Seed: parseSeed(t, diagramsSeed(
+		diagram(`{"id": "a", "label": "A"}, {"id": "b", "label": " "}`, `{"from": "a", "to": "b"}, {"from": "b", "to": "a"}`)))})
+	assertStepProblems(t, err, "node 2: blank label")
+	if err != nil && strings.Contains(err.Error(), "names no node") {
+		t.Errorf("edges naming the broken node add problems: %v", err)
+	}
+}

@@ -376,9 +376,9 @@ class Page {
   /** Shows file i; true once it is shown. */
   private async select(i: number, auto = false): Promise<boolean> {
     this.autoSelected = auto;
-    if (!auto) this.closeOverlay();
     this.tree.select(i, false);
     const shown = (await this.fileView.show(i)) === "shown";
+    if (shown && !auto) this.closeOverlay();
     // show is refused while the editor cannot be left; the tree follows the shown file, and expands
     // directories only for a file actually shown.
     this.tree.select(this.fileView.file);
@@ -398,7 +398,7 @@ class Page {
   }
 
   /** Shows the interface changes over the file view once the open comment is left. */
-  private async showInterface(row?: number, fromTab = false): Promise<void> {
+  private async showInterface(row?: string, fromTab = false): Promise<void> {
     if (this.inactive || !this.iface || !(await this.fileView.leaveEditor())) return;
     this.closeOverlay();
     if (row === undefined) this.iface.show();

@@ -12,7 +12,7 @@ export interface InterfaceHost {
   /** Shows file at line on side. */
   open(file: number, side: Side, line: number): void;
   /** Shows the view at row k, chosen in the panel's index. */
-  choose(k: number): void;
+  choose(key: string): void;
   failed(err: unknown): void;
 }
 
@@ -91,10 +91,12 @@ export class InterfaceView {
     this.el.hidden = true;
   }
 
-  /** Shows the view with row k at its top and focused. */
-  reveal(k: number): void {
+  /** Shows the view with the row of key at its top and focused; the view alone once no row has it. */
+  reveal(key: string): void {
     this.show();
-    this.chosen = rowKey(this.rows[k]!);
+    const k = this.rows.findIndex((r) => rowKey(r) === key);
+    if (k < 0) return;
+    this.chosen = key;
     this.indexList.refresh();
     this.list.scrollToIndex(k, "start");
     requestAnimationFrame(() => this.list.element(k)?.focus());
@@ -116,7 +118,7 @@ export class InterfaceView {
         b.title = r.derived ? `${name} in ${r.derived.package}` : name;
         if (rowKey(r) === this.chosen) b.setAttribute("aria-current", "true");
         b.append(h("code", "", name), h("span", `interface-index-status status-${status}`, status));
-        b.addEventListener("click", () => this.host.choose(k));
+        b.addEventListener("click", () => this.host.choose(rowKey(r)));
         return b;
       },
     });

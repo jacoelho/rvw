@@ -2,6 +2,8 @@ package review
 
 import (
 	"encoding/json/jsontext"
+	"encoding/json/v2"
+	"errors"
 	"fmt"
 	"slices"
 	"strings"
@@ -118,6 +120,7 @@ func parseSeedDiagram(raw jsontext.Value) diagramEntry {
 		problems = append(problems, fmt.Sprintf("%d edges; the limit is %d", len(w.Edges), MaxDiagramEdges))
 	}
 	ids := map[string]int{}
+	broken := map[string]bool{} // ids of nodes with a problem, so their edges add none of their own
 	for k, raw := range w.Nodes {
 		n, err := parseSeedNode(raw)
 		if err == nil {
@@ -127,6 +130,12 @@ func parseSeedDiagram(raw jsontext.Value) diagramEntry {
 		}
 		if err != nil {
 			problems = append(problems, fmt.Sprintf("node %d: %v", k+1, err))
+			var named struct {
+				ID string `json:"id"`
+			}
+			if json.Unmarshal(raw, &named) == nil {
+				broken[named.ID] = true
+			}
 			continue
 		}
 		ids[n.id] = k
@@ -134,7 +143,10 @@ func parseSeedDiagram(raw jsontext.Value) diagramEntry {
 	}
 	joined := map[[2]int]int{}
 	for k, raw := range w.Edges {
-		e, err := parseSeedEdge(raw, ids)
+		e, err := parseSeedEdge(raw, ids, broken)
+		if errors.Is(err, errBrokenNode) {
+			continue
+		}
 		if err == nil {
 			if first, dup := joined[[2]int{e.From, e.To}]; dup {
 				err = invalid("joins the nodes edge %d joins", first+1)
@@ -200,7 +212,10 @@ func parseSeedNode(raw jsontext.Value) (seedNode, error) {
 	return n, nil
 }
 
-func parseSeedEdge(raw jsontext.Value, ids map[string]int) (DiagramEdge, error) {
+// errBrokenNode is an edge naming a node whose own problem is already reported.
+var errBrokenNode = errors.New("names a node with a problem")
+
+func parseSeedEdge(raw jsontext.Value, ids map[string]int, broken map[string]bool) (DiagramEdge, error) {
 	var w struct {
 		From   *string `json:"from"`
 		To     *string `json:"to"`
@@ -213,12 +228,15 @@ func parseSeedEdge(raw jsontext.Value, ids map[string]int) (DiagramEdge, error) 
 	if w.From == nil || w.To == nil {
 		return DiagramEdge{}, invalid("missing from or to")
 	}
-	from, ok := ids[*w.From]
-	if !ok {
+	from, fromOK := ids[*w.From]
+	to, toOK := ids[*w.To]
+	if (!fromOK && broken[*w.From]) || (!toOK && broken[*w.To]) {
+		return DiagramEdge{}, errBrokenNode
+	}
+	if !fromOK {
 		return DiagramEdge{}, invalid("from %q names no node", *w.From)
 	}
-	to, ok := ids[*w.To]
-	if !ok {
+	if !toOK {
 		return DiagramEdge{}, invalid("to %q names no node", *w.To)
 	}
 	if from == to {

@@ -111,14 +111,14 @@ func (e Eligible) Derive(ctx context.Context, old, nw Tree, p Placer) ([]Derived
 		}
 		extracted, not = append(extracted, x...), append(not, n...)
 	}
-	derived, err := Place(runCtx, p, extracted)
+	derived, over, err := Place(runCtx, p, extracted)
 	if ctxErr := ctx.Err(); ctxErr != nil {
 		return nil, nil, ctxErr
 	}
 	if errors.Is(err, context.DeadlineExceeded) {
 		return nil, e.timedOut(), nil
 	}
-	return derived, not, err
+	return derived, append(not, over...), err
 }
 
 // timedOut names every package of the eligible files as not derived for REQ-API-005's time limit.
@@ -201,13 +201,14 @@ type Placer interface {
 	Marks(ctx context.Context, side source.Side, path string, lines source.LineRange) (*Marks, error)
 }
 
-// Place turns extracted changes into derived ones, sorted by package and name, keeping at most
-// MaxDerived, with each range marked by p. Long messages are cut. It is Derive's last step.
-func Place(ctx context.Context, p Placer, extracted []Extracted) ([]Derived, error) {
+// Place turns extracted changes into derived ones, sorted by package and name, with each range
+// marked by p. Long messages are cut. Past MaxDerived changes it keeps the packages whose changes
+// fit, in package order, and names the rest as not derived (REQ-API-006). It is Derive's last step.
+func Place(ctx context.Context, p Placer, extracted []Extracted) ([]Derived, []NotDerived, error) {
 	slices.SortStableFunc(extracted, func(a, b Extracted) int {
 		return cmp.Or(cmp.Compare(a.Package, b.Package), cmp.Compare(a.Name, b.Name))
 	})
-	extracted = extracted[:min(len(extracted), MaxDerived)]
+	extracted, over := keepPackages(extracted)
 	out := make([]Derived, 0, len(extracted))
 	for _, e := range extracted {
 		d := Derived{Package: e.Package, Name: e.Name, Status: e.Status, Impact: e.Impact, Messages: make([]string, len(e.Messages))}
@@ -216,14 +217,34 @@ func Place(ctx context.Context, p Placer, extracted []Extracted) ([]Derived, err
 		}
 		var err error
 		if d.Old, err = place(ctx, p, source.SideOld, e.Old); err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		if d.New, err = place(ctx, p, source.SideNew, e.New); err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		out = append(out, d)
 	}
-	return out, nil
+	return out, over, nil
+}
+
+// keepPackages returns the changes of the first packages of sorted whose changes total at most
+// MaxDerived, and the packages after them as not derived for that limit.
+func keepPackages(sorted []Extracted) ([]Extracted, []NotDerived) {
+	if len(sorted) <= MaxDerived {
+		return sorted, nil
+	}
+	cut := MaxDerived
+	for cut > 0 && sorted[cut-1].Package == sorted[cut].Package {
+		cut--
+	}
+	reason := fmt.Sprintf("the change has more than %d derived interface changes", MaxDerived)
+	var over []NotDerived
+	for k := cut; k < len(sorted); k++ {
+		if k == cut || sorted[k].Package != sorted[k-1].Package {
+			over = append(over, NotDerived{Package: sorted[k].Package, Reason: reason})
+		}
+	}
+	return sorted[:cut], over
 }
 
 func place(ctx context.Context, p Placer, side source.Side, s *Site) (*Range, error) {

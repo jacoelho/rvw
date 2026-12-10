@@ -2,6 +2,7 @@ package interfaces_test
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -259,5 +260,39 @@ func TestPackages(t *testing.T) {
 	slices.Sort(got)
 	if want := []string{".", ".", "cmd/x", "p", "p", "q", "r"}; !slices.Equal(got, want) {
 		t.Errorf("Packages = %q, want %q", got, want)
+	}
+}
+
+// TestExtractGoLineDirective covers REQ-API-004: a declaration's lines are the file's own, not
+// those a //line directive names.
+func TestExtractGoLineDirective(t *testing.T) {
+	needGo(t)
+	old := memTree{"go.mod": goMod, "p/p.go": "package p\n\n//line gen.y:40\nfunc F() {}\n"}
+	nw := memTree{"go.mod": goMod, "p/p.go": "package p\n\n//line gen.y:40\nfunc F(int) {}\n"}
+	got, _ := extract(t, interfaces.Extractor{}, iface.MaxTreeBytes, old, nw)
+	if len(got) != 1 || got[0].New == nil || got[0].New.Path != "p/p.go" || got[0].New.Lines.Start != 4 {
+		t.Errorf("changes = %+v; want F at p/p.go line 4", got)
+	}
+}
+
+// unwritable is a tree whose files cannot be written, as when two paths differ only in case on a
+// case-insensitive file system.
+type unwritable struct{ memTree }
+
+func (unwritable) Write(context.Context, string, string, int64) (int64, error) {
+	return 0, errors.New("open p/P.go: file exists")
+}
+
+// TestExtractGoUnwritable covers REQ-API-006: a module whose files cannot be written names its
+// packages as not derived with why, and fails nothing else.
+func TestExtractGoUnwritable(t *testing.T) {
+	needGo(t)
+	old, nw := pair(goMod)
+	got, not, err := interfaces.Extractor{}.Extract(t.Context(), iface.Request{Old: old, New: unwritable{nw}, Files: changed(old, nw), Limit: iface.MaxTreeBytes})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 0 || len(not) != 1 || not[0].Package != "p" || !strings.Contains(not[0].Reason, "file exists") {
+		t.Errorf("Extract = %+v, %+v; want p not derived because its files could not be written", got, not)
 	}
 }

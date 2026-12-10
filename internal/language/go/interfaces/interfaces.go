@@ -148,7 +148,16 @@ func (x Extractor) write(ctx context.Context, s *side, dirs []string, limit int6
 			continue
 		}
 		if err != nil {
-			return err
+			if ctx.Err() != nil {
+				return err
+			}
+			for d, root := range s.roots {
+				if within(root, r) {
+					failed[d] = fmt.Sprintf("its module's files could not be written: %v", err)
+					delete(s.roots, d)
+				}
+			}
+			continue
 		}
 		written += n
 	}
@@ -543,7 +552,8 @@ func site(p *packages.Package, obj types.Object, dir string) *iface.Site {
 			continue
 		}
 		start, end := declSpan(f, obj.Pos())
-		from, to := p.Fset.Position(start), p.Fset.Position(end)
+		// The file's own lines, not those a //line directive names: the site is quoted from the tree.
+		from, to := p.Fset.PositionFor(start, false), p.Fset.PositionFor(end, false)
 		rel, err := filepath.Rel(dir, from.Filename)
 		if err != nil || strings.HasPrefix(rel, "..") {
 			return nil

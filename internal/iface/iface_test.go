@@ -2,7 +2,9 @@ package iface_test
 
 import (
 	"context"
+	"fmt"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 	"unicode/utf8"
@@ -74,7 +76,7 @@ func (placer) Marks(_ context.Context, side source.Side, path string, lines sour
 // marks; long messages are cut.
 func TestPlace(t *testing.T) {
 	long := strings.Repeat("é", 1000)
-	got, err := iface.Place(t.Context(), placer{}, []iface.Extracted{
+	got, _, err := iface.Place(t.Context(), placer{}, []iface.Extracted{
 		{Package: "b", Name: "A", New: &iface.Site{Path: "f.go", Lines: lines(10, 40)}, Messages: []string{long}},
 		{Package: "a", Name: "Z", Old: &iface.Site{Path: "g.go", Lines: lines(1, 2)}},
 	})
@@ -96,17 +98,33 @@ func TestPlace(t *testing.T) {
 	}
 }
 
-// TestPlaceCap covers REQ-API-005: at most MaxDerived changes are kept.
+// TestPlaceCap covers REQ-API-005 and REQ-API-006: past MaxDerived changes, the packages whose
+// changes fit are kept whole and each package after them is named as not derived.
 func TestPlaceCap(t *testing.T) {
-	in := make([]iface.Extracted, iface.MaxDerived+1)
-	for k := range in {
-		in[k] = iface.Extracted{Package: "p", Name: strings.Repeat("x", k%7+1)}
+	var in []iface.Extracted
+	add := func(pkg string, n int) {
+		for k := range n {
+			in = append(in, iface.Extracted{Package: pkg, Name: fmt.Sprintf("N%05d", k)})
+		}
 	}
-	got, err := iface.Place(t.Context(), placer{}, in)
+	add("c", 1)
+	add("b", 2)
+	add("a", iface.MaxDerived-1)
+	got, not, err := iface.Place(t.Context(), placer{}, in)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(got) != iface.MaxDerived {
-		t.Errorf("Place kept %d; want %d", len(got), iface.MaxDerived)
+	if len(got) != iface.MaxDerived-1 || got[0].Package != "a" || got[len(got)-1].Package != "a" {
+		t.Errorf("Place kept %d changes; want the %d of package a", len(got), iface.MaxDerived-1)
+	}
+	var names []string
+	for _, n := range not {
+		if !strings.Contains(n.Reason, fmt.Sprint(iface.MaxDerived)) {
+			t.Errorf("package %s not derived for %q; want the limit named", n.Package, n.Reason)
+		}
+		names = append(names, n.Package)
+	}
+	if !slices.Equal(names, []string{"b", "c"}) {
+		t.Errorf("not derived = %v; want [b c]", names)
 	}
 }

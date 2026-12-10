@@ -111,8 +111,9 @@ func TestBrowserDiagrams(t *testing.T) {
 }
 
 // TestBrowserNarrowRail covers AC-NAV-008 below the narrow breakpoint: a tab keeps the folded
-// sidebar open on its panel, and the Files panel shows the shown file's row however the file was
-// reached while another panel showed.
+// sidebar open on its panel, the Files tab returns to the shown file and keeps it open, and the
+// Files panel shows the shown file's row however the file was reached while
+// another panel showed.
 func TestBrowserNarrowRail(t *testing.T) {
 	t.Parallel()
 	w := newWorld(t)
@@ -135,8 +136,11 @@ func TestBrowserNarrowRail(t *testing.T) {
 
 	const open = `document.getElementById("app").classList.contains("files-open")`
 	last := fmt.Sprintf("f%02d.txt", n-1)
+	pg.click("the Files button", `document.querySelector(".files-btn")`, 0)
+	pg.click("the Files tab", `document.querySelector('.rail-item[data-view="files"]')`, 0)
+	pg.waitTrue("the Files tab returns to the first file and keeps the sidebar open", shownPath+` === "f00.txt" && `+fileLoaded+` && `+open)
 	pg.press("Escape", "Escape", 27, 0)
-	pg.waitTrue("Esc to the first file", shownPath+` === "f00.txt"`)
+	pg.waitTrue("Esc folds the sidebar", "!"+open)
 	for range n - 1 {
 		pg.typeKey("j")
 	}
