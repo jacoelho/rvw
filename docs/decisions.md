@@ -1773,7 +1773,7 @@ Behaviour is unchanged, and tests written before the move pin it: the timeout re
 and vendored files, cancellation on refresh, and placement failure. Three deviations from the contract are kept, not
 fixed, because fixing them changes behaviour: a change to Go test files alone makes rvw derive (REQ-NAV-019 reads
 "Go packages"); the timeout report names test-only, `main` and renamed-away directories (REQ-API-001); and `.GO`
-counts as Go for eligibility while the extractor and REQ-NAV-005 match `.go` case-sensitively.
+counts as Go for eligibility while the extractor and REQ-NAV-005 match `.go` case-sensitively. Q-68 proposes contract text for eligibility by old path.
 
 Rejected:
 
@@ -1816,3 +1816,19 @@ Rejected: folding sections in one column, because the diagrams and the entry sta
 down, the problem the owner raised; tabs across the top of the sidebar, because three labels and counts do not fit a
 narrow sidebar without truncation, which the rail's icons avoid; and a rail independent of the sheet, because the
 human could then read one view's list beside another view's content.
+
+## Q-68 — Derivation as built
+
+Proposed for contract revision 20; not accepted. The pre-PR review of revisions 18 to 19 found three places where the code and the accepted text of REQ-API-001, REQ-API-005 and REQ-API-006 differ. The owner chose to change the text, not the code.
+
+Decision:
+
+- **Eligibility by old or new path (REQ-API-001).** A Go file moved or renamed out of a package changes the package it left; its displayed path names only where it went, so the old package's removed exports would go unlisted.
+- **A refresh stops derivation only with a new snapshot (REQ-API-005).** A refresh that finds nothing new keeps the same snapshot and trees, so stopping and restarting the derivation would repeat the same work.
+- **A module whose files cannot be written is not derived (REQ-API-006).** `Tree.Write` creates each file exclusively, so on macOS's default case-insensitive volume two paths that differ only in case fail rather than one overwriting the other. Each package in that module root is reported with the write error; other modules still derive.
+
+Rejected:
+
+- **Following the accepted text.** Displayed paths miss a package a move empties; stopping on every refresh discards finished work on each refresh that finds nothing new.
+- **Skipping one of two paths that differ only in case.** The toolchain would then type-check a package without a file it has, such as one a `//go:embed` names, and report a result for a tree that does not exist.
+- **Deriving again after a refresh that finds nothing new.** It would retry a failure whose cause the human fixed, such as installing `go`, but no requirement asks for it, and the same snapshot usually gives the same result.
