@@ -387,15 +387,18 @@ class Page {
     return shown;
   }
 
-  /** Shows diagram k over the file view once the open comment is left, so no unsaved text is hidden. */
-  private async showDiagram(k: number): Promise<void> {
+  /**
+   * Shows diagram k over the file view once the open comment is left, so no unsaved text is hidden.
+   * From a tab, the sidebar stays as it is, so the chosen list shows.
+   */
+  private async showDiagram(k: number, fromTab = false): Promise<void> {
     if (this.inactive || !(await this.fileView.leaveEditor())) return;
     this.openDiagram(k);
-    this.showFiles(false);
+    this.settleSidebar(fromTab);
   }
 
   /** Shows the interface changes over the file view once the open comment is left. */
-  private async showInterface(row?: number): Promise<void> {
+  private async showInterface(row?: number, fromTab = false): Promise<void> {
     if (this.inactive || !this.iface || !(await this.fileView.leaveEditor())) return;
     this.closeOverlay();
     if (row === undefined) this.iface.show();
@@ -403,7 +406,13 @@ class Page {
     this.rail?.show("interface");
     app.classList.add("overlay-open");
     this.iface.el.focus();
-    this.showFiles(false);
+    this.settleSidebar(fromTab);
+  }
+
+  /** Folds the sidebar after an item is chosen; after a tab, keeps it and its focus on the tab. */
+  private settleSidebar(fromTab: boolean): void {
+    if (!fromTab) this.showFiles(false);
+    else if (app.classList.contains("files-open")) this.rail?.current?.focus();
   }
 
   /** Whether a diagram or the interface changes cover the file view. */
@@ -427,12 +436,14 @@ class Page {
     this.iface?.hide();
     this.rail?.show("files");
     app.classList.remove("overlay-open");
+    // A hidden panel cannot scroll, so the shown file's row is brought into view once it shows.
+    if (this.fileView.file >= 0) this.tree.select(this.fileView.file, false);
   }
 
   /** Shows a sidebar view: its panel, and on the sheet what it lists. */
   private chooseView(v: SidebarView): void {
-    if (v === "diagrams") this.run(this.showDiagram(this.diagrams?.last ?? 0));
-    else if (v === "interface") this.run(this.showInterface());
+    if (v === "diagrams") this.run(this.showDiagram(this.diagrams?.last ?? 0, true));
+    else if (v === "interface") this.run(this.showInterface(undefined, true));
     else if (this.overlaid) this.backToFile();
   }
 

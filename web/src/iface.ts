@@ -66,7 +66,7 @@ export class InterfaceView {
     this.el.append(this.headEl, listEl);
     this.list = new VirtualList(listEl, 0, 140);
     this.index = h("div", "interface-index");
-    this.index.setAttribute("role", "list");
+    this.index.setAttribute("role", "group");
     this.index.setAttribute("aria-label", "Interface changes by name");
     this.indexList = new VirtualList(this.index, 28);
     this.rows = agentRows(state.interfaceChanges);
@@ -112,8 +112,7 @@ export class InterfaceView {
         const name = r.derived?.name ?? this.state.interfaceChanges[r.agent[0]!]!.name;
         const status = this.status(r);
         const b = h("button", "interface-index-item");
-        b.setAttribute("role", "listitem");
-        b.setAttribute("aria-label", `${name}, ${status}`);
+        b.setAttribute("aria-label", r.derived ? `${name} in ${r.derived.package}, ${status}` : `${name}, ${status}`);
         b.title = r.derived ? `${name} in ${r.derived.package}` : name;
         if (rowKey(r) === this.chosen) b.setAttribute("aria-current", "true");
         b.append(h("code", "", name), h("span", `interface-index-status status-${status}`, status));

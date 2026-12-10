@@ -109,3 +109,54 @@ func TestBrowserDiagrams(t *testing.T) {
 	}
 	pg.noPageErrors()
 }
+
+// TestBrowserNarrowRail covers AC-NAV-008 below the narrow breakpoint: a tab keeps the folded
+// sidebar open on its panel, and the Files panel shows the shown file's row however the file was
+// reached while another panel showed.
+func TestBrowserNarrowRail(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	const n = 60
+	for i := range n {
+		w.write(fmt.Sprintf("f%02d.txt", i), "base\n")
+	}
+	w.commit("base")
+	for i := range n {
+		w.write(fmt.Sprintf("f%02d.txt", i), "edited\n")
+	}
+	seed := `{"diagrams":[{"title":"Flow","nodes":[{"id":"a","label":"A","files":["f00.txt"]}],"edges":[]}]}`
+	p := w.start(procOptions{}, "uncommitted", "--seed", w.seedFile("seed.json", seed))
+	p.waitURL()
+	pg := openPage(t, p)
+	pg.ready()
+	pg.send("Emulation.setDeviceMetricsOverride", map[string]any{"width": 700, "height": viewHeight, "deviceScaleFactor": 1, "mobile": false})
+	pg.frames()
+	pg.waitTrue("the page opens on the diagram", diagramShown+` === "Flow"`)
+
+	const open = `document.getElementById("app").classList.contains("files-open")`
+	last := fmt.Sprintf("f%02d.txt", n-1)
+	pg.press("Escape", "Escape", 27, 0)
+	pg.waitTrue("Esc to the first file", shownPath+` === "f00.txt"`)
+	for range n - 1 {
+		pg.typeKey("j")
+	}
+	pg.waitTrue("j to the last file", shownPath+` === `+jsString(last)+` && `+fileLoaded)
+	pg.typeKey("d")
+	pg.waitTrue("d to the diagram", diagramShown+` === "Flow"`)
+
+	pg.click("the Files button", `document.querySelector(".files-btn")`, 0)
+	pg.waitTrue("the sidebar opens on the Diagrams tab", open+` && `+railChosen+` === "diagrams"`)
+	pg.click("the Diagrams tab", `document.querySelector('.rail-item[data-view="diagrams"]')`, 0)
+	pg.frames()
+	if !pg.bool(open + ` && document.activeElement === document.querySelector('.rail-item[data-view="diagrams"]')`) {
+		pg.fatalf("choosing a tab folded the sidebar or moved focus off the tab")
+	}
+	pg.click("the Files tab", `document.querySelector('.rail-item[data-view="files"]')`, 0)
+	pg.waitTrue("the Files panel shows the shown file's row", railChosen+` === "files" && (() => {
+		const row = [...document.querySelectorAll(".tree-row")].find((r) => r.textContent.includes(`+jsString(last)+`));
+		if (!row) return false;
+		const r = row.getBoundingClientRect(), v = document.querySelector("#panel-files").getBoundingClientRect();
+		return r.top >= v.top && r.bottom <= v.bottom;
+	})()`)
+	pg.noPageErrors()
+}

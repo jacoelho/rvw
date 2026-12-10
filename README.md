@@ -66,7 +66,7 @@ your default browser. If the browser cannot be opened, paste the URL yourself.
   carries your comments over: a line or range comment whose lines changed becomes a file comment,
   and one whose file left the change becomes a review comment, with its text kept; the page lists
   the moved comments. Other open tabs reload.
-- When the seed has diagrams or interface changes, a column of tabs beside the sidebar switches it
+- When the seed has diagrams or interface changes, or the change touches Go packages, a column of tabs beside the sidebar switches it
   between Diagrams, Interface changes and Files, each tab showing its count. The tab follows what
   the page shows: opening a file chooses Files.
 - When the agent's seed has diagrams, the page opens on the first one, drawn with the bundled

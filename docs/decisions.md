@@ -1583,7 +1583,7 @@ Decision: the seed may hold up to 10 diagrams, each a list of nodes and directed
 a label, an optional note and optional changed files named as a step names them; an edge has two node IDs and an
 optional label. The review UI writes each diagram as a Mermaid flowchart, every character of seed text as a character
 entity, and draws it with pele, a dependency-free Mermaid renderer bundled into the UI, with links and images off
-(REQ-NAV-015). It opens on the first diagram and lists diagrams above the file list in both orders (REQ-NAV-014).
+(REQ-NAV-015). It opens on the first diagram and lists diagrams above the file list in both orders (REQ-NAV-014); Q-67 superseded that place with a Diagrams view of the sidebar.
 Activating a node, found by the node ID pele keeps in its drawing, shows its file or lists its files (REQ-NAV-016).
 Diagrams belong to the session like steps: they are not in the draft or the result, they apply when a draft is
 restored, and a refresh re-places their files (REQ-SES-017). Validation reuses the step path rules, so `rvw validate`
