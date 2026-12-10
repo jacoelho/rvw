@@ -1704,7 +1704,8 @@ returning derived changes or per-package failures. Comparison and impact are lan
 language package: `internal/language/go/interfaces` (package `interfaces`) owns loading, comparison and the
 `apidiff` mapping. `internal/language` owns path-to-language detection, moved from `internal/highlight`.
 `internal/source` writes a snapshot tree to a directory, since it owns every Git read. `cmd/rvw` builds an explicit
-map from language to extractor; there is no registry. With one implementation, the interface is justified as the
+set of extractors; there is no registry. (Superseded by Q-66: the set is `iface.NewExtractors`, each extractor naming
+its own language, not a map from language to extractor.) With one implementation, the interface is justified as the
 language boundary at the owner's direction rather than by two implementations.
 
 Measured on this repository: loading two packages with type information takes 0.14 s with a warm build cache, 0.45 s
@@ -1729,7 +1730,7 @@ Rejected:
 - **Extractor commands configured in the repository.** Q-64's reasons are unchanged.
 - **One package holding every language's extraction.** The owner rejected it: each language's rules would share a
   package and grow into one another.
-- **A registry that language packages join on import.** That is hidden initialisation by import; the explicit map in
+- **A registry that language packages join on import.** That is hidden initialisation by import; the explicit set in
   `cmd/rvw` shows which languages are derived.
 
 Risks, accepted:
@@ -1742,3 +1743,53 @@ Risks, accepted:
 - A changed module whose dependencies are not in the module cache is not derived until the user downloads them.
 - `apidiff` judges compatibility for importers of a package; it does not see a change that breaks only reflection or
   a `go:linkname` user.
+
+## Q-66 — Extension seams: one owner for derivation, placement, quoting and highlighted languages
+
+Decided 2026-12-10 within contract revision 18; no requirement changes. A review of how rvw is extended found that
+adding a language extractor, a highlighted language or a derived fact touched modules that do not own the change.
+
+Decision:
+
+- **`internal/iface` owns the derivation.** `Extractor` names its `Language` and its `Packages`, the names a timeout
+  reports. `NewExtractors` builds the set and rejects two extractors of one language, where a map keyed by hand could
+  pair an extractor with the wrong language. `Extractors.Eligible` selects each extractor's non-vendored changed
+  files, and `Eligible.Derive` runs them in language order. `Derive` owns the all-or-nothing failure policy, the
+  120 s limit and the 2 GiB byte limit a side (passed in `Request.Limit`), and places the result. REQ-API-005's
+  bounds therefore have one owner. The byte limit applies to each extractor, so two extractors could write 2 GiB a
+  side each. The server keeps the slot, cancellation and publishing, and no longer knows that a Go package is a
+  directory.
+- **`internal/review` owns placement and quoting of ranges on the snapshot.** `review.Placer` and
+  `review.QuoteDerived` use the path index, changed-line rule and quote rule that the agent's entries use; the
+  server's copies are deleted. `iface.Placer` is one method, and the placer decides how many lines a mark covers.
+- **`internal/highlight` owns which languages are highlighted.** `Supports` reads an exhaustive `scannerOf` switch;
+  the server and the Markdown fence ask it. A language can exist for an extractor alone, and the lint still forces
+  each new language to state whether it has a scanner. Path and fence detection stay in `internal/language`, whose
+  tests move there.
+- **A generation's background reads are one value**, `reads`, built, started, kept by an unchanged refresh and
+  stopped as one.
+
+Behaviour is unchanged, and tests written before the move pin it: the timeout report, the failure text, test-only
+and vendored files, cancellation on refresh, and placement failure. Three deviations from the contract are kept, not
+fixed, because fixing them changes behaviour: a change to Go test files alone makes rvw derive (REQ-NAV-019 reads
+"Go packages"); the timeout report names test-only, `main` and renamed-away directories (REQ-API-001); and `.GO`
+counts as Go for eligibility while the extractor and REQ-NAV-005 match `.go` case-sensitively.
+
+Rejected:
+
+- **A registry that extractors or scanners join from `init`.** Hidden initialisation; the explicit set and switch
+  show what is derived and highlighted.
+- **One package per language holding its scanner and its extractor.** Scanners share the output buffer and helpers
+  and embed one another (Markdown fences, Go templates), and an extractor needs a toolchain a scanner must not import.
+- **A default case in the scanner switch.** It would drop the exhaustive lint, so a new language would silently not
+  be highlighted.
+- **Moving fence words into `internal/highlight`.** A language's names would then be split across two packages.
+- **A table-driven language row.** The four places are adjacent in one file, and rewriting `Of` risks its
+  order-dependent name rules for little gain.
+- **A generic published-once cell for every background fact.** Generated-file marks and line counts share one lock
+  and an ordering rule, so the cell would serve two facts and add a type.
+- **A uniform status wire for derived facts.** It changes the wire and the UI state for no behaviour gain; adding a
+  fact still changes its status field and UI state.
+- **Moving the generated and vendored rules out of `internal/source`.** They are Git facts the contract defines, and
+  `source` must stay a leaf.
+- **A byte budget shared by all extractors.** There is one extractor; the per-extractor limit is recorded above.
