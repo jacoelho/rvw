@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"runtime"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -13,41 +14,44 @@ import (
 	"github.com/jacoelho/rvw/internal/language"
 )
 
-// TestLanguage checks that the languages of REQ-HL-001 are highlighted and nothing else is.
-func TestLanguage(t *testing.T) {
+// highlighted is the languages of REQ-HL-001.
+var highlighted = []string{
+	"go", "go-template", "javascript", "typescript", "tsx", "shell", "makefile", "markdown", "rust", "hcl",
+	"json", "yaml", "toml", "python", "dockerfile", "css", "sql",
+}
+
+// supported is every language highlight supports, in ID order.
+func supported() []language.ID {
+	var out []language.ID
+	for id := range language.All() {
+		if highlight.Supports(id) {
+			out = append(out, id)
+		}
+	}
+	return out
+}
+
+// TestSupports checks that the languages of REQ-HL-001 are highlighted and nothing else is, and
+// that the corpus holds every highlighted language.
+func TestSupports(t *testing.T) {
 	t.Parallel()
-	highlighted := map[string]string{
-		"main.go": "go", "pkg/sub/file_test.go": "go",
-		"page.tmpl": "go-template", "x.gotmpl": "go-template", "x.gohtml": "go-template",
-		"app.js": "javascript", "x.mjs": "javascript", "x.cjs": "javascript", "v.jsx": "javascript",
-		"web/src/app.ts": "typescript", "x.mts": "typescript", "x.cts": "typescript",
-		"web/src/view.tsx": "tsx",
-		"script.sh":        "shell", "dir/run.bash": "shell", "x.zsh": "shell", ".bashrc": "shell",
-		"Makefile": "makefile", "sub/Makefile": "makefile", "GNUmakefile": "makefile", "rules.mk": "makefile",
-		"README.md": "markdown", "docs/x.markdown": "markdown",
-		"src/lib.rs": "rust",
-		"main.tf":    "hcl", "prod.tfvars": "hcl", "config.hcl": "hcl",
-		"data.json": "json", "x.tf.json": "json", "tsconfig.jsonc": "json",
-		"ci.yaml": "yaml", ".github/workflows/x.yml": "yaml",
-		"Cargo.toml": "toml",
-		"tool.py":    "python", "stubs/x.pyi": "python",
-		"Dockerfile": "dockerfile", "build/Dockerfile.dev": "dockerfile", "Containerfile": "dockerfile",
-		"x.dockerfile": "dockerfile",
-		"web/app.css":  "css", "db/schema.sql": "sql",
+	inCorpus := map[language.ID]bool{}
+	for name := range corpus {
+		inCorpus[language.Of(name)] = true
 	}
-	plain := []string{
-		"tool.rb", "x.scss", "x.less", "go.mod", "go.sum", "Dockerfile-old", ".dockerignore", "x.mdx", "x.json5", "Cargo.lock",
-		"Makefile.bak", "noext", "dir.go/file.txt", "", ".go.swp",
-	}
-	for p, want := range highlighted {
-		if got := language.Of(p).String(); got != want {
-			t.Errorf("LanguageOf(%q) = %q, want %q", p, got, want)
+	for id := range language.All() {
+		if want := slices.Contains(highlighted, id.String()); highlight.Supports(id) != want {
+			t.Errorf("Supports(%s) = %v, want %v", id, !want, want)
+		}
+		if highlight.Supports(id) && !inCorpus[id] {
+			t.Errorf("corpus has no %s file", id)
 		}
 	}
-	for _, p := range plain {
-		if lang := language.Of(p); lang != language.None {
-			t.Errorf("LanguageOf(%q) = %q; want not highlighted", p, lang)
-		}
+	if highlight.Supports(language.None) {
+		t.Error("Supports(None) = true, want false")
+	}
+	if got := supported(); len(got) != len(highlighted) {
+		t.Errorf("supported = %v; want the %d languages of REQ-HL-001", got, len(highlighted))
 	}
 }
 
@@ -499,16 +503,12 @@ func TestLinesPathological(t *testing.T) {
 // FuzzLines checks the coverage property, and that no scanner panics, on arbitrary input in
 // every language.
 func FuzzLines(f *testing.F) {
-	names := []string{"x.go", "x.tmpl", "x.js", "x.ts", "x.tsx", "x.sh", "Makefile", "x.md", "x.rs", "x.tf", "x.json", "x.yaml", "x.toml", "x.py", "Dockerfile", "x.css", "x.sql"}
+	langs := supported()
 	for name, text := range corpus {
-		for i, n := range names {
-			if language.Of(name) == language.Of(n) {
-				f.Add(uint8(i), text)
-			}
-		}
+		f.Add(uint8(slices.Index(langs, language.Of(name))), text)
 	}
 	f.Fuzz(func(t *testing.T, which uint8, text string) {
-		lang := language.Of(names[int(which)%len(names)])
+		lang := langs[int(which)%len(langs)]
 		lines, err := highlight.Lines(t.Context(), lang, text, nil)
 		if err != nil {
 			t.Fatalf("Lines(%s): %v", lang, err)

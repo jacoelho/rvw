@@ -465,7 +465,7 @@ func (s *Server) highlighter(g *generation, i int) highlighter {
 	return highlighter{s: s, path: f.Path(), lang: language.Of(f.Path())}
 }
 
-func (h highlighter) enabled() bool { return h.lang != language.None }
+func (h highlighter) enabled() bool { return highlight.Supports(h.lang) }
 
 // lines tokenizes one side within highlightBudget, logging a failure. Only the lines keep accepts
 // get spans.

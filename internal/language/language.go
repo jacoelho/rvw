@@ -3,6 +3,7 @@
 package language
 
 import (
+	"iter"
 	"path"
 	"strings"
 )
@@ -51,6 +52,17 @@ var names = [...]string{
 	Dockerfile: "dockerfile", //nolint:goconst // as for makefile
 	CSS:        "css",
 	SQL:        "sql",
+}
+
+// All yields every language but None, in ID order.
+func All() iter.Seq[ID] {
+	return func(yield func(ID) bool) {
+		for id := None + 1; int(id) < len(names); id++ {
+			if !yield(id) {
+				return
+			}
+		}
+	}
 }
 
 // String returns the language's name, or "" for None.

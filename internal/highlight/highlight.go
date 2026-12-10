@@ -37,10 +37,10 @@ const (
 // keeps every line. A line that is not kept, or is empty, has nil spans. Spans are substrings of
 // text and do not alias each other; the caller may keep them.
 //
-// Highlighting is all or nothing: it returns nil with no error for language.None, and an
-// error when ctx ends first.
+// Highlighting is all or nothing: it returns nil with no error for a language it does not
+// support, and an error when ctx ends first.
 func Lines(ctx context.Context, lang language.ID, text string, keep func(line int) bool) ([][]Span, error) {
-	if lang == language.None {
+	if !Supports(lang) {
 		return nil, nil
 	}
 	if err := ctx.Err(); err != nil {
@@ -57,45 +57,58 @@ func Lines(ctx context.Context, lang language.ID, text string, keep func(line in
 // maxNesting bounds embedding: a Markdown fence inside a Markdown fence, and so on.
 const maxNesting = 4
 
-// scan classes s[i:] as id. Scanners read no byte at or past len(s), so a caller embeds one
-// language in another by passing s cut at the embedded range's end. nesting counts the
-// embeddings around this one.
-func scan(o *out, id language.ID, s string, i, nesting int) {
+// Supports reports whether lang has a scanner (REQ-HL-001).
+func Supports(lang language.ID) bool { return scannerOf(lang) != nil }
+
+// scanner classes s[i:]. Scanners read no byte at or past len(s), so a caller embeds one language
+// in another by passing s cut at the embedded range's end. nesting counts the embeddings around
+// this one.
+type scanner func(o *out, s string, i, nesting int)
+
+// scannerOf is id's scanner, or nil for a language with none. The switch names every language, so
+// adding one decides whether it is highlighted.
+func scannerOf(id language.ID) scanner {
 	switch id {
 	case language.Go:
-		scanGo(o, s, i)
+		return func(o *out, s string, i, _ int) { scanGo(o, s, i) }
 	case language.GoTemplate:
-		scanGoTemplate(o, s, i)
+		return func(o *out, s string, i, _ int) { scanGoTemplate(o, s, i) }
 	case language.JavaScript:
-		scanJS(o, s, i, jsOptions{jsx: true})
+		return func(o *out, s string, i, _ int) { scanJS(o, s, i, jsOptions{jsx: true}) }
 	case language.TypeScript:
-		scanJS(o, s, i, jsOptions{ts: true})
+		return func(o *out, s string, i, _ int) { scanJS(o, s, i, jsOptions{ts: true}) }
 	case language.TSX:
-		scanJS(o, s, i, jsOptions{ts: true, jsx: true})
+		return func(o *out, s string, i, _ int) { scanJS(o, s, i, jsOptions{ts: true, jsx: true}) }
 	case language.Shell:
-		scanShell(o, s, i)
+		return func(o *out, s string, i, _ int) { scanShell(o, s, i) }
 	case language.Makefile:
-		scanMakefile(o, s, i)
+		return func(o *out, s string, i, _ int) { scanMakefile(o, s, i) }
 	case language.Markdown:
-		scanMarkdown(o, s, i, nesting)
+		return scanMarkdown
 	case language.Rust:
-		scanRust(o, s, i)
+		return func(o *out, s string, i, _ int) { scanRust(o, s, i) }
 	case language.HCL:
-		scanHCL(o, s, i)
+		return func(o *out, s string, i, _ int) { scanHCL(o, s, i) }
 	case language.JSON:
-		scanJSON(o, s, i)
+		return func(o *out, s string, i, _ int) { scanJSON(o, s, i) }
 	case language.YAML:
-		scanYAML(o, s, i)
+		return func(o *out, s string, i, _ int) { scanYAML(o, s, i) }
 	case language.TOML:
-		scanTOML(o, s, i)
+		return func(o *out, s string, i, _ int) { scanTOML(o, s, i) }
 	case language.Python:
-		scanPython(o, s, i)
+		return func(o *out, s string, i, _ int) { scanPython(o, s, i) }
 	case language.Dockerfile:
-		scanDockerfile(o, s, i)
+		return func(o *out, s string, i, _ int) { scanDockerfile(o, s, i) }
 	case language.CSS:
-		scanCSS(o, s, i)
+		return func(o *out, s string, i, _ int) { scanCSS(o, s, i) }
 	case language.SQL:
-		scanSQL(o, s, i)
+		return func(o *out, s string, i, _ int) { scanSQL(o, s, i) }
 	case language.None:
 	}
+	return nil
+}
+
+// scan classes s[i:] as id, a supported language; see scanner.
+func scan(o *out, id language.ID, s string, i, nesting int) {
+	scannerOf(id)(o, s, i, nesting)
 }

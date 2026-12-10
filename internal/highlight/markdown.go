@@ -155,7 +155,7 @@ func mdFence(o *out, s string, k, le, n, nesting int) int {
 		}
 		j = e + 1
 	}
-	if lang := language.Fence(word); lang != language.None && nesting < maxNesting {
+	if lang := language.Fence(word); Supports(lang) && nesting < maxNesting {
 		scan(o, lang, s[:bodyEnd], body, nesting+1)
 	} else {
 		o.tok(body, bodyEnd, ClassString)
