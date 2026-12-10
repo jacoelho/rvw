@@ -236,7 +236,7 @@ func (f *factRuns) end() {
 // startReads starts g's facts read and derivation and sets g.stopReads.
 func (s *Server) startReads(g *generation) {
 	stopFacts := s.facts.start(func(ctx context.Context) { g.facts.run(ctx, g.snap) })
-	stopDerive := s.facts.start(func(ctx context.Context) { g.derived.run(ctx, g.snap, s.cfg.Extractors, s.deriveSlot) })
+	stopDerive := s.facts.start(func(ctx context.Context) { g.derived.run(ctx, g.snap, s.deriveSlot) })
 	g.stopReads = func() {
 		stopFacts()
 		stopDerive()

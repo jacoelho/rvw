@@ -120,7 +120,7 @@ func TestExtractGo(t *testing.T) {
 		"b/b.go":        "package b\n\nfunc G() { undefined() }\n",
 		"cmd/x/main.go": "package main\n\nfunc Exported(int) {}\n\nfunc main() {}\n",
 	}
-	got, not, err := interfaces.New().Extract(t.Context(), iface.Request{Old: old, New: nw, Files: changed(old, nw)})
+	got, not, err := interfaces.Extractor{}.Extract(t.Context(), iface.Request{Old: old, New: nw, Files: changed(old, nw), Limit: iface.MaxTreeBytes})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -141,9 +141,9 @@ func TestExtractGo(t *testing.T) {
 	}
 }
 
-func extract(t *testing.T, x interfaces.Extractor, old, nw memTree) ([]iface.Extracted, []iface.NotDerived) {
+func extract(t *testing.T, x interfaces.Extractor, limit int64, old, nw memTree) ([]iface.Extracted, []iface.NotDerived) {
 	t.Helper()
-	got, not, err := x.Extract(t.Context(), iface.Request{Old: old, New: nw, Files: changed(old, nw)})
+	got, not, err := x.Extract(t.Context(), iface.Request{Old: old, New: nw, Files: changed(old, nw), Limit: limit})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -169,10 +169,10 @@ func TestExtractGoNotDerived(t *testing.T) {
 		path   string
 		reason string
 	}{
-		"newer go line":     {mod: "module example.com/m\n\ngo 1.999\n", limit: interfaces.MaxTreeBytes, reason: "1.999"},
-		"module not cached": {mod: "module example.com/m\n\ngo 1.22\n\nrequire example.invalid/dep v1.0.0\n", limit: interfaces.MaxTreeBytes, reason: "example.invalid/dep"},
+		"newer go line":     {mod: "module example.com/m\n\ngo 1.999\n", limit: iface.MaxTreeBytes, reason: "1.999"},
+		"module not cached": {mod: "module example.com/m\n\ngo 1.22\n\nrequire example.invalid/dep v1.0.0\n", limit: iface.MaxTreeBytes, reason: "example.invalid/dep"},
 		"over the limit":    {mod: goMod, limit: 10, reason: "exceed 10 bytes"},
-		"no go on PATH":     {mod: goMod, limit: interfaces.MaxTreeBytes, path: t.TempDir(), reason: "the go command is not on PATH"},
+		"no go on PATH":     {mod: goMod, limit: iface.MaxTreeBytes, path: t.TempDir(), reason: "the go command is not on PATH"},
 	}
 	for name, tc := range cases {
 		t.Run(name, func(t *testing.T) {
@@ -180,7 +180,7 @@ func TestExtractGoNotDerived(t *testing.T) {
 				t.Setenv("PATH", tc.path)
 			}
 			old, nw := pair(tc.mod)
-			got, not := extract(t, interfaces.Extractor{Limit: tc.limit, TempDir: t.TempDir()}, old, nw)
+			got, not := extract(t, interfaces.Extractor{TempDir: t.TempDir()}, tc.limit, old, nw)
 			if len(got) != 0 {
 				t.Errorf("changes = %+v; want none", got)
 			}
@@ -200,7 +200,7 @@ func TestExtractGoIsolated(t *testing.T) {
 	cgo := "package p\n\n// #include <stdio.h>\nimport \"C\"\n\nfunc C1() {}\n"
 	old := memTree{"go.mod": mod, "go.work": work, "p/cgo.go": cgo, "p/p.go": "package p\n\nfunc F() {}\n"}
 	nw := memTree{"go.mod": mod, "go.work": work, "p/cgo.go": cgo, "p/p.go": "package p\n\nfunc F(int) {}\n"}
-	got, not := extract(t, interfaces.New(), old, nw)
+	got, not := extract(t, interfaces.Extractor{}, iface.MaxTreeBytes, old, nw)
 	if len(not) != 0 || len(got) != 1 || got[0].Name != "F" {
 		t.Errorf("changes = %+v, not derived = %+v; want F alone", got, not)
 	}
@@ -212,7 +212,7 @@ func TestExtractGoLeavesNothing(t *testing.T) {
 	needGo(t)
 	dir := t.TempDir()
 	old, nw := pair(goMod)
-	if got, _ := extract(t, interfaces.Extractor{Limit: interfaces.MaxTreeBytes, TempDir: dir}, old, nw); len(got) != 1 {
+	if got, _ := extract(t, interfaces.Extractor{TempDir: dir}, iface.MaxTreeBytes, old, nw); len(got) != 1 {
 		t.Fatalf("changes = %+v; want F", got)
 	}
 	if entries, err := os.ReadDir(dir); err != nil || len(entries) != 0 {
@@ -225,8 +225,24 @@ func TestExtractGoNestedModule(t *testing.T) {
 	needGo(t)
 	old := memTree{"go.mod": goMod, "sub/go.mod": "module example.com/sub\n\ngo 1.22\n", "sub/q/q.go": "package q\n\nvar V int\n"}
 	nw := memTree{"go.mod": goMod, "sub/go.mod": "module example.com/sub\n\ngo 1.22\n", "sub/q/q.go": "package q\n\nvar V string\n"}
-	got, not := extract(t, interfaces.New(), old, nw)
+	got, not := extract(t, interfaces.Extractor{}, iface.MaxTreeBytes, old, nw)
 	if len(not) != 0 || len(got) != 1 || got[0].Package != "example.com/sub/q" || got[0].Name != "V" || got[0].New.Path != "sub/q/q.go" {
 		t.Errorf("changes = %+v, not derived = %+v; want V of example.com/sub/q in sub/q/q.go", got, not)
+	}
+}
+
+// TestPackages covers REQ-API-005's timeout report: Go names a package by its directory, and every
+// old and new path counts, test files, main packages and files renamed out of Go included.
+func TestPackages(t *testing.T) {
+	t.Parallel()
+	got := interfaces.Extractor{}.Packages([]iface.File{
+		{OldPath: "a.go", NewPath: "a.go"},
+		{OldPath: "p/p_test.go", NewPath: "p/p_test.go"},
+		{OldPath: "q/x.go", NewPath: "r/x.txt"},
+		{NewPath: "cmd/x/main.go"},
+	})
+	slices.Sort(got)
+	if want := []string{".", ".", "cmd/x", "p", "p", "q", "r"}; !slices.Equal(got, want) {
+		t.Errorf("Packages = %q, want %q", got, want)
 	}
 }

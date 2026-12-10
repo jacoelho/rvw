@@ -20,7 +20,7 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/jacoelho/rvw/internal/language"
+	"github.com/jacoelho/rvw/internal/iface"
 	"github.com/jacoelho/rvw/internal/language/go/interfaces"
 	"github.com/jacoelho/rvw/internal/review"
 	"github.com/jacoelho/rvw/internal/round"
@@ -247,6 +247,10 @@ func validate(ctx context.Context, msg *slog.Logger, cmd command, stdin io.Reade
 
 func session(ctx context.Context, msg *slog.Logger, cmd command, stdin io.Reader, stdout io.Writer, current *atomic.Pointer[live]) int {
 	fail := func(err error) int { return failed(ctx, msg, "cannot start the review", err) }
+	extractors, err := iface.NewExtractors(interfaces.Extractor{})
+	if err != nil {
+		return fail(err)
+	}
 	r, err := resolve(ctx, msg, cmd, stdin)
 	if err != nil {
 		return fail(err)
@@ -311,7 +315,7 @@ func session(ctx context.Context, msg *slog.Logger, cmd command, stdin io.Reader
 		Session: sess, Ledger: ledger, Token: token, Assets: web.Assets(), Log: msg,
 		Deliver:    func(r review.Result) error { return deliver(stdout, r, cmd.format) },
 		Refresh:    drafts.refresh,
-		Extractors: map[language.ID]server.Extractor{language.Go: interfaces.New()},
+		Extractors: extractors,
 	})
 	l := &live{srv: srv, sess: sess}
 	current.Store(l)

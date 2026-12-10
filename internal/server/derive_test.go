@@ -13,7 +13,7 @@ import (
 
 	"github.com/jacoelho/rvw/internal/iface"
 	"github.com/jacoelho/rvw/internal/language"
-	"github.com/jacoelho/rvw/internal/server"
+	"github.com/jacoelho/rvw/internal/language/go/interfaces"
 	"github.com/jacoelho/rvw/internal/source"
 )
 
@@ -23,6 +23,10 @@ type extractor struct {
 	release chan struct{}
 	asked   chan []iface.File
 }
+
+func (extractor) Language() language.ID { return language.Go }
+
+func (extractor) Packages(files []iface.File) []string { return interfaces.Extractor{}.Packages(files) }
 
 func (e extractor) Extract(ctx context.Context, req iface.Request) ([]iface.Extracted, []iface.NotDerived, error) {
 	e.asked <- req.Files
@@ -99,7 +103,7 @@ func TestDerivedInterface(t *testing.T) {
 	r.commit("head")
 	ex := extractor{release: make(chan struct{}), asked: make(chan []iface.File, 1)}
 	f := newFixture(t, r, fixtureOptions{
-		extractors: goOnly(ex),
+		extractors: goOnly(t, ex),
 		seed: `{"interface": [
 			{"name": "F", "impact": "additive", "new": {"path": "a.go", "start": 3, "end": 3}},
 			{"name": "notes", "impact": "breaking", "new": {"path": "notes.txt", "start": 1, "end": 1}}
@@ -182,7 +186,7 @@ func TestDerivedNothingEligible(t *testing.T) {
 	r.write("notes.txt", "y\n")
 	r.commit("head")
 	ex := extractor{release: make(chan struct{}), asked: make(chan []iface.File, 1)}
-	f := newFixture(t, r, fixtureOptions{extractors: goOnly(ex)})
+	f := newFixture(t, r, fixtureOptions{extractors: goOnly(t, ex)})
 	f.serveRun()
 	resp := f.do(http.MethodGet, "/api/session", "")
 	f.mustStatus(resp, http.StatusOK, "session")
@@ -194,16 +198,27 @@ func TestDerivedNothingEligible(t *testing.T) {
 	}
 }
 
-// extractFunc is an Extractor that calls itself.
+// extractFunc is a Go extractor that calls itself, naming packages as the real one does.
 type extractFunc func(ctx context.Context, req iface.Request) ([]iface.Extracted, []iface.NotDerived, error)
+
+func (extractFunc) Language() language.ID { return language.Go }
+
+func (extractFunc) Packages(files []iface.File) []string {
+	return interfaces.Extractor{}.Packages(files)
+}
 
 func (e extractFunc) Extract(ctx context.Context, req iface.Request) ([]iface.Extracted, []iface.NotDerived, error) {
 	return e(ctx, req)
 }
 
 // goOnly is the extractors of a fixture whose one extractor derives Go.
-func goOnly(e server.Extractor) map[language.ID]server.Extractor {
-	return map[language.ID]server.Extractor{language.Go: e}
+func goOnly(t *testing.T, e iface.Extractor) iface.Extractors {
+	t.Helper()
+	x, err := iface.NewExtractors(e)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return x
 }
 
 // spreadRepo is a change to a Go file at the root, a test-only Go package p, and a Go file in q
@@ -215,7 +230,10 @@ func spreadRepo(t *testing.T) *testRepo {
 	r.write("a.go", "package m\n\nfunc F() {}\n")
 	r.write("p/p_test.go", "package p\n\nfunc helper() {}\n")
 	r.write("q/x.go", "package q\n\n// X is long enough for git to pair the rename.\nfunc X() {}\n")
+	r.write("go.sum", "")
+	r.write("vendor/v/v.go", "package v\n")
 	r.commit("base")
+	r.write("vendor/v/v.go", "package v\n\nfunc V() {}\n")
 	r.write("a.go", "package m\n\nfunc F(int) {}\n")
 	r.write("p/p_test.go", "package p\n\nfunc helper(int) {}\n")
 	r.remove("q/x.go")
@@ -234,7 +252,7 @@ func TestDerivedTimedOut(t *testing.T) {
 		asked = req.Files
 		return nil, nil, fmt.Errorf("load: %w", context.DeadlineExceeded)
 	})
-	f := newFixture(t, spreadRepo(t), fixtureOptions{extractors: goOnly(ex)})
+	f := newFixture(t, spreadRepo(t), fixtureOptions{extractors: goOnly(t, ex)})
 	f.serveRun()
 	d := waitDerived(t, f)
 	type notDTO = struct {
@@ -255,7 +273,7 @@ func TestDerivedFailed(t *testing.T) {
 	ex := extractFunc(func(context.Context, iface.Request) ([]iface.Extracted, []iface.NotDerived, error) {
 		return nil, nil, errors.New("read tree: boom")
 	})
-	f := newFixture(t, spreadRepo(t), fixtureOptions{extractors: goOnly(ex)})
+	f := newFixture(t, spreadRepo(t), fixtureOptions{extractors: goOnly(t, ex)})
 	f.serveRun()
 	deadline := time.Now().Add(30 * time.Second)
 	d := f.derivation()
@@ -283,7 +301,7 @@ func TestDerivesTestOnlyChange(t *testing.T) {
 	ex := extractFunc(func(context.Context, iface.Request) ([]iface.Extracted, []iface.NotDerived, error) {
 		return nil, nil, nil
 	})
-	f := newFixture(t, r, fixtureOptions{extractors: goOnly(ex)})
+	f := newFixture(t, r, fixtureOptions{extractors: goOnly(t, ex)})
 	f.serveRun()
 	var sess struct {
 		Derives bool `json:"derives"`

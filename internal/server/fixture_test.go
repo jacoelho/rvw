@@ -21,7 +21,7 @@ import (
 	"testing/fstest"
 	"time"
 
-	"github.com/jacoelho/rvw/internal/language"
+	"github.com/jacoelho/rvw/internal/iface"
 	"github.com/jacoelho/rvw/internal/review"
 	"github.com/jacoelho/rvw/internal/round"
 	"github.com/jacoelho/rvw/internal/server"
@@ -201,7 +201,7 @@ type fixtureOptions struct {
 	// checkInterval is Config.CheckInterval.
 	checkInterval time.Duration
 	// extractors is Config.Extractors.
-	extractors map[language.ID]server.Extractor
+	extractors iface.Extractors
 }
 
 // seedOf parses a seed document the way rvw's --seed does.

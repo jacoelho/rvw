@@ -179,11 +179,46 @@ func (v *validator) changedAt(ctx context.Context, i int, t Target) (*iface.Rang
 		return nil, err
 	}
 	start, end := t.Lines()
-	changed := make([]bool, end-start+1)
+	lines := source.LineRange{Start: start, End: end}
+	return &iface.Range{Path: t.path, Lines: lines, Marks: &iface.Marks{File: i, Changed: changedLines(facts, t.side, lines)}}, nil
+}
+
+// changedLines marks each of lines on side that the change removes or adds.
+func changedLines(facts source.FileFacts, side Side, lines source.LineRange) []bool {
+	changed := make([]bool, lines.End-lines.Start+1)
 	for k := range changed {
-		changed[k] = facts.ChangedLines(t.side, source.LineRange{Start: start + k, End: start + k}) == 1
+		changed[k] = facts.ChangedLines(side, source.LineRange{Start: lines.Start + k, End: lines.Start + k}) == 1
 	}
-	return &iface.Range{Path: t.path, Lines: source.LineRange{Start: start, End: end}, Marks: &iface.Marks{File: i, Changed: changed}}, nil
+	return changed
+}
+
+// Placer places derived interface changes in a snapshot's changed files (iface.Placer). It
+// memoises each file's facts and is not safe for concurrent use.
+type Placer struct {
+	v validator
+}
+
+// NewPlacer returns a Placer for snap.
+func NewPlacer(snap *source.Snapshot) *Placer {
+	return &Placer{v: validator{snap: snap, paths: newPathIndex(snap)}}
+}
+
+// Marks returns the marks of the quoted part of lines (QuoteRange) in the changed file at path
+// on side, or nil when the change does not touch that file.
+func (p *Placer) Marks(ctx context.Context, side Side, path string, lines source.LineRange) (*iface.Marks, error) {
+	byPath := p.v.paths.old
+	if side == New {
+		byPath = p.v.paths.new
+	}
+	i, ok := byPath[path]
+	if !ok {
+		return nil, nil //nolint:nilnil // a file the change does not touch has no marks
+	}
+	facts, err := p.v.facts(ctx, i)
+	if err != nil {
+		return nil, err
+	}
+	return &iface.Marks{File: i, Changed: changedLines(facts, side, QuoteRange(lines.Start, lines.End))}, nil
 }
 
 // rangeTarget is the target of r's lines on side.

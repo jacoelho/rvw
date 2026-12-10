@@ -3,16 +3,146 @@ package iface
 import (
 	"cmp"
 	"context"
+	"errors"
+	"fmt"
+	"maps"
 	"slices"
+	"time"
 
+	"github.com/jacoelho/rvw/internal/language"
 	"github.com/jacoelho/rvw/internal/source"
 )
 
-// Request is what an extractor derives from: the changed files of its language and each side's
-// tree.
+// MaxTreeBytes bounds the bytes an extractor writes for one side (REQ-API-005).
+const MaxTreeBytes = 2 << 30
+
+// timeout bounds one derivation (REQ-API-005).
+const timeout = 120 * time.Second
+
+// Extractor derives one language's interface changes from the two sides of a change
+// (REQ-API-001 to REQ-API-006).
+type Extractor interface {
+	// Language is the language of the files the extractor derives.
+	Language() language.ID
+	// Packages names what the extractor derives files in, by the name a NotDerived gives it.
+	// Derivation names them all as not derived when it runs out of time.
+	Packages(files []File) []string
+	// Extract returns the changes, and the packages it could not derive with why; an error is a
+	// failure to read the trees or an ended ctx. Extract leaves nothing behind when it returns.
+	Extract(ctx context.Context, req Request) ([]Extracted, []NotDerived, error)
+}
+
+// Extractors is a set of extractors, at most one per language. The zero value has none.
+type Extractors struct {
+	list []Extractor // sorted by language
+}
+
+// NewExtractors returns the set of xs; two extractors of one language are an error.
+func NewExtractors(xs ...Extractor) (Extractors, error) {
+	list := slices.SortedFunc(slices.Values(xs), func(a, b Extractor) int { return cmp.Compare(a.Language(), b.Language()) })
+	for k := 1; k < len(list); k++ {
+		if list[k].Language() == list[k-1].Language() {
+			return Extractors{}, fmt.Errorf("two extractors of %s", list[k].Language())
+		}
+	}
+	return Extractors{list: list}, nil
+}
+
+// Eligible returns the changed files of snap each extractor derives: those whose old or new path
+// is in its language, vendored files left out (REQ-API-001).
+func (x Extractors) Eligible(snap *source.Snapshot) Eligible {
+	files := make([][]File, len(x.list))
+	for i := range snap.FileCount() {
+		if snap.VendoredDir(i) != "" {
+			continue
+		}
+		f := snap.File(i)
+		old, nw := language.Of(f.OldPath), language.Of(f.NewPath)
+		for k, e := range x.list {
+			if l := e.Language(); l == old || l == nw {
+				files[k] = append(files[k], File{OldPath: f.OldPath, NewPath: f.NewPath})
+			}
+		}
+	}
+	var e Eligible
+	for k, fs := range files {
+		if len(fs) > 0 {
+			e.groups = append(e.groups, group{x: x.list[k], files: fs})
+		}
+	}
+	return e
+}
+
+// Eligible is the changed files of a snapshot each extractor derives. The zero value has none.
+type Eligible struct {
+	groups []group // by extractor language
+}
+
+type group struct {
+	x     Extractor
+	files []File
+}
+
+// Empty reports whether no extractor has a file to derive (REQ-NAV-019).
+func (e Eligible) Empty() bool { return len(e.groups) == 0 }
+
+// Derive runs each extractor, in language order, on its files of the trees old and new, and
+// places the changes with p (REQ-API-001 to REQ-API-006). Derivation is all or nothing: an
+// extractor's error fails it, and when it runs out of time (REQ-API-005) it derives no change
+// and names every package of the eligible files as not derived. When ctx ends first, it returns
+// ctx's error.
+func (e Eligible) Derive(ctx context.Context, old, nw Tree, p Placer) ([]Derived, []NotDerived, error) {
+	runCtx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+	req := Request{Old: old, New: nw, Limit: MaxTreeBytes}
+	var extracted []Extracted
+	var not []NotDerived
+	for _, g := range e.groups {
+		req.Files = g.files
+		x, n, err := g.x.Extract(runCtx, req)
+		if ctxErr := ctx.Err(); ctxErr != nil {
+			return nil, nil, ctxErr
+		}
+		if errors.Is(err, context.DeadlineExceeded) {
+			return nil, e.timedOut(), nil
+		}
+		if err != nil {
+			return nil, nil, fmt.Errorf("derive %s interface changes: %w", g.x.Language(), err)
+		}
+		extracted, not = append(extracted, x...), append(not, n...)
+	}
+	derived, err := Place(runCtx, p, extracted)
+	if ctxErr := ctx.Err(); ctxErr != nil {
+		return nil, nil, ctxErr
+	}
+	if errors.Is(err, context.DeadlineExceeded) {
+		return nil, e.timedOut(), nil
+	}
+	return derived, not, err
+}
+
+// timedOut names every package of the eligible files as not derived for REQ-API-005's time limit.
+func (e Eligible) timedOut() []NotDerived {
+	pkgs := map[string]bool{}
+	for _, g := range e.groups {
+		for _, p := range g.x.Packages(g.files) {
+			pkgs[p] = true
+		}
+	}
+	reason := fmt.Sprintf("derivation did not finish within %v", timeout)
+	out := make([]NotDerived, 0, len(pkgs))
+	for _, p := range slices.Sorted(maps.Keys(pkgs)) {
+		out = append(out, NotDerived{Package: p, Reason: reason})
+	}
+	return out
+}
+
+// Request is what an extractor derives from: the changed files of its language, each side's
+// tree, and the most bytes it may write for one side.
 type Request struct {
 	Old, New Tree
 	Files    []File
+	Limit    int64
 }
 
 // File is one changed file by its path on each side; "" is a side it is absent on.
@@ -64,16 +194,16 @@ type Derived struct {
 	Messages []string
 }
 
-// Placer finds a side's file in the snapshot: the changed file's index, or ok false for a file
-// the change does not touch; and which of a changed file's lines the change removes or adds.
+// Placer places a derived range in the snapshot.
 type Placer interface {
-	ChangedFile(side source.Side, path string) (file int, ok bool)
-	ChangedLines(ctx context.Context, file int, side source.Side, lines source.LineRange) ([]bool, error)
+	// Marks returns the marks of lines in the file at path on side, or nil when the change does
+	// not touch that file. The marks cover the lines a quote of the range shows.
+	Marks(ctx context.Context, side source.Side, path string, lines source.LineRange) (*Marks, error)
 }
 
 // Place turns extracted changes into derived ones, sorted by package and name, keeping at most
-// MaxDerived, with marks on each range's first maxLines lines. Long messages are cut.
-func Place(ctx context.Context, p Placer, extracted []Extracted, maxLines int) ([]Derived, error) {
+// MaxDerived, with each range marked by p. Long messages are cut. It is Derive's last step.
+func Place(ctx context.Context, p Placer, extracted []Extracted) ([]Derived, error) {
 	slices.SortStableFunc(extracted, func(a, b Extracted) int {
 		return cmp.Or(cmp.Compare(a.Package, b.Package), cmp.Compare(a.Name, b.Name))
 	})
@@ -85,10 +215,10 @@ func Place(ctx context.Context, p Placer, extracted []Extracted, maxLines int) (
 			d.Messages[k] = cut(m, maxMessageBytes)
 		}
 		var err error
-		if d.Old, err = place(ctx, p, source.SideOld, e.Old, maxLines); err != nil {
+		if d.Old, err = place(ctx, p, source.SideOld, e.Old); err != nil {
 			return nil, err
 		}
-		if d.New, err = place(ctx, p, source.SideNew, e.New, maxLines); err != nil {
+		if d.New, err = place(ctx, p, source.SideNew, e.New); err != nil {
 			return nil, err
 		}
 		out = append(out, d)
@@ -96,21 +226,15 @@ func Place(ctx context.Context, p Placer, extracted []Extracted, maxLines int) (
 	return out, nil
 }
 
-func place(ctx context.Context, p Placer, side source.Side, s *Site, maxLines int) (*Range, error) {
+func place(ctx context.Context, p Placer, side source.Side, s *Site) (*Range, error) {
 	if s == nil {
 		return nil, nil //nolint:nilnil // a side the change has no declaration on has no range
 	}
-	r := &Range{Path: s.Path, Lines: s.Lines}
-	file, ok := p.ChangedFile(side, s.Path)
-	if !ok {
-		return r, nil
-	}
-	changed, err := p.ChangedLines(ctx, file, side, source.LineRange{Start: s.Lines.Start, End: min(s.Lines.End, s.Lines.Start+maxLines-1)})
+	marks, err := p.Marks(ctx, side, s.Path, s.Lines)
 	if err != nil {
 		return nil, err
 	}
-	r.Marks = &Marks{File: file, Changed: changed}
-	return r, nil
+	return &Range{Path: s.Path, Lines: s.Lines, Marks: marks}, nil
 }
 
 func cut(s string, n int) string {

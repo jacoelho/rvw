@@ -59,28 +59,25 @@ func TestDisagrees(t *testing.T) {
 	}
 }
 
-// placer has one changed file, f.go at index 7, whose new side adds line 11.
+// placer has one changed file, f.go at index 7, on the new side; its marks record the lines asked.
 type placer struct{}
 
-func (placer) ChangedFile(_ source.Side, path string) (int, bool) { return 7, path == "f.go" }
-
-func (placer) ChangedLines(_ context.Context, _ int, side source.Side, r source.LineRange) ([]bool, error) {
-	out := make([]bool, r.End-r.Start+1)
-	for k := range out {
-		out[k] = side == source.SideNew && r.Start+k == 11
+func (placer) Marks(_ context.Context, side source.Side, path string, lines source.LineRange) (*iface.Marks, error) {
+	if side != source.SideNew || path != "f.go" {
+		return nil, nil //nolint:nilnil // f.go's new side is the only changed file
 	}
-	return out, nil
+	return &iface.Marks{File: 7, Changed: []bool{lines.Start == 10, lines.End == 40}}, nil
 }
 
 // TestPlace covers REQ-API-004 and REQ-API-005: changes sort by package and name; a range keeps
-// the whole declaration, marked over the quoted lines; a range outside the changed files has no
+// the whole declaration, with the placer's marks for it; a range outside the changed files has no
 // marks; long messages are cut.
 func TestPlace(t *testing.T) {
 	long := strings.Repeat("é", 1000)
 	got, err := iface.Place(t.Context(), placer{}, []iface.Extracted{
 		{Package: "b", Name: "A", New: &iface.Site{Path: "f.go", Lines: lines(10, 40)}, Messages: []string{long}},
 		{Package: "a", Name: "Z", Old: &iface.Site{Path: "g.go", Lines: lines(1, 2)}},
-	}, 3)
+	})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -91,8 +88,8 @@ func TestPlace(t *testing.T) {
 		t.Errorf("range outside the changed files = %+v; want lines 1-2 and no marks", r)
 	}
 	r := got[1].New
-	if r.Lines != lines(10, 40) || r.Marks == nil || r.Marks.File != 7 || !reflect.DeepEqual(r.Marks.Changed, []bool{false, true, false}) {
-		t.Errorf("range in f.go = %+v %+v; want lines 10-40 in file 7, marks over the first 3 with line 11 changed", r, r.Marks)
+	if r.Lines != lines(10, 40) || r.Marks == nil || r.Marks.File != 7 || !reflect.DeepEqual(r.Marks.Changed, []bool{true, true}) {
+		t.Errorf("range in f.go = %+v %+v; want lines 10-40 in file 7, marked for lines 10-40", r, r.Marks)
 	}
 	if m := got[1].Messages[0]; len(m) > 1000+len("…") || !strings.HasSuffix(m, "…") || !utf8.ValidString(m) {
 		t.Errorf("long message cut to %d bytes; want at most 1000 on a rune boundary and an ellipsis", len(m))
@@ -105,7 +102,7 @@ func TestPlaceCap(t *testing.T) {
 	for k := range in {
 		in[k] = iface.Extracted{Package: "p", Name: strings.Repeat("x", k%7+1)}
 	}
-	got, err := iface.Place(t.Context(), placer{}, in, 3)
+	got, err := iface.Place(t.Context(), placer{}, in)
 	if err != nil {
 		t.Fatal(err)
 	}

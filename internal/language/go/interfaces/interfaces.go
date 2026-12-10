@@ -23,26 +23,37 @@ import (
 	"golang.org/x/tools/go/packages"
 
 	"github.com/jacoelho/rvw/internal/iface"
+	"github.com/jacoelho/rvw/internal/language"
 	"github.com/jacoelho/rvw/internal/source"
 )
-
-// MaxTreeBytes bounds the files written for one side (REQ-API-005).
-const MaxTreeBytes = 2 << 30
 
 // toolchainEnv is REQ-API-003's environment: no download, no other toolchain, no workspace file,
 // no cgo. Later entries override the inherited ones.
 var toolchainEnv = []string{"GOPROXY=off", "GOTOOLCHAIN=local", "GOFLAGS=-mod=readonly", "GOWORK=off", "CGO_ENABLED=0"}
 
 // Extractor derives Go interface changes. TempDir is where each derivation's private directory is
-// made; "" is the system's temporary directory. Limit bounds the bytes written per side.
+// made; "" is the system's temporary directory.
 type Extractor struct {
 	TempDir string
-	Limit   int64
 }
 
-// New returns an Extractor with REQ-API-005's limit, writing under the system's temporary
-// directory.
-func New() Extractor { return Extractor{Limit: MaxTreeBytes} }
+// Language returns language.Go.
+func (Extractor) Language() language.ID { return language.Go }
+
+// Packages returns the directory of every old and new path of files, as Go names a package by its
+// directory: a directory of test files alone, of a main package, or of a file renamed out of Go
+// included.
+func (Extractor) Packages(files []iface.File) []string {
+	var out []string
+	for _, f := range files {
+		for _, p := range []string{f.OldPath, f.NewPath} {
+			if p != "" {
+				out = append(out, path.Dir(p))
+			}
+		}
+	}
+	return out
+}
 
 // side is one side of a derivation: its tree, where it is written, and its loaded packages.
 type side struct {
@@ -70,7 +81,7 @@ func (x Extractor) Extract(ctx context.Context, req iface.Request) (_ []iface.Ex
 	sides := [2]*side{{tree: req.Old, dir: filepath.Join(tmp, "old")}, {tree: req.New, dir: filepath.Join(tmp, "new")}}
 	_, lookErr := exec.LookPath("go")
 	for _, s := range sides {
-		if err := x.write(ctx, s, dirs, failed); err != nil {
+		if err := x.write(ctx, s, dirs, req.Limit, failed); err != nil {
 			return nil, nil, err
 		}
 		if lookErr != nil {
@@ -99,7 +110,7 @@ func packageDirs(files []iface.File) []string {
 }
 
 // write finds each package directory's module root on s and writes the outermost roots into s.dir.
-func (x Extractor) write(ctx context.Context, s *side, dirs []string, failed map[string]string) error {
+func (x Extractor) write(ctx context.Context, s *side, dirs []string, limit int64, failed map[string]string) error {
 	s.roots = map[string]string{}
 	known := map[string]bool{}
 	for _, d := range dirs {
@@ -126,11 +137,11 @@ func (x Extractor) write(ctx context.Context, s *side, dirs []string, failed map
 			continue
 		}
 		outer = append(outer, r)
-		n, err := s.tree.Write(ctx, r, s.dir, x.Limit-written)
+		n, err := s.tree.Write(ctx, r, s.dir, limit-written)
 		if errors.Is(err, source.ErrTreeLimit) {
 			for d, root := range s.roots {
 				if within(root, r) {
-					failed[d] = fmt.Sprintf("its module's files exceed %d bytes", x.Limit)
+					failed[d] = fmt.Sprintf("its module's files exceed %d bytes", limit)
 					delete(s.roots, d)
 				}
 			}

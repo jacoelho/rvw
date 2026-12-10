@@ -16,7 +16,7 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/jacoelho/rvw/internal/language"
+	"github.com/jacoelho/rvw/internal/iface"
 	"github.com/jacoelho/rvw/internal/review"
 	"github.com/jacoelho/rvw/internal/round"
 	"github.com/jacoelho/rvw/internal/source"
@@ -72,7 +72,7 @@ type Config struct {
 	Assets fs.FS
 	// Extractors derives the interface changes of the files of each language (REQ-API-001);
 	// a language without one derives nothing.
-	Extractors map[language.ID]Extractor
+	Extractors iface.Extractors
 	Session    *review.Session
 	Deliver    func(review.Result) error
 	// Refresh moves Session to a new snapshot of the same source (REQ-SES-013) and releases what

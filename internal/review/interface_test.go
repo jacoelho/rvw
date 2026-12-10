@@ -10,6 +10,7 @@ import (
 
 	"github.com/jacoelho/rvw/internal/iface"
 	"github.com/jacoelho/rvw/internal/review"
+	"github.com/jacoelho/rvw/internal/source"
 )
 
 func interfaceSeed(entries ...string) string {
@@ -217,5 +218,45 @@ func TestRefreshPlacesInterfaceChanges(t *testing.T) {
 	}
 	if got := summarise(s.InterfaceChanges()); !reflect.DeepEqual(got, want) {
 		t.Fatalf("InterfaceChanges = %+v\nwant %+v", got, want)
+	}
+}
+
+// TestPlacerMarks covers REQ-API-004 and REQ-API-005: a derived range in a changed file is marked
+// with the lines the change adds or removes, over at most the lines a quote shows; a range in a
+// file the change does not touch on that side has no marks.
+func TestPlacerMarks(t *testing.T) {
+	t.Parallel()
+	snap := newFixture(t).last
+	p := review.NewPlacer(snap)
+	fileOf := func(path string) int {
+		for i := range snap.FileCount() {
+			if snap.File(i).NewPath == path {
+				return i
+			}
+		}
+		t.Fatalf("%s is not a changed file", path)
+		return -1
+	}
+	allAdded := make([]bool, review.MaxQuoteLines)
+	for k := range allAdded {
+		allAdded[k] = true
+	}
+	cases := []struct {
+		name  string
+		side  source.Side
+		path  string
+		lines source.LineRange
+		want  *iface.Marks
+	}{
+		{"one changed line", source.SideNew, pathA, source.LineRange{Start: 1, End: 3}, &iface.Marks{File: fileOf(pathA), Changed: []bool{false, true, false}}},
+		{"capped at a quote", source.SideNew, pathLong, source.LineRange{Start: 1, End: 30}, &iface.Marks{File: fileOf(pathLong), Changed: allAdded}},
+		{"added file's old side", source.SideOld, pathLong, source.LineRange{Start: 1, End: 1}, nil},
+		{"untouched file", source.SideNew, "untouched.go", source.LineRange{Start: 1, End: 1}, nil},
+	}
+	for _, tc := range cases {
+		got, err := p.Marks(t.Context(), tc.side, tc.path, tc.lines)
+		if err != nil || !reflect.DeepEqual(got, tc.want) {
+			t.Errorf("%s: Marks(%s, %s, %v) = %+v, %v; want %+v", tc.name, tc.side, tc.path, tc.lines, got, err, tc.want)
+		}
 	}
 }

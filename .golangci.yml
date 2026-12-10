@@ -121,7 +121,7 @@ linters:
             - "!**/*_test.go"
           allow:
             - $gostd
-            - github.com/jacoelho/rvw/internal/language$
+            - github.com/jacoelho/rvw/internal/iface$
             - github.com/jacoelho/rvw/internal/language/go/interfaces$
             - github.com/jacoelho/rvw/internal/review$
             - github.com/jacoelho/rvw/internal/round$
@@ -164,7 +164,7 @@ linters:
             - github.com/jacoelho/rvw/internal/iface$
             - github.com/jacoelho/rvw/internal/source$
 
-        # The interface-change capability: its vocabulary and rules, over snapshot lines.
+        # The interface-change capability: its vocabulary, rules and derivation, over snapshot lines.
         iface-production:
           list-mode: strict
           files:
@@ -172,6 +172,7 @@ linters:
             - "!**/*_test.go"
           allow:
             - $gostd
+            - github.com/jacoelho/rvw/internal/language$
             - github.com/jacoelho/rvw/internal/source$
 
         language-production:
@@ -191,6 +192,7 @@ linters:
           allow:
             - $gostd
             - github.com/jacoelho/rvw/internal/iface$
+            - github.com/jacoelho/rvw/internal/language$
             - github.com/jacoelho/rvw/internal/source$
             - golang.org/x/exp/apidiff$
             - golang.org/x/tools/go/packages$
