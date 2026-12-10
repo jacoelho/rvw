@@ -2,8 +2,9 @@
    and the file under review sits on a sheet inset from the window's right and bottom edges, with a
    hairline edge and no shadow. Colours follow prefers-color-scheme.
 
-   Colour budget: the chrome is neutral. The accent marks only the shown file (in the review strip
-   and the tree), focus, links and the line selection; the one filled button is near-black (white on
+   Colour budget: the chrome is neutral. The accent marks only the shown file in the review strip,
+   focus, links and the line selection; a chosen row, tab or pill takes the neutral --frame-active
+   fill, never an accent fill or edge bar (web/scripts/check-chrome.mjs); the one filled button is near-black (white on
    dark). Diff, syntax, file status and line counts are data and keep their own colours; author
    chips and file-type icons are identity tints, not data. The icons are Catppuccin's
    (web/src/icons): Latte's accents on light, Mocha's on dark, and the chrome's muted grey for their
