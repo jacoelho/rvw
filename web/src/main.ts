@@ -527,7 +527,7 @@ class Page {
       seg.setAttribute("role", "group");
       seg.setAttribute("aria-label", "Changes shown");
       const option = (scope: Scope, label: string): HTMLButtonElement => {
-        const b = h("button", scope === this.scope ? "on" : "", label);
+        const b = h("button", "", label);
         b.setAttribute("aria-pressed", String(scope === this.scope));
         b.addEventListener("click", () => this.run(this.chooseScope(scope)));
         return b;

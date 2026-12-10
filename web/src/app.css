@@ -17,6 +17,7 @@
   --frame: #f3f5f4;
   --frame-hover: #e9eceb;
   --frame-active: #dfe4e3;
+  --seg-on: #ffffff;
   --sheet: #ffffff;
   --raised: #f6f7f7;
   --sheet-hover: #eff2f2;
@@ -99,6 +100,7 @@
     --frame: #0c0d0f;
     --frame-hover: #16181b;
     --frame-active: #1f2226;
+    --seg-on: #2e3238;
     --sheet: #141518;
     --raised: #1a1c1f;
     --sheet-hover: #1e2024;
@@ -475,14 +477,20 @@ kbd {
   background: var(--frame-hover);
 }
 
-.tree-row.selected {
-  background: var(--frame-active);
+/* What the sheet shows, one treatment for a file, a diagram and the interface changes: the accent's
+   tint and a bar on the row's leading edge, so the mark survives a dark frame where a grey step
+   does not. */
+.tree-row.selected,
+.diagram-item[aria-current="true"] {
+  background: var(--accent-soft);
+  box-shadow: inset 2px 0 0 var(--accent);
 }
 
 /* While a diagram or the interface changes show, the file shown last keeps its weight but not the
-   fill that marks what the sheet shows. */
+   mark of what the sheet shows. */
 .overlay-open .tree-row.selected:not(:hover) {
   background: none;
+  box-shadow: none;
 }
 
 .tree-row.selected .tree-name {
@@ -1690,33 +1698,46 @@ kbd {
   font-weight: 500;
 }
 
+/* A segmented switch: a sunken track with the chosen segment raised on it, so the choice reads by
+   shape as well as by a fill step. */
 .seg {
   flex: none;
   display: inline-flex;
+  gap: 2px;
   height: var(--control-h);
+  padding: 2px;
   border: 1px solid var(--control);
   border-radius: var(--radius-control);
-  overflow: hidden;
+  background: var(--frame-hover);
 }
 
 .seg button {
-  padding: 0 12px;
+  padding: 0 10px;
   border: 0;
-  background: var(--sheet);
+  border-radius: calc(var(--radius-control) - 2px);
+  background: none;
   color: var(--muted);
   font: inherit;
   white-space: nowrap;
   cursor: pointer;
 }
 
-.seg button + button {
-  border-left: 1px solid var(--control);
+.seg button:hover {
+  color: var(--fg);
 }
 
-.seg button.on {
-  background: var(--frame-active);
+.seg button[aria-pressed="true"] {
+  background: var(--seg-on);
+  box-shadow: 0 0 0 1px var(--control);
   color: var(--fg);
   font-weight: 500;
+}
+
+/* The agent's mark is identity, not state: off the chosen segment it goes grey, so its colour
+   does not read as the choice. */
+.seg button[aria-pressed="false"] .agent-mark {
+  filter: grayscale(1);
+  opacity: 0.7;
 }
 
 /* File and directory rows share this box. It is drawn rather than native so a checked box stays
@@ -1992,7 +2013,7 @@ kbd {
 }
 
 .seg.compact {
-  height: 24px;
+  height: 28px;
 }
 
 .seg.compact button {
@@ -2001,12 +2022,6 @@ kbd {
   gap: 5px;
   padding: 0 8px;
   font-size: 12px;
-}
-
-.seg button[aria-pressed="true"] {
-  background: var(--frame-active);
-  color: var(--fg);
-  font-weight: 500;
 }
 
 .agent-mark {
@@ -2135,7 +2150,7 @@ kbd {
 }
 
 .diagram-item[aria-current="true"] {
-  background: var(--frame-active);
+  background: var(--accent-soft);
   font-weight: 500;
 }
 
@@ -2297,18 +2312,26 @@ kbd {
   position: relative;
 }
 
+/* Each change is a card: a head band naming it over a body with its description and code, with
+   space between cards so where one change ends is never a matter of reading a hairline. */
 .interface-row {
-  padding: 10px 14px 12px;
-  border-bottom: 1px solid var(--rule);
+  padding: 6px 16px;
 }
 
 .interface-row:focus {
   outline: none;
 }
 
-.interface-row:focus-visible {
-  box-shadow: inset 2px 0 0 var(--accent);
-  background: var(--raised);
+.interface-card {
+  overflow: hidden;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-control);
+  background: var(--sheet);
+}
+
+.interface-row:focus-visible .interface-card {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
 }
 
 .interface-row-head {
@@ -2316,6 +2339,13 @@ kbd {
   align-items: center;
   gap: 8px;
   min-width: 0;
+  padding: 6px 12px;
+  border-bottom: 1px solid var(--border);
+  background: var(--raised);
+}
+
+.interface-body {
+  padding: 2px 12px 12px;
 }
 
 .interface-name {

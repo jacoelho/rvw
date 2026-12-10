@@ -218,15 +218,15 @@ export class InterfaceView {
     line.append(h("code", "interface-name", d.name), h("span", `interface-status status-${d.status}`, d.status), impact);
     if (unlisted) line.append(h("span", "interface-unlisted", "Not in the agent's list"));
     line.append(h("span", "interface-package", d.package));
-    el.append(line);
+    const body = card(el, line);
     if (d.messages.length > 0) {
       const ul = h("ul", "interface-messages");
       ul.setAttribute("aria-label", "Go's description");
       for (const m of d.messages) ul.append(h("li", "", m));
-      el.append(ul);
+      body.append(ul);
     }
-    for (const j of r.agent) el.append(this.agentClaim(j, r.disagrees.includes(j)));
-    this.ranges(el, `d${r.index}`, d.old, d.new);
+    for (const j of r.agent) body.append(this.agentClaim(j, r.disagrees.includes(j)));
+    this.ranges(body, `d${r.index}`, d.old, d.new);
     return el;
   }
 
@@ -258,13 +258,13 @@ export class InterfaceView {
       impact.title = "The agent's claim of what this does to callers";
       line.append(impact);
     }
-    el.append(line);
+    const body = card(el, line);
     if (c.note) {
       const note = h("p", "interface-note");
       note.append(h("span", "", c.note));
-      el.append(note);
+      body.append(note);
     }
-    this.ranges(el, `a${j}`, c.old, c.new);
+    this.ranges(body, `a${j}`, c.old, c.new);
     return el;
   }
 
@@ -341,10 +341,22 @@ export class InterfaceView {
     const ROW = 20;
     const ranges = (c: { old: InterfaceRange | null; new: InterfaceRange | null }): number =>
       [c.old, c.new].reduce((n, x) => n + (x ? 30 + x.changed.length * ROW : 0), 0);
-    if (r.derived) return 44 + r.derived.messages.length * ROW + r.agent.length * 24 + ranges(r.derived);
+    if (r.derived) return 68 + r.derived.messages.length * ROW + r.agent.length * 24 + ranges(r.derived);
     const c = this.state.interfaceChanges[r.agent[0]!]!;
-    return 44 + (c.note ? 24 : 0) + ranges(c);
+    return 68 + (c.note ? 24 : 0) + ranges(c);
   }
+}
+
+/**
+ * Puts a row's content on a card, head over body, so each change reads as one bounded block; the
+ * row keeps the space between cards, since the list measures rows by their offset height.
+ */
+function card(row: HTMLElement, head: HTMLElement): HTMLElement {
+  const box = h("div", "interface-card");
+  const body = h("div", "interface-body");
+  box.append(head, body);
+  row.append(box);
+  return body;
 }
 
 function rowKey(r: InterfaceRow): string {
