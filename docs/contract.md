@@ -115,7 +115,7 @@ list (Q-64's exclusions of derived interface changes and of classifying them by 
 **REQ-PERF-003, which is accepted: derivation
 reads changed packages' module trees without a file request**.
 
-Contract revision: 19, 2026-12-10, against workspace `main` at 8050366. Proposed, not accepted: the sidebar shows one
+Contract revision: 19, 2026-12-10, against workspace `main` at 8050366. Accepted by the repository owner on 2026-12-10: the sidebar shows one
 view at a time, chosen from a rail of tabs, Diagrams, Interface changes and Files, and the Interface changes panel lists
 each row by name (Q-67). New: REQ-NAV-020 and AC-NAV-008. **It changes REQ-NAV-014 and AC-NAV-006, which revision 16
 accepted, and REQ-NAV-017 and AC-NAV-007, which revision 17 accepted**: diagrams and the Interface changes entry are no
@@ -920,9 +920,9 @@ Basis: Proposed (Q-61). One order per page, so the keys move through files as th
 
 #### REQ-NAV-014 — Diagram view
 
-Status: proposed
+Status: accepted
 Statement: While the session has diagrams, the review UI shall list each diagram by title in the Diagrams view of the sidebar (REQ-NAV-020), labelled as drawn by the agent, open on the first diagram, show a selected diagram with its title and note in the place of the file view, and let the human reach each diagram and return to the file last shown from the keyboard as well as the pointer.
-Basis: Accepted (Q-63); revision 19 proposes moving the list into its own view (Q-67). A diagram is the change's overview, so the page opens on it; a view of their own keeps diagrams reachable whichever order the human chose (REQ-NAV-012). The agent's mark tells the human that the picture is the agent's account of the change, not a fact rvw checked.
+Basis: Accepted (Q-63, Q-67). A diagram is the change's overview, so the page opens on it; a view of their own keeps diagrams reachable whichever order the human chose (REQ-NAV-012). The agent's mark tells the human that the picture is the agent's account of the change, not a fact rvw checked.
 
 #### REQ-NAV-015 — Diagram drawing
 
@@ -938,9 +938,9 @@ Basis: Accepted (Q-63). The diagram is a map into the review, not a picture besi
 
 #### REQ-NAV-017 — Interface changes view
 
-Status: proposed
+Status: accepted
 Statement: While the session has interface changes, the review UI shall offer an Interface changes view in the sidebar (REQ-NAV-020), labelled as the agent's list, whose panel lists each row below by name and status in the rows' order, a name showing its row when activated, and show the view, when chosen, in the place of the file view: first the number of entries of each status in words, then the number of entries and of each impact, labelled as the agent's; then one row per interface change in seed order with its name, its status as a word, each range's lines quoted from the snapshot with the patch's removed and added marks, its impact and note labelled as the agent's, and a control per range that shows that file at that range; rows are rendered as REQ-PERF-001 requires, and a row's quotes are read only when the row is shown. The human shall reach the view's tab, each name, each row and each range's control from the keyboard as well as the pointer.
-Basis: Accepted (Q-64); revision 19 proposes the view's tab and the list of names in place of an entry above the file list (Q-67). One list answers what changed for the code's callers before the human reads the files. Counts and quotes come from the snapshot and carry no agent label; the name, note, impact and the list's completeness are the agent's claims and say so. Status is a word and a line mark, never colour alone.
+Basis: Accepted (Q-64, Q-67). One list answers what changed for the code's callers before the human reads the files. Counts and quotes come from the snapshot and carry no agent label; the name, note, impact and the list's completeness are the agent's claims and say so. Status is a word and a line mark, never colour alone.
 
 #### REQ-NAV-018 — Diagram change marks
 
@@ -950,9 +950,9 @@ Basis: Accepted (Q-64). A diagram of a change reads faster when its new and remo
 
 #### REQ-NAV-020 — Sidebar views
 
-Status: proposed
+Status: accepted
 Statement: While the session has diagrams or interface changes, the review UI shall show in the sidebar a column of tabs, one per view in the order Diagrams, Interface changes and Files, each with its icon and count and named on hover and to assistive technology, beside the chosen view's panel alone; the chosen view is the one listing what the place of the file view shows: Diagrams for a diagram, Interface changes for that view, Files for a file; choosing Diagrams shows the diagram shown last, Interface changes its view, and Files the file shown last, or the first file when none was; the Files panel holds the file filter, the order choice (REQ-NAV-012) and the file list; and the human shall reach each tab from the keyboard as well as the pointer.
-Basis: Proposed (Q-67). Above the file list, the diagrams and the Interface changes entry did not read as places the human could go, and they pushed the files down. One view per panel gives each list the sidebar's height, and a tab that follows what the sheet shows keeps the two from disagreeing. Without diagrams or interface changes the sidebar holds the files alone, as before.
+Basis: Accepted (Q-67). Above the file list, the diagrams and the Interface changes entry did not read as places the human could go, and they pushed the files down. One view per panel gives each list the sidebar's height, and a tab that follows what the sheet shows keeps the two from disagreeing. Without diagrams or interface changes the sidebar holds the files alone, as before.
 
 ### Syntax highlighting
 

@@ -1796,7 +1796,7 @@ Rejected:
 
 ## Q-67 — Sidebar views
 
-Proposed for contract revision 19, not accepted. Dogfooding revision 18, the owner found that the Interface changes
+Accepted by the repository owner on 2026-12-10 for contract revision 19. Dogfooding revision 18, the owner found that the Interface changes
 entry did not read as something to click, and that the diagrams and the entry above the file list made it unclear
 where each part started. Of three mocks (sections with the files folding open, tabs at the top of the sidebar, and an
 icon rail beside a panel), the owner chose the rail.
