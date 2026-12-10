@@ -133,7 +133,7 @@ func parseSeedDiagram(raw jsontext.Value) diagramEntry {
 			var named struct {
 				ID string `json:"id"`
 			}
-			if json.Unmarshal(raw, &named) == nil {
+			if json.Unmarshal(raw, &named) == nil && named.ID != "" {
 				broken[named.ID] = true
 			}
 			continue

@@ -349,7 +349,9 @@ export class InterfaceView {
         }
         batch.forEach((k, n) => {
           const q = got?.[n] ?? "failed";
-          this.quotes.set(prefix + k, q);
+          // A failed request is not the server's answer, so the next render asks again.
+          if (got) this.quotes.set(prefix + k, q);
+          else this.quotes.delete(prefix + k);
           for (const b of this.codeEls.get(prefix + k) ?? []) if (b.el.isConnected) fill(b.el, b.range, b.side, q);
         });
       }

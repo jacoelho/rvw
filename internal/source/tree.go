@@ -46,7 +46,9 @@ func (t Tree) Exists(ctx context.Context, p string) (bool, error) {
 
 // Write writes the regular files under directory root ("" for the whole tree) into dir, at
 // their paths from the tree's root, with permissions for the current user alone. It writes
-// nothing when they total more than limit bytes, and returns the bytes written. Symbolic links
+// nothing when they total more than limit bytes, and returns the bytes written; when a write
+// fails, it returns the bytes of all the files it listed, so a caller bounding the total counts
+// whatever part of them reached dir. Symbolic links
 // and submodules are not written: a link could name a file outside dir.
 func (t Tree) Write(ctx context.Context, root, dir string, limit int64) (int64, error) {
 	var pathspecs []string
@@ -74,7 +76,7 @@ func (t Tree) Write(ctx context.Context, root, dir string, limit int64) (int64, 
 	}
 	for _, f := range files {
 		if err := t.writeFile(ctx, f, filepath.Join(dir, filepath.FromSlash(f.path))); err != nil {
-			return 0, err
+			return total, err
 		}
 	}
 	return total, nil

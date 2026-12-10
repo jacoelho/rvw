@@ -373,8 +373,8 @@ class Page {
     };
   }
 
-  /** Shows file i; true once it is shown. */
-  private async select(i: number, auto = false): Promise<boolean> {
+  /** Shows file i; true once it is shown. Unless fromTab, the folded sidebar then closes. */
+  private async select(i: number, auto = false, fromTab = false): Promise<boolean> {
     this.autoSelected = auto;
     this.tree.select(i, false);
     const shown = (await this.fileView.show(i)) === "shown";
@@ -383,7 +383,7 @@ class Page {
     // directories only for a file actually shown.
     this.tree.select(this.fileView.file);
     this.strip.show(this.fileView.file);
-    if (shown && !auto) this.showFiles(false);
+    if (shown && !auto && !fromTab) this.showFiles(false);
     return shown;
   }
 
@@ -444,18 +444,18 @@ class Page {
   private chooseView(v: SidebarView): void {
     if (v === "diagrams") this.run(this.showDiagram(this.diagrams?.last ?? 0, true));
     else if (v === "interface") this.run(this.showInterface(undefined, true));
-    else if (this.overlaid) this.backToFile();
+    else if (this.overlaid) this.backToFile(true);
   }
 
   /** Back from a diagram or the interface changes to the file shown last, or to the first file when none was. */
-  private backToFile(): void {
+  private backToFile(fromTab = false): void {
     const i = this.fileView.file;
     if (i >= 0) {
       this.closeOverlay();
       return;
     }
     const first = this.tree.order()[0];
-    if (first !== undefined) this.run(this.select(first));
+    if (first !== undefined) this.run(this.select(first, false, fromTab));
   }
 
   /** d: from a file, the diagram shown last; on a diagram, the next one; D, the previous one. */
@@ -690,7 +690,7 @@ class Page {
     }
     if (this.finish.isOpen || e.metaKey || e.ctrlKey || e.altKey) return;
     if (e.target instanceof Element && e.target.closest("input, textarea, select, [contenteditable]")) return;
-    if (e.key === "d" || e.key === "D") {
+    if ((e.key === "d" || e.key === "D") && this.diagrams) {
       e.preventDefault();
       this.cycleDiagram(e.key === "d" ? 1 : -1);
       return;

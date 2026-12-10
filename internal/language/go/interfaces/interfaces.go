@@ -138,6 +138,7 @@ func (x Extractor) write(ctx context.Context, s *side, dirs []string, limit int6
 		}
 		outer = append(outer, r)
 		n, err := s.tree.Write(ctx, r, s.dir, limit-written)
+		written += n
 		if errors.Is(err, source.ErrTreeLimit) {
 			for d, root := range s.roots {
 				if within(root, r) {
@@ -159,7 +160,6 @@ func (x Extractor) write(ctx context.Context, s *side, dirs []string, limit int6
 			}
 			continue
 		}
-		written += n
 	}
 	return os.MkdirAll(s.dir, 0o700)
 }

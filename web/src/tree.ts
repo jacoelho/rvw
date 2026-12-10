@@ -212,7 +212,7 @@ export class FileTree {
         rows.push({ kind: "file", i, name: this.state.files[i]!.path, depth: 0 });
       }
     }
-    if (a.steps.length > 0 && (a.tree.dirs.size > 0 || a.tree.files.length > 0 || a.tree.generated.length > 0 || a.rounds.length > 0)) {
+    if (a.steps.length > 0 && (a.tree.dirs.size > 0 || a.tree.files.length > 0 || a.tree.generated.length > 0)) {
       rows.push({ kind: "other", depth: 0 });
     }
     walk(a.tree, 0, "", [], true, false);
