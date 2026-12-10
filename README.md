@@ -183,7 +183,13 @@ With `--json`, one JSON document with the source, tree IDs, summary and comments
 ## Agent skill
 
 [`skills/rvw-human-review`](skills/rvw-human-review/SKILL.md) tells an agent when to ask for
-review, how to run `rvw` in the background, and how to act on the result.
+review, how to run `rvw` in the background, and how to act on the result. In Claude Code, invoke it
+with `/rvw-human-review` and ask for review steps and diagrams in the same prompt:
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/claude-code-dark.gif">
+  <img alt="Claude Code runs /rvw-human-review, writes a seed with review steps and a diagram, and rvw opens on the diagram and then the files in reading order" src="docs/images/claude-code-light.gif">
+</picture>
 
 ## Guarantees
 
