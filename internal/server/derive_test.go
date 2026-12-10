@@ -314,6 +314,51 @@ func TestDerivesTestOnlyChange(t *testing.T) {
 	}
 }
 
+// TestRefreshStopsDerivation covers REQ-API-005: a refresh to another file list stops the running
+// derivation, and the new generation's derivation runs.
+func TestRefreshStopsDerivation(t *testing.T) {
+	t.Parallel()
+	r := newTestRepo(t)
+	r.write("a.go", "package m\n")
+	r.commit("base")
+	r.write("a.go", "package m\n\nfunc F() {}\n")
+	asked := make(chan []iface.File, 2)
+	stopped := make(chan struct{}, 2)
+	ex := extractFunc(func(ctx context.Context, req iface.Request) ([]iface.Extracted, []iface.NotDerived, error) {
+		asked <- req.Files
+		<-ctx.Done()
+		stopped <- struct{}{}
+		return nil, nil, ctx.Err()
+	})
+	f := newFixture(t, r, fixtureOptions{src: source.Uncommitted(), extractors: goOnly(t, ex)})
+	f.serveRun()
+	select {
+	case <-asked:
+	case <-time.After(30 * time.Second):
+		t.Fatal("the first derivation did not start")
+	}
+	r.write("b.go", "package m\n")
+	if out := f.refresh(); out.Unchanged {
+		t.Fatal("refresh after adding b.go = unchanged; want a new generation")
+	}
+	select {
+	case <-stopped:
+	case <-time.After(30 * time.Second):
+		t.Fatal("the refresh did not stop the first derivation")
+	}
+	select {
+	case files := <-asked:
+		if paths := filePaths(files); !slices.Equal(paths, []string{"a.go", "b.go"}) {
+			t.Errorf("second derivation asked about %q; want a.go and b.go", paths)
+		}
+	case <-time.After(30 * time.Second):
+		t.Fatal("the new generation's derivation did not start")
+	}
+	if d := f.derivation(); d.State != "running" {
+		t.Errorf("derivation after refresh = %+v; want running", d)
+	}
+}
+
 func (f *fixture) statusDerivation() string {
 	f.t.Helper()
 	resp := f.do(http.MethodGet, "/api/status", "")
