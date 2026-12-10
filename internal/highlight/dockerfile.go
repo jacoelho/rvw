@@ -100,7 +100,7 @@ func dockerArgs(o *out, s string, i int, keyed, from bool) {
 		case c == '\\':
 			i = escapeEnd(s, i)
 		case c == '"' || c == '\'':
-			e := quoteEnd(s, i, c, true)
+			e := quoteEnd(s, i, c, spansLines)
 			o.tok(i, e, ClassString)
 			i = e
 		case c == '$':

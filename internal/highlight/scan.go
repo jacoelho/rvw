@@ -110,10 +110,27 @@ func numberEnd(s string, i int) int {
 	return identEnd(s, j)
 }
 
+// lineBreak is whether a quoted string may continue past the end of its line.
+type lineBreak uint8
+
+const (
+	// endsAtLineBreak: an unclosed string ends at the line's end.
+	endsAtLineBreak lineBreak = iota
+	// spansLines: an unclosed string runs to the end of the text.
+	spansLines
+)
+
+// backslash is whether a backslash inside a quoted string escapes the next byte.
+type backslash uint8
+
+const (
+	backslashEscapes backslash = iota
+	backslashLiteral
+)
+
 // quoteEnd reads a string opened by the quote q at i, with backslash escapes, and returns the
-// index after its closing quote. An unclosed string ends at the line's end unless multiline,
-// else at the end of s.
-func quoteEnd(s string, i int, q byte, multiline bool) int {
+// index after its closing quote. An unclosed string ends as breaks says.
+func quoteEnd(s string, i int, q byte, breaks lineBreak) int {
 	for j := i + 1; j < len(s); j++ {
 		switch s[j] {
 		case q:
@@ -121,7 +138,7 @@ func quoteEnd(s string, i int, q byte, multiline bool) int {
 		case '\\':
 			j++
 		case '\n':
-			if !multiline {
+			if breaks == endsAtLineBreak {
 				return j
 			}
 		}
@@ -130,13 +147,13 @@ func quoteEnd(s string, i int, q byte, multiline bool) int {
 }
 
 // tripleQuoteEnd returns the index after the closing triple quote of the string whose opening
-// triple quote is at i, or len(s). With escapes, a backslash escapes the next byte.
-func tripleQuoteEnd(s string, i int, escapes bool) int {
+// triple quote is at i, or len(s).
+func tripleQuoteEnd(s string, i int, bs backslash) int {
 	q := s[i]
 	for j := i + 3; j+2 < len(s); j++ {
 		switch s[j] {
 		case '\\':
-			if escapes {
+			if bs == backslashEscapes {
 				j++
 			}
 		case q:

@@ -136,6 +136,128 @@ export interface Session {
   readonly generation: number;
   /** The comments the refresh that made this generation moved to a wider target (REQ-DRF-006). */
   readonly moved: readonly MovedComment[];
+  /** The agent's review steps (REQ-NAV-011); empty when the session has none. */
+  readonly steps: readonly ReviewStep[];
+  /** The agent's diagrams (REQ-NAV-014); empty when the session has none. */
+  readonly diagrams: readonly Diagram[];
+  /** The agent's interface changes (REQ-NAV-017); empty when the session has none. */
+  readonly interfaceChanges: readonly InterfaceChange[];
+  /** rvw derives this change's interface changes (REQ-NAV-019). */
+  readonly derives: boolean;
+}
+
+/** How the agent says a diagram node changed (REQ-CMT-017). */
+export type NodeChange = "added" | "removed" | "modified";
+/** How the agent says a diagram edge changed; an edge is never modified (REQ-CMT-017). */
+export type EdgeChange = "added" | "removed";
+
+/** An interface change's status, which rvw derives from its ranges (Definitions: interface change). */
+export type InterfaceStatus = "added" | "removed" | "modified";
+/** The agent's claim of what an interface change does to callers (REQ-CMT-018). */
+export type Impact = "breaking" | "additive" | "compatible";
+
+/**
+ * One side's lines of an interface change in changed file `file`; changed[k] marks its k-th line
+ * removed (old) or added (new), over the lines its quote shows. A derived range in a file the change
+ * does not touch has a null file and no marks.
+ */
+export interface InterfaceRange {
+  readonly file: number | null;
+  readonly path: string;
+  readonly start: number;
+  readonly end: number;
+  readonly changed: readonly boolean[];
+}
+
+/** An entry of the agent's interface changes; at least one of old and new is set. */
+export interface InterfaceChange {
+  readonly name: string;
+  readonly status: InterfaceStatus;
+  readonly impact: Impact | null;
+  /** "" when there is none. */
+  readonly note: string;
+  readonly old: InterfaceRange | null;
+  readonly new: InterfaceRange | null;
+}
+
+/** How far rvw's interface derivation is (REQ-NAV-019). */
+export type DeriveState = "running" | "done" | "failed";
+
+/** An interface change rvw derived from the code (Definitions: Derived interface change). */
+export interface DerivedChange {
+  readonly package: string;
+  readonly name: string;
+  readonly status: InterfaceStatus;
+  readonly impact: Impact;
+  /** Go's descriptions of what changed. */
+  readonly messages: readonly string[];
+  readonly old: InterfaceRange | null;
+  readonly new: InterfaceRange | null;
+}
+
+/**
+ * A row of the Interface changes view: a derived change, at index `index` of the derivation, with
+ * the agent entries on it, or, with derived null, one agent entry no derived change matches.
+ */
+export interface InterfaceRow {
+  readonly derived: DerivedChange | null;
+  readonly index: number;
+  /** Indexes into the session's interface changes. */
+  readonly agent: readonly number[];
+  /** The agent entries on this row whose impact differs from the derived one. */
+  readonly disagrees: readonly number[];
+}
+
+/** A package rvw did not derive, and why (REQ-API-006). */
+export interface NotDerived {
+  readonly package: string;
+  readonly reason: string;
+}
+
+export interface Derivation {
+  readonly state: DeriveState;
+  /** Why the derivation failed; "" unless it did. */
+  readonly error: string;
+  readonly rows: readonly InterfaceRow[];
+  readonly notDerived: readonly NotDerived[];
+}
+
+/** The code of an interface change's ranges; a side without a range is null. */
+export interface InterfaceQuote {
+  readonly old: Quote | null;
+  readonly new: Quote | null;
+}
+
+/** An agent's diagram of the change (REQ-CMT-017); a note is "" when there is none. */
+export interface Diagram {
+  readonly title: string;
+  readonly note: string;
+  readonly nodes: readonly DiagramNode[];
+  readonly edges: readonly DiagramEdge[];
+}
+
+/** A diagram's box and the changed files it names, in the seed's order. */
+export interface DiagramNode {
+  readonly id: string;
+  readonly label: string;
+  readonly note: string;
+  readonly change: NodeChange | null;
+  readonly files: readonly number[];
+}
+
+/** An edge from node index from to node index to; label is "" when there is none. */
+export interface DiagramEdge {
+  readonly from: number;
+  readonly to: number;
+  readonly label: string;
+  readonly change: EdgeChange | null;
+}
+
+/** An agent's review step: its title, its note ("" when none) and its files in the agent's order. */
+export interface ReviewStep {
+  readonly title: string;
+  readonly note: string;
+  readonly files: readonly number[];
 }
 
 /** A draft comment a refresh moved: its target did not survive the new snapshot. */
@@ -187,6 +309,7 @@ export interface StatusReply {
   /** Whitespace-only files once they are known, else null; absent from replies to a poll that already has them. */
   readonly whitespace: readonly number[] | null;
   readonly whitespaceError: string;
+  readonly derivation: DeriveState;
 }
 
 /**
@@ -458,6 +581,23 @@ export class Api {
     return toQuotes(await this.json("GET", `/api/quotes?${query}`));
   }
 
+  /** The quotes of the interface changes at indexes, in that order, at most QuoteLimits.maxIds of them. */
+  async interfaceQuotes(indexes: readonly number[]): Promise<InterfaceQuote[]> {
+    const query = indexes.map((i) => `i=${i}`).join("&");
+    return toInterfaceQuotes(await this.json("GET", `/api/interface/quotes?${query}`));
+  }
+
+  /** The rows of the Interface changes view, joined from rvw's derivation and the agent's list (REQ-NAV-019). */
+  async derived(files: number, agent: number): Promise<Derivation> {
+    return toDerivation(await this.json("GET", "/api/interface/derived"), files, agent);
+  }
+
+  /** The quotes of the derived changes at indexes, in that order, at most QuoteLimits.maxIds of them. */
+  async derivedQuotes(indexes: readonly number[]): Promise<InterfaceQuote[]> {
+    const query = indexes.map((i) => `d=${i}`).join("&");
+    return toInterfaceQuotes(await this.json("GET", `/api/interface/derived/quotes?${query}`));
+  }
+
   async resultMarkdown(): Promise<Blob> {
     const res = await this.send("GET", "/api/result.md");
     return new Blob([await res.text()], { type: "text/plain" });
@@ -703,7 +843,156 @@ function toSession(v: unknown): Session {
     earlier: o["earlier"] === undefined ? [] : arr(o["earlier"], "earlier").map((e) => toEarlier(e, files.length)),
     generation: toGeneration(o["generation"]),
     moved: arr(o["moved"], "moved").map(toMoved),
+    steps: o["steps"] === undefined ? [] : toSteps(o["steps"], files.length),
+    diagrams: o["diagrams"] === undefined ? [] : arr(o["diagrams"], "diagrams").map((d) => toDiagram(d, files.length)),
+    interfaceChanges: o["interface"] === undefined ? [] : arr(o["interface"], "interface").map((c) => toInterfaceChange(c, files.length)),
+    derives: o["derives"] === undefined ? false : bool(o["derives"], "derives"),
   };
+}
+
+const NODE_CHANGES: readonly NodeChange[] = ["added", "removed", "modified"];
+const EDGE_CHANGES: readonly EdgeChange[] = ["added", "removed"];
+const STATUSES: readonly InterfaceStatus[] = ["added", "removed", "modified"];
+const IMPACTS: readonly Impact[] = ["breaking", "additive", "compatible"];
+
+/**
+ * An interface range of a reply; an agent's range is always in a changed file and marks every one
+ * of its lines, a derived one may be outside the changed files and marks the lines its quote shows.
+ */
+function toInterfaceRange(r: unknown, what: string, files: number, derived: boolean): InterfaceRange | null {
+  if (r === undefined) return null;
+  const ro = obj(r, what);
+  const start = num(ro["start"], `${what} start`);
+  const end = num(ro["end"], `${what} end`);
+  if (!Number.isInteger(start) || start < 1 || end < start) throw new BadReply(`${what} ${start}-${end}`);
+  const path = str(ro["path"], `${what} path`);
+  if (derived && ro["file"] === undefined) return { file: null, path, start, end, changed: [] };
+  const file = num(ro["file"], `${what} file`);
+  if (!Number.isInteger(file) || file < 0 || file >= files) throw new BadReply(`${what} file ${file}`);
+  const changed = arr(ro["changed"], `${what} changed`).map((c) => bool(c, `${what} changed line`));
+  const lines = end - start + 1;
+  if (derived ? changed.length > lines : changed.length !== lines) throw new BadReply(`${what} ${start}-${end} marks ${changed.length} lines`);
+  return { file, path, start, end, changed };
+}
+
+function toInterfaceQuotes(v: unknown): InterfaceQuote[] {
+  return arr(v, "interface quotes").map((q) => {
+    const o = obj(q, "interface quote");
+    return { old: o["old"] === undefined ? null : toQuote(o["old"]), new: o["new"] === undefined ? null : toQuote(o["new"]) };
+  });
+}
+
+const DERIVE_STATES: readonly DeriveState[] = ["running", "done", "failed"];
+
+function toDerivation(v: unknown, files: number, agent: number): Derivation {
+  const o = obj(v, "derivation");
+  const agentIndex = (j: unknown): number => {
+    const n = num(j, "agent entry index");
+    if (!Number.isInteger(n) || n < 0 || n >= agent) throw new BadReply(`agent entry index ${n}`);
+    return n;
+  };
+  let index = 0;
+  const rows = arr(o["rows"], "interface rows").map((r): InterfaceRow => {
+    const ro = obj(r, "interface row");
+    const agentRows = arr(ro["agent"], "row agent entries").map(agentIndex);
+    const disagrees = ro["disagrees"] === undefined ? [] : arr(ro["disagrees"], "row disagreements").map(agentIndex);
+    if (ro["derived"] === undefined) {
+      if (agentRows.length !== 1 || disagrees.length > 0) throw new BadReply("an agent row names one entry");
+      return { derived: null, index: -1, agent: agentRows, disagrees };
+    }
+    const d = obj(ro["derived"], "derived change");
+    const old = toInterfaceRange(d["old"], "derived old range", files, true);
+    const nw = toInterfaceRange(d["new"], "derived new range", files, true);
+    return {
+      derived: {
+        package: str(d["package"], "derived package"),
+        name: str(d["name"], "derived name"),
+        status: oneOf(d["status"], STATUSES, "derived status"),
+        impact: oneOf(d["impact"], IMPACTS, "derived impact"),
+        messages: arr(d["messages"], "derived messages").map((m) => str(m, "derived message")),
+        old,
+        new: nw,
+      },
+      index: index++,
+      agent: agentRows,
+      disagrees,
+    };
+  });
+  return {
+    state: oneOf(o["state"], DERIVE_STATES, "derivation state"),
+    error: optStr(o["error"], "derivation error") ?? "",
+    rows,
+    notDerived: arr(o["not_derived"], "not derived").map((n) => {
+      const no = obj(n, "package not derived");
+      return { package: str(no["package"], "package"), reason: str(no["reason"], "reason") };
+    }),
+  };
+}
+
+function toInterfaceChange(v: unknown, files: number): InterfaceChange {
+  const o = obj(v, "interface change");
+  const old = toInterfaceRange(o["old"], "old range", files, false);
+  const nw = toInterfaceRange(o["new"], "new range", files, false);
+  if (!old && !nw) throw new BadReply("interface change without a range");
+  return {
+    name: str(o["name"], "interface name"),
+    status: oneOf(o["status"], STATUSES, "interface status"),
+    impact: o["impact"] === undefined ? null : oneOf(o["impact"], IMPACTS, "interface impact"),
+    note: optStr(o["note"], "interface note") ?? "",
+    old,
+    new: nw,
+  };
+}
+
+function toDiagram(v: unknown, files: number): Diagram {
+  const o = obj(v, "diagram");
+  const nodes = arr(o["nodes"], "diagram nodes").map((n): DiagramNode => {
+    const no = obj(n, "diagram node");
+    const nodeFiles = arr(no["files"], "node files").map((i) => {
+      const f = num(i, "node file");
+      if (!Number.isInteger(f) || f < 0 || f >= files) throw new BadReply(`node file ${f}`);
+      return f;
+    });
+    return {
+      id: str(no["id"], "node id"),
+      label: str(no["label"], "node label"),
+      note: optStr(no["note"], "node note") ?? "",
+      change: no["change"] === undefined ? null : oneOf(no["change"], NODE_CHANGES, "node change"),
+      files: nodeFiles,
+    };
+  });
+  if (nodes.length === 0) throw new BadReply("diagram without nodes");
+  const index = (i: unknown, what: string): number => {
+    const k = num(i, what);
+    if (!Number.isInteger(k) || k < 0 || k >= nodes.length) throw new BadReply(`${what} ${k}`);
+    return k;
+  };
+  const edges = arr(o["edges"], "diagram edges").map((e): DiagramEdge => {
+    const eo = obj(e, "diagram edge");
+    return {
+      from: index(eo["from"], "edge from"),
+      to: index(eo["to"], "edge to"),
+      label: optStr(eo["label"], "edge label") ?? "",
+      change: eo["change"] === undefined ? null : oneOf(eo["change"], EDGE_CHANGES, "edge change"),
+    };
+  });
+  return { title: str(o["title"], "diagram title"), note: optStr(o["note"], "diagram note") ?? "", nodes, edges };
+}
+
+/** The review steps; the server keeps each file in at most one step and drops empty steps. */
+function toSteps(v: unknown, files: number): ReviewStep[] {
+  const seen = new Set<number>();
+  return arr(v, "steps").map((s) => {
+    const o = obj(s, "step");
+    const stepFiles = arr(o["files"], "step files").map((i) => {
+      const n = num(i, "step file");
+      if (!Number.isInteger(n) || n < 0 || n >= files || seen.has(n)) throw new BadReply(`step file ${n}`);
+      seen.add(n);
+      return n;
+    });
+    if (stepFiles.length === 0) throw new BadReply("step without files");
+    return { title: str(o["title"], "step title"), note: optStr(o["note"], "step note") ?? "", files: stepFiles };
+  });
 }
 
 function toGeneration(v: unknown): number {
@@ -770,6 +1059,7 @@ function toStatus(v: unknown): StatusReply {
     generatedError: optStr(o["generated_error"], "generated_error") ?? "",
     whitespace: whitespaceDone ? whitespace : null,
     whitespaceError: optStr(o["whitespace_error"], "whitespace_error") ?? "",
+    derivation: oneOf(o["derivation"], DERIVE_STATES, "derivation"),
   };
 }
 
@@ -848,14 +1138,16 @@ function toFileReply(v: unknown): FileReply {
 
 function toQuotes(v: unknown): Map<string, Quote> {
   const out = new Map<string, Quote>();
-  for (const [id, q] of Object.entries(obj(v, "quotes"))) {
-    const o = obj(q, "quote");
-    out.set(id, {
-      code: arr(o["code"], "quote code").map((l) => str(l, "quote line")),
-      note: optStr(o["note"], "quote note") ?? "",
-    });
-  }
+  for (const [id, q] of Object.entries(obj(v, "quotes"))) out.set(id, toQuote(q));
   return out;
+}
+
+function toQuote(v: unknown): Quote {
+  const o = obj(v, "quote");
+  return {
+    code: arr(o["code"], "quote code").map((l) => str(l, "quote line")),
+    note: optStr(o["note"], "quote note") ?? "",
+  };
 }
 
 function toFinishReply(v: unknown): FinishReply {

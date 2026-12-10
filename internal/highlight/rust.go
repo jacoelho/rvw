@@ -30,7 +30,7 @@ func scanRust(o *out, s string, i int) {
 			o.tok(i, e, ClassComment)
 			i = e
 		case c == '"':
-			e := quoteEnd(s, i, '"', true)
+			e := quoteEnd(s, i, '"', spansLines)
 			o.tok(i, e, ClassString)
 			i = e
 		case c == '\'':
@@ -66,7 +66,7 @@ func rustWord(o *out, s string, i int, prev string) (int, string) {
 	}
 	switch {
 	case (w == "b" || w == "c") && next == '"':
-		end := quoteEnd(s, e, '"', true)
+		end := quoteEnd(s, e, '"', spansLines)
 		o.tok(i, end, ClassString)
 		return end, ""
 	case w == "b" && next == '\'':
@@ -111,7 +111,7 @@ func rustQuote(o *out, s string, a, q int) int {
 		return q + 1
 	}
 	if s[q+1] == '\\' {
-		e := quoteEnd(s, q, '\'', false)
+		e := quoteEnd(s, q, '\'', endsAtLineBreak)
 		o.tok(a, e, ClassString)
 		return e
 	}

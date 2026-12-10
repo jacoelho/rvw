@@ -13,6 +13,8 @@ import (
 	"time"
 
 	"github.com/jacoelho/rvw/internal/highlight"
+	"github.com/jacoelho/rvw/internal/iface"
+	"github.com/jacoelho/rvw/internal/language"
 	"github.com/jacoelho/rvw/internal/review"
 	"github.com/jacoelho/rvw/internal/round"
 	"github.com/jacoelho/rvw/internal/source"
@@ -97,6 +99,66 @@ type sessionJSON struct { //nolint:govet // fieldalignment: field order is the J
 	Generation uint64 `json:"generation"`
 	// Moved lists the comments the refresh that made this generation moved (REQ-DRF-006).
 	Moved []movedJSON `json:"moved"`
+	// Steps are the agent's review steps (REQ-NAV-011); absent when the session has none.
+	Steps []stepJSON `json:"steps,omitzero"`
+	// Diagrams are the agent's diagrams (REQ-NAV-014); absent when the session has none.
+	Diagrams []diagramJSON `json:"diagrams,omitzero"`
+	// Interface is the agent's interface changes (REQ-NAV-017); absent when the session has none.
+	Interface []interfaceJSON `json:"interface,omitzero"`
+	// Derives reports that rvw derives interface changes of this generation (REQ-NAV-019).
+	Derives bool `json:"derives,omitzero"`
+}
+
+// stepJSON is a review step. Files are file indexes in the step's order.
+type stepJSON struct {
+	Title string `json:"title"`
+	Note  string `json:"note,omitzero"`
+	Files []int  `json:"files"`
+}
+
+// diagramJSON is a diagram. An edge's from and to are indexes into nodes; a node's files are file
+// indexes in the seed's order.
+type diagramJSON struct {
+	Title string     `json:"title"`
+	Note  string     `json:"note,omitzero"`
+	Nodes []nodeJSON `json:"nodes"`
+	Edges []edgeJSON `json:"edges"`
+}
+
+type nodeJSON struct {
+	ID     string `json:"id"`
+	Label  string `json:"label"`
+	Note   string `json:"note,omitzero"`
+	Change string `json:"change,omitzero"`
+	Files  []int  `json:"files"`
+}
+
+type edgeJSON struct {
+	Label  string `json:"label,omitzero"`
+	Change string `json:"change,omitzero"`
+	From   int    `json:"from"`
+	To     int    `json:"to"`
+}
+
+// interfaceJSON is an interface change (REQ-NAV-017). Status is derived from which ranges it has.
+type interfaceJSON struct { //nolint:govet // fieldalignment: field order is the JSON member order.
+	Name   string              `json:"name"`
+	Status string              `json:"status"`
+	Impact string              `json:"impact,omitzero"`
+	Note   string              `json:"note,omitzero"`
+	Old    *interfaceRangeJSON `json:"old,omitzero"`
+	New    *interfaceRangeJSON `json:"new,omitzero"`
+}
+
+// interfaceRangeJSON is one side's lines of an interface change in changed file File; changed[k]
+// marks the range's k-th line as removed (old) or added (new), over the lines a quote shows. A
+// derived range in a file the change does not touch has neither.
+type interfaceRangeJSON struct { //nolint:govet // fieldalignment: field order is the JSON member order.
+	File    *int   `json:"file,omitzero"`
+	Path    string `json:"path"`
+	Start   int    `json:"start"`
+	End     int    `json:"end"`
+	Changed []bool `json:"changed,omitzero"`
 }
 
 // quoteLimits tells the Finish dialog how much of a target a quote shows, so it can size a row
@@ -155,11 +217,11 @@ func kindName(k source.FileKind) (string, error) {
 	}
 }
 
-// displayPath escapes a path that is not commentable, so control characters and invalid UTF-8
-// are shown rather than interpreted. Such a file accepts only review comments, so the UI never
-// needs the raw path.
-func displayPath(p string, commentable bool) string {
-	if commentable || p == "" {
+// escapedPath is how the UI is given a path that is not commentable, so control characters and
+// invalid UTF-8 are shown rather than interpreted. Such a file accepts only review comments, so
+// the UI never needs the raw path.
+func escapedPath(p string) string {
+	if p == "" {
 		return p
 	}
 	q := strconv.Quote(p)
@@ -189,14 +251,18 @@ func (s *Server) getSession(w http.ResponseWriter, r *http.Request, g *generatio
 			return
 		}
 		commentable := review.CommentableFile(f)
-		oldPath, newPath := displayPath(f.OldPath, commentable), displayPath(f.NewPath, commentable)
+		display := escapedPath
+		if commentable {
+			display = func(p string) string { return p }
+		}
+		oldPath, newPath := display(f.OldPath), display(f.NewPath)
 		// The UI keys its tree rows on the shown path, so the vendored directory is escaped like
 		// it. Escaping works rune by rune and the directory ends before a '/', so the escaped
 		// directory is a prefix of the escaped path.
 		out.Files[i] = fileJSON{
 			Status: status, OldPath: oldPath, NewPath: newPath,
 			OldMode: f.OldMode, NewMode: f.NewMode, Commentable: commentable,
-			VendoredDir: displayPath(snap.VendoredDir(i), commentable),
+			VendoredDir: display(snap.VendoredDir(i)),
 		}
 		if out.Files[i].Round, err = toRoundJSON(g.prior, i); err != nil {
 			s.fail(w, r, err)
@@ -224,6 +290,16 @@ func (s *Server) getSession(w http.ResponseWriter, r *http.Request, g *generatio
 		out.Viewed[k] = m.File
 	}
 	out.Summary, out.HideWhitespace = v.Summary, v.HideWhitespace
+	for _, st := range s.cfg.Session.Steps() {
+		out.Steps = append(out.Steps, stepJSON{Title: st.Title, Note: st.Note, Files: st.Files})
+	}
+	for _, d := range s.cfg.Session.Diagrams() {
+		out.Diagrams = append(out.Diagrams, toDiagramJSON(d))
+	}
+	for _, c := range s.cfg.Session.InterfaceChanges() {
+		out.Interface = append(out.Interface, toInterfaceJSON(c))
+	}
+	out.Derives = g.reads.derived.eligible()
 	s.writeJSON(w, out)
 }
 
@@ -242,8 +318,8 @@ type fileDiffJSON struct { //nolint:govet // fieldalignment: field order is the 
 	Hunks       []hunkJSON `json:"hunks"`
 	GapAfter    *gapJSON   `json:"gap_after,omitzero"`
 	// Scope is "since" when Hunks are the interdiff, else "all".
-	Scope            string `json:"scope"`
-	SinceUnavailable string `json:"since_unavailable,omitzero"`
+	Scope            fileScope `json:"scope"`
+	SinceUnavailable string    `json:"since_unavailable,omitzero"`
 	// WsOnly has one entry per hunk; present only when asked for and computed.
 	WsOnly     []bool             `json:"ws_only,omitzero"`
 	SinceAdded [][2]int           `json:"since_added,omitzero"`
@@ -258,7 +334,7 @@ func (s *Server) getFile(w http.ResponseWriter, r *http.Request, g *generation) 
 	if !ok {
 		return
 	}
-	since, ws, ok := fileQuery(w, q.Get("scope"), q.Get("ws"))
+	asked, ws, ok := fileQuery(w, q.Get("scope"), q.Get("ws"))
 	if !ok {
 		return
 	}
@@ -268,7 +344,7 @@ func (s *Server) getFile(w http.ResponseWriter, r *http.Request, g *generation) 
 	}
 	defer s.release()
 	ctx := r.Context()
-	d, scope, unavailable, err := g.fileDiff(ctx, i, since)
+	d, scope, unavailable, err := g.fileDiff(ctx, i, asked)
 	if err != nil {
 		s.fail(w, r, err)
 		return
@@ -326,21 +402,25 @@ func (s *Server) getFile(w http.ResponseWriter, r *http.Request, g *generation) 
 	s.writeJSON(w, out)
 }
 
+// fileScope is which diff of a file is asked for or shown.
+type fileScope string
+
 // The file scopes: the snapshot diff, or the interdiff since the last review.
 const (
-	scopeAll   = "all"
-	scopeSince = "since"
+	scopeAll   fileScope = "all"
+	scopeSince fileScope = "since"
 )
 
 // fileQuery reads a file request's scope and ws parameters.
-func fileQuery(w http.ResponseWriter, scope, ws string) (since, wsOnly, ok bool) {
-	switch scope {
+func fileQuery(w http.ResponseWriter, scopeParam, ws string) (scope fileScope, wsOnly, ok bool) {
+	switch fileScope(scopeParam) {
 	case "", scopeAll:
+		scope = scopeAll
 	case scopeSince:
-		since = true
+		scope = scopeSince
 	default:
 		http.Error(w, `scope must be "all" or "since"`, http.StatusBadRequest)
-		return false, false, false
+		return "", false, false
 	}
 	switch ws {
 	case "", "0":
@@ -348,15 +428,15 @@ func fileQuery(w http.ResponseWriter, scope, ws string) (since, wsOnly, ok bool)
 		wsOnly = true
 	default:
 		http.Error(w, `ws must be "0" or "1"`, http.StatusBadRequest)
-		return false, false, false
+		return "", false, false
 	}
-	return since, wsOnly, true
+	return scope, wsOnly, true
 }
 
-// fileDiff returns file i's diff to show: the interdiff when since is set and the file has one,
-// else the snapshot diff, with the scope shown and why the interdiff is not.
-func (g *generation) fileDiff(ctx context.Context, i int, since bool) (d source.FileDiff, scope, unavailable string, err error) {
-	if since {
+// fileDiff returns file i's diff to show: the interdiff when asked for scopeSince and the file has
+// one, else the snapshot diff, with the scope shown and why the interdiff is not.
+func (g *generation) fileDiff(ctx context.Context, i int, asked fileScope) (d source.FileDiff, scope fileScope, unavailable string, err error) {
+	if asked == scopeSince {
 		var fb round.Fallback
 		if d, fb, err = g.prior.Since(ctx, i); err != nil {
 			return source.FileDiff{}, "", "", err
@@ -377,15 +457,15 @@ func (g *generation) fileDiff(ctx context.Context, i int, since bool) (d source.
 type highlighter struct {
 	s    *Server
 	path string
-	lang highlight.Language
+	lang language.ID
 }
 
 func (s *Server) highlighter(g *generation, i int) highlighter {
 	f := g.snap.File(i)
-	return highlighter{s: s, path: f.Path(), lang: highlight.LanguageOf(f.Path())}
+	return highlighter{s: s, path: f.Path(), lang: language.Of(f.Path())}
 }
 
-func (h highlighter) enabled() bool { return h.lang != (highlight.Language{}) }
+func (h highlighter) enabled() bool { return highlight.Supports(h.lang) }
 
 // lines tokenizes one side within highlightBudget, logging a failure. Only the lines keep accepts
 // get spans.
@@ -407,12 +487,12 @@ func highlightSides(ctx context.Context, h highlighter, d source.FileDiff) (oldS
 	}
 	var err error
 	if d.Old != nil {
-		if oldSpans, err = h.lines(ctx, d.Old, hunkLines(d.Hunks, true)); err != nil {
+		if oldSpans, err = h.lines(ctx, d.Old, hunkLines(d.Hunks, source.SideOld)); err != nil {
 			return nil, nil, false
 		}
 	}
 	if d.New != nil {
-		if newSpans, err = h.lines(ctx, d.New, hunkLines(d.Hunks, false)); err != nil {
+		if newSpans, err = h.lines(ctx, d.New, hunkLines(d.Hunks, source.SideNew)); err != nil {
 			return nil, nil, false
 		}
 	}
@@ -420,14 +500,14 @@ func highlightSides(ctx context.Context, h highlighter, d source.FileDiff) (oldS
 }
 
 // hunkLines returns a keep function for highlight.Lines accepting the lines inside the hunks on
-// the old side, or else the new side. It relies on Lines asking in increasing line order and on
+// side. It relies on Lines asking in increasing line order and on
 // hunks being in file order, so each call costs amortised constant time.
-func hunkLines(hunks []source.Hunk, old bool) func(line int) bool {
+func hunkLines(hunks []source.Hunk, side source.Side) func(line int) bool {
 	k := 0
 	return func(n int) bool {
 		for ; k < len(hunks); k++ {
 			start, count := hunks[k].NewStart, hunks[k].NewCount
-			if old {
+			if side == source.SideOld {
 				start, count = hunks[k].OldStart, hunks[k].OldCount
 			}
 			if n < start+count {
@@ -451,7 +531,7 @@ func (s *Server) getContext(w http.ResponseWriter, r *http.Request, g *generatio
 	if !ok {
 		return
 	}
-	since, _, ok := fileQuery(w, q.Get("scope"), "")
+	asked, _, ok := fileQuery(w, q.Get("scope"), "")
 	if !ok {
 		return
 	}
@@ -466,12 +546,12 @@ func (s *Server) getContext(w http.ResponseWriter, r *http.Request, g *generatio
 		return
 	}
 	defer s.release()
-	d, scope, _, err := g.fileDiff(r.Context(), i, since)
+	d, scope, _, err := g.fileDiff(r.Context(), i, asked)
 	if err != nil {
 		s.fail(w, r, err)
 		return
 	}
-	if since && scope != scopeSince {
+	if asked == scopeSince && scope != scopeSince {
 		// The interdiff the page expanded is gone, as when its blob was pruned since.
 		http.Error(w, "the file has no interdiff", http.StatusConflict)
 		return
@@ -691,8 +771,8 @@ func (s *Server) putSummary(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNoContent)
 }
 
-// maxQuoteIDs bounds one quotes request. The Finish dialog asks for the comments it has mounted,
-// at most its visible rows plus overscan.
+// maxQuoteIDs bounds one quotes request. The Finish dialog and the Interface changes view ask for
+// the rows they have mounted, at most their visible rows plus overscan.
 const maxQuoteIDs = 128
 
 // quoteJSON is a quote as the result shows it: its code and the note on what it leaves out.
@@ -723,13 +803,62 @@ func (s *Server) getQuotes(w http.ResponseWriter, r *http.Request) {
 	}
 	out := make(map[string]quoteJSON, len(quotes))
 	for id, q := range quotes {
-		code := make([]string, len(q.Code))
-		for k, l := range q.Code {
-			code[k] = strings.ToValidUTF8(l, "\uFFFD")
-		}
-		out[id] = quoteJSON{Code: code, Note: q.Note()}
+		out[id] = *toQuoteJSON(&q)
 	}
 	s.writeJSON(w, out)
+}
+
+// interfaceQuoteJSON is the code of an interface change's ranges; a side without a range is absent.
+type interfaceQuoteJSON struct {
+	Old *quoteJSON `json:"old,omitzero"`
+	New *quoteJSON `json:"new,omitzero"`
+}
+
+// getInterfaceQuotes returns, for each i parameter, the quoted lines of interface change i's
+// ranges, in request order (REQ-NAV-017).
+func (s *Server) getInterfaceQuotes(w http.ResponseWriter, r *http.Request) {
+	params := r.URL.Query()["i"]
+	if len(params) == 0 || len(params) > maxQuoteIDs {
+		http.Error(w, fmt.Sprintf("give 1 to %d i parameters", maxQuoteIDs), http.StatusBadRequest)
+		return
+	}
+	n := len(s.cfg.Session.InterfaceChanges())
+	indexes := make([]int, len(params))
+	for k, p := range params {
+		i, err := strconv.Atoi(p)
+		if err != nil || i < 0 || i >= n {
+			http.Error(w, fmt.Sprintf("i %q is not an interface change index", p), http.StatusBadRequest)
+			return
+		}
+		indexes[k] = i
+	}
+	// Quoting reads blobs, so it shares the file-view bound.
+	if err := s.acquire(r.Context()); err != nil {
+		s.fail(w, r, err)
+		return
+	}
+	defer s.release()
+	quotes, err := s.cfg.Session.InterfaceQuotes(r.Context(), indexes)
+	if err != nil {
+		s.fail(w, r, err)
+		return
+	}
+	out := make([]interfaceQuoteJSON, len(quotes))
+	for k, q := range quotes {
+		out[k] = interfaceQuoteJSON{Old: toQuoteJSON(q.Old), New: toQuoteJSON(q.New)}
+	}
+	s.writeJSON(w, out)
+}
+
+func toQuoteJSON(q *review.Quote) *quoteJSON {
+	if q == nil {
+		return nil
+	}
+	code := make([]string, len(q.Code))
+	for k, l := range q.Code {
+		code[k] = strings.ToValidUTF8(l, "\uFFFD")
+	}
+	return &quoteJSON{Code: code, Note: q.Note()}
 }
 
 // getResult returns the Markdown result of the current draft for Copy.
@@ -824,6 +953,8 @@ type statusJSON struct { //nolint:govet // fieldalignment: field order is the JS
 	Whitespace      []int  `json:"whitespace,omitzero"`
 	WhitespaceDone  bool   `json:"whitespace_done,omitzero"`
 	WhitespaceError string `json:"whitespace_error,omitzero"`
+	// Derivation is how far the interface derivation is: running, done or failed (REQ-NAV-019).
+	Derivation string `json:"derivation"`
 }
 
 // getStatus reports the current generation's line counts found since index `since` and whether
@@ -852,12 +983,17 @@ func (s *Server) getStatus(w http.ResponseWriter, r *http.Request) {
 	if check {
 		s.checkChanged(r.Context(), g)
 	}
-	v := g.facts.since(since, wsKnown)
+	marks := wsMarksWanted
+	if wsKnown {
+		marks = wsMarksHeld
+	}
+	v := g.reads.facts.since(since, marks)
 	out := statusJSON{
 		Generation: g.id, Changed: g.changed.Load(), Counts: make([]countJSON, len(v.counts)),
 		Next: v.next, CountsDone: v.countDone, CountsError: v.countErr,
 		Generated: v.generated, GeneratedDone: v.genDone, GeneratedError: v.genErr,
 		Whitespace: v.ws, WhitespaceDone: v.wsDone, WhitespaceError: v.wsErr,
+		Derivation: g.reads.derived.view().state.String(),
 	}
 	for k, fc := range v.counts {
 		out.Counts[k] = countJSON{I: fc.i, Added: fc.c.Added, Deleted: fc.c.Deleted, Binary: fc.c.Binary}
@@ -947,4 +1083,37 @@ func (s *Server) writeJSON(w http.ResponseWriter, v any) {
 		// The status is sent; the client sees a truncated body that fails to parse.
 		s.log.Warn("encode response", "err", err)
 	}
+}
+
+func toDiagramJSON(d review.Diagram) diagramJSON {
+	out := diagramJSON{Title: d.Title, Note: d.Note, Nodes: make([]nodeJSON, len(d.Nodes)), Edges: make([]edgeJSON, len(d.Edges))}
+	for k, n := range d.Nodes {
+		files := n.Files
+		if files == nil {
+			files = []int{}
+		}
+		out.Nodes[k] = nodeJSON{ID: n.ID, Label: n.Label, Note: n.Note, Change: string(n.Change), Files: files}
+	}
+	for k, e := range d.Edges {
+		out.Edges[k] = edgeJSON{Label: e.Label, Change: string(e.Change), From: e.From, To: e.To}
+	}
+	return out
+}
+
+func toInterfaceJSON(c iface.Entry) interfaceJSON {
+	return interfaceJSON{
+		Name: c.Name, Status: string(c.Status()), Impact: string(c.Impact), Note: c.Note,
+		Old: toInterfaceRangeJSON(c.Old), New: toInterfaceRangeJSON(c.New),
+	}
+}
+
+func toInterfaceRangeJSON(r *iface.Range) *interfaceRangeJSON {
+	if r == nil {
+		return nil
+	}
+	out := &interfaceRangeJSON{Path: r.Path, Start: r.Lines.Start, End: r.Lines.End}
+	if r.Marks != nil {
+		out.File, out.Changed = &r.Marks.File, r.Marks.Changed
+	}
+	return out
 }

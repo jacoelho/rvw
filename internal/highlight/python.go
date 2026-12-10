@@ -126,7 +126,7 @@ func softKeywordUse(s string, e int) bool {
 // byte in every string, raw ones included, as Python's lexer reads them.
 func pyStringEnd(s string, i int) int {
 	if isTripleQuote(s, i) {
-		return tripleQuoteEnd(s, i, true)
+		return tripleQuoteEnd(s, i, backslashEscapes)
 	}
-	return quoteEnd(s, i, s[i], false)
+	return quoteEnd(s, i, s[i], endsAtLineBreak)
 }

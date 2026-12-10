@@ -4,49 +4,54 @@ import (
 	"context"
 	"fmt"
 	"runtime"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 	"unicode/utf8"
 
 	"github.com/jacoelho/rvw/internal/highlight"
+	"github.com/jacoelho/rvw/internal/language"
 )
 
-// TestLanguage checks that the languages of REQ-HL-001 are highlighted and nothing else is.
-func TestLanguage(t *testing.T) {
+// highlighted is the languages of REQ-HL-001.
+var highlighted = []string{
+	"go", "go-template", "javascript", "typescript", "tsx", "shell", "makefile", "markdown", "rust", "hcl",
+	"json", "yaml", "toml", "python", "dockerfile", "css", "sql",
+}
+
+// supported is every language highlight supports, in ID order.
+func supported() []language.ID {
+	var out []language.ID
+	for id := range language.All() {
+		if highlight.Supports(id) {
+			out = append(out, id)
+		}
+	}
+	return out
+}
+
+// TestSupports checks that the languages of REQ-HL-001 are highlighted and nothing else is, and
+// that the corpus holds every highlighted language.
+func TestSupports(t *testing.T) {
 	t.Parallel()
-	highlighted := map[string]string{
-		"main.go": "go", "pkg/sub/file_test.go": "go",
-		"page.tmpl": "go-template", "x.gotmpl": "go-template", "x.gohtml": "go-template",
-		"app.js": "javascript", "x.mjs": "javascript", "x.cjs": "javascript", "v.jsx": "javascript",
-		"web/src/app.ts": "typescript", "x.mts": "typescript", "x.cts": "typescript",
-		"web/src/view.tsx": "tsx",
-		"script.sh":        "shell", "dir/run.bash": "shell", "x.zsh": "shell", ".bashrc": "shell",
-		"Makefile": "makefile", "sub/Makefile": "makefile", "GNUmakefile": "makefile", "rules.mk": "makefile",
-		"README.md": "markdown", "docs/x.markdown": "markdown",
-		"src/lib.rs": "rust",
-		"main.tf":    "hcl", "prod.tfvars": "hcl", "config.hcl": "hcl",
-		"data.json": "json", "x.tf.json": "json", "tsconfig.jsonc": "json",
-		"ci.yaml": "yaml", ".github/workflows/x.yml": "yaml",
-		"Cargo.toml": "toml",
-		"tool.py":    "python", "stubs/x.pyi": "python",
-		"Dockerfile": "dockerfile", "build/Dockerfile.dev": "dockerfile", "Containerfile": "dockerfile",
-		"x.dockerfile": "dockerfile",
-		"web/app.css":  "css", "db/schema.sql": "sql",
+	inCorpus := map[language.ID]bool{}
+	for name := range corpus {
+		inCorpus[language.Of(name)] = true
 	}
-	plain := []string{
-		"tool.rb", "x.scss", "x.less", "go.mod", "go.sum", "Dockerfile-old", ".dockerignore", "x.mdx", "x.json5", "Cargo.lock",
-		"Makefile.bak", "noext", "dir.go/file.txt", "", ".go.swp",
-	}
-	for p, want := range highlighted {
-		if got := highlight.LanguageOf(p).String(); got != want {
-			t.Errorf("LanguageOf(%q) = %q, want %q", p, got, want)
+	for id := range language.All() {
+		if want := slices.Contains(highlighted, id.String()); highlight.Supports(id) != want {
+			t.Errorf("Supports(%s) = %v, want %v", id, !want, want)
+		}
+		if highlight.Supports(id) && !inCorpus[id] {
+			t.Errorf("corpus has no %s file", id)
 		}
 	}
-	for _, p := range plain {
-		if lang := highlight.LanguageOf(p); lang != (highlight.Language{}) {
-			t.Errorf("LanguageOf(%q) = %q; want not highlighted", p, lang)
-		}
+	if highlight.Supports(language.None) {
+		t.Error("Supports(None) = true, want false")
+	}
+	if got := supported(); len(got) != len(highlighted) {
+		t.Errorf("supported = %v; want the %d languages of REQ-HL-001", got, len(highlighted))
 	}
 }
 
@@ -54,7 +59,7 @@ func TestLanguage(t *testing.T) {
 func TestLinesUnknownLanguage(t *testing.T) {
 	t.Parallel()
 	for _, p := range []string{"x.rb", "x.scss", "noext"} {
-		lines, err := highlight.Lines(t.Context(), highlight.LanguageOf(p), "def f():\n    return 1\n", nil)
+		lines, err := highlight.Lines(t.Context(), language.Of(p), "def f():\n    return 1\n", nil)
 		if err != nil || lines != nil {
 			t.Errorf("Lines(%q) = %v, %v; want nil, nil", p, lines, err)
 		}
@@ -140,8 +145,8 @@ func TestLinesCoverText(t *testing.T) {
 	for name, text := range corpus {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			lang := highlight.LanguageOf(name)
-			if lang == (highlight.Language{}) {
+			lang := language.Of(name)
+			if lang == language.None {
 				t.Fatalf("%s is not highlighted", name)
 			}
 			lines, err := highlight.Lines(t.Context(), lang, text, nil)
@@ -178,7 +183,7 @@ type want struct {
 
 func expect(t *testing.T, name, src string, wants []want) {
 	t.Helper()
-	lines, err := highlight.Lines(t.Context(), highlight.LanguageOf(name), src, nil)
+	lines, err := highlight.Lines(t.Context(), language.Of(name), src, nil)
 	if err != nil {
 		t.Fatalf("%s: Lines: %v", name, err)
 	}
@@ -361,7 +366,7 @@ func TestLinesCancelled(t *testing.T) {
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
 	text := "package main\n" + strings.Repeat("var x = f(1, 2, 3) + g(\"s\")\n", 2000)
-	lines, err := highlight.Lines(ctx, highlight.LanguageOf("big.go"), text, nil)
+	lines, err := highlight.Lines(ctx, language.Of("big.go"), text, nil)
 	if err == nil || lines != nil {
 		t.Errorf("Lines with a cancelled context = %d lines, %v; want nil and an error", len(lines), err)
 	}
@@ -377,7 +382,7 @@ func TestLinesLinearInLineLength(t *testing.T) { //nolint:paralleltest // measur
 		var before, after runtime.MemStats
 		runtime.GC()
 		runtime.ReadMemStats(&before)
-		lines, err := highlight.Lines(t.Context(), highlight.LanguageOf("a.go"), text, nil)
+		lines, err := highlight.Lines(t.Context(), language.Of("a.go"), text, nil)
 		runtime.ReadMemStats(&after)
 		if err != nil {
 			t.Fatalf("Lines: %v", err)
@@ -483,7 +488,7 @@ func TestLinesPathological(t *testing.T) {
 			ctx, cancel := context.WithTimeout(t.Context(), budget)
 			defer cancel()
 			start := time.Now()
-			lines, err := highlight.Lines(ctx, highlight.LanguageOf(tc.file), text, nil)
+			lines, err := highlight.Lines(ctx, language.Of(tc.file), text, nil)
 			if err != nil {
 				t.Fatalf("Lines(%d bytes) after %v: %v; want done within %v", len(text), time.Since(start), err, budget)
 			}
@@ -498,16 +503,12 @@ func TestLinesPathological(t *testing.T) {
 // FuzzLines checks the coverage property, and that no scanner panics, on arbitrary input in
 // every language.
 func FuzzLines(f *testing.F) {
-	names := []string{"x.go", "x.tmpl", "x.js", "x.ts", "x.tsx", "x.sh", "Makefile", "x.md", "x.rs", "x.tf", "x.json", "x.yaml", "x.toml", "x.py", "Dockerfile", "x.css", "x.sql"}
+	langs := supported()
 	for name, text := range corpus {
-		for i, n := range names {
-			if highlight.LanguageOf(name) == highlight.LanguageOf(n) {
-				f.Add(uint8(i), text)
-			}
-		}
+		f.Add(uint8(slices.Index(langs, language.Of(name))), text)
 	}
 	f.Fuzz(func(t *testing.T, which uint8, text string) {
-		lang := highlight.LanguageOf(names[int(which)%len(names)])
+		lang := langs[int(which)%len(langs)]
 		lines, err := highlight.Lines(t.Context(), lang, text, nil)
 		if err != nil {
 			t.Fatalf("Lines(%s): %v", lang, err)
@@ -521,7 +522,7 @@ func FuzzLines(f *testing.F) {
 func BenchmarkLines(b *testing.B) {
 	for name, text := range corpus {
 		big := strings.Repeat(text+"\n", largeFile/(len(text)+1)+1)
-		lang := highlight.LanguageOf(name)
+		lang := language.Of(name)
 		b.Run(name, func(b *testing.B) {
 			b.SetBytes(int64(len(big)))
 			for b.Loop() {
@@ -541,7 +542,7 @@ func BenchmarkLinesKeepFew(b *testing.B) {
 	keep := func(n int) bool { return n%100 == 0 }
 	b.SetBytes(int64(len(big)))
 	for b.Loop() {
-		if _, err := highlight.Lines(b.Context(), highlight.LanguageOf("x.go"), big, keep); err != nil {
+		if _, err := highlight.Lines(b.Context(), language.Of("x.go"), big, keep); err != nil {
 			b.Fatal(err)
 		}
 	}
@@ -556,7 +557,7 @@ func TestLinesSpanCap(t *testing.T) {
 	const maxSpans = 500
 	long := strings.Repeat("a+", 2000)
 	text := long + "\nfunc f() {}\n"
-	lines, err := highlight.Lines(t.Context(), highlight.LanguageOf("x.go"), text, nil)
+	lines, err := highlight.Lines(t.Context(), language.Of("x.go"), text, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -581,7 +582,7 @@ func TestLinesKeep(t *testing.T) {
 	for name, text := range corpus {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			lang := highlight.LanguageOf(name)
+			lang := language.Of(name)
 			full, err := highlight.Lines(t.Context(), lang, text, nil)
 			if err != nil {
 				t.Fatal(err)

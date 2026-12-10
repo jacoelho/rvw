@@ -24,7 +24,7 @@ func fullResult(tb testing.TB) review.Result {
 	tb.Helper()
 	const path = "internal/source/git.go"
 	return review.Result{
-		Source:   branchSource(tb, "main", false),
+		Source:   branchSource(tb, "main", source.HeadCommit),
 		BaseTree: baseTree, HeadTree: headTree,
 		Summary: "Tighten the parser.\nSee below.\n",
 		Comments: []review.ResultComment{
@@ -108,13 +108,13 @@ func TestRenderMarkdownWithoutSummaryOrComments(t *testing.T) {
 		{"last", source.Last(), "", "# Review\n\nSource: last commit (base 1a2b3c4, head 5d6e7f8)\n"},
 		{"uncommitted", source.Uncommitted(), " \n", "# Review\n\nSource: uncommitted changes (base 1a2b3c4, head 5d6e7f8)\n"},
 		{
-			"branch plus uncommitted", branchSource(t, "origin/main", true), "",
+			"branch plus uncommitted", branchSource(t, "origin/main", source.HeadUncommitted), "",
 			"# Review\n\nSource: branch origin/main..HEAD plus uncommitted changes (base 1a2b3c4, head 5d6e7f8)\n",
 		},
 		{
 			// A base ref is any revision Git resolves, so it may hold spaces or backticks; it is
 			// written as given.
-			"base ref with spaces and backticks", branchSource(t, ":/fix `x` here", false), "",
+			"base ref with spaces and backticks", branchSource(t, ":/fix `x` here", source.HeadCommit), "",
 			"# Review\n\nSource: branch :/fix `x` here..HEAD (base 1a2b3c4, head 5d6e7f8)\n",
 		},
 	}
@@ -268,8 +268,8 @@ func TestRenderJSONSources(t *testing.T) {
 	}{
 		{source.Last(), `{"kind":"last","uncommitted":false}`},
 		{source.Uncommitted(), `{"kind":"uncommitted","uncommitted":true}`},
-		{branchSource(t, "main", false), `{"kind":"branch","branch":"main","uncommitted":false}`},
-		{branchSource(t, "origin/main", true), `{"kind":"branch","branch":"origin/main","uncommitted":true}`},
+		{branchSource(t, "main", source.HeadCommit), `{"kind":"branch","branch":"main","uncommitted":false}`},
+		{branchSource(t, "origin/main", source.HeadUncommitted), `{"kind":"branch","branch":"origin/main","uncommitted":true}`},
 	}
 	for _, tt := range tests {
 		t.Run(tt.src.String(), func(t *testing.T) {

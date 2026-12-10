@@ -31,12 +31,12 @@ const (
 )
 
 // Side is a line target's side of the diff.
-type Side string
+type Side = source.Side
 
 // Sides.
 const (
-	Old Side = "old"
-	New Side = "new"
+	Old = source.SideOld
+	New = source.SideNew
 )
 
 // TargetKind is what a comment is attached to.

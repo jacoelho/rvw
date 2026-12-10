@@ -35,11 +35,11 @@ func TestDraftRestoresTheReview(t *testing.T) {
 		}
 	}
 	for _, path := range []string{pathA, pathRenNew, pathDeleted} {
-		if err := s.SetViewed([]int{fx.fileIndex(t, path)}, true); err != nil {
+		if err := s.MarkViewed([]int{fx.fileIndex(t, path)}); err != nil {
 			t.Fatal(err)
 		}
 	}
-	if err := s.SetViewed([]int{fx.fileIndex(t, pathA)}, false); err != nil {
+	if err := s.ClearViewed([]int{fx.fileIndex(t, pathA)}); err != nil {
 		t.Fatal(err)
 	}
 	if err := s.SetSummary("summary\n"); err != nil {
@@ -96,7 +96,7 @@ func TestDraftPersistedBeforeApplying(t *testing.T) {
 	if _, err := s.CreateComment(t.Context(), "c1", on(t, s, line(pathA, review.New, 1)), "persisted"); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.SetViewed([]int{0}, true); err != nil {
+	if err := s.MarkViewed([]int{0}); err != nil {
 		t.Fatal(err)
 	}
 	want := s.Draft()
@@ -110,7 +110,7 @@ func TestDraftPersistedBeforeApplying(t *testing.T) {
 		"new comment":     second(s.CreateComment(t.Context(), "c2", on(t, s, reviewTarget), "x")),
 		"edited comment":  second(s.EditComment("c1", c1, "edited")),
 		"deleted comment": s.DeleteComment("c1", c1),
-		"viewed":          s.SetViewed([]int{0}, false),
+		"viewed":          s.ClearViewed([]int{0}),
 		"summary":         s.SetSummary("x"),
 	}
 	for name, err := range failures {
@@ -151,7 +151,7 @@ func TestDraftKeyIdentity(t *testing.T) {
 	keys := map[string]string{
 		"last":                 review.DraftKey(fx.last),
 		"branch":               review.DraftKey(fx.branch),
-		"branch --uncommitted": review.DraftKey(resolve(t, fx.repo, branchSource(t, "t1", true))),
+		"branch --uncommitted": review.DraftKey(resolve(t, fx.repo, branchSource(t, "t1", source.HeadUncommitted))),
 		"uncommitted":          review.DraftKey(fx.uncommitted),
 		"other worktree":       review.DraftKey(lastIn(t, linked)),
 		"other clone":          review.DraftKey(lastIn(t, clone)),
@@ -164,14 +164,14 @@ func TestDraftKeyIdentity(t *testing.T) {
 		seen[k] = name
 	}
 	for _, ref := range []string{"t1", "t2"} {
-		if k := review.DraftKey(resolve(t, fx.repo, branchSource(t, ref, false))); k != keys["branch"] {
+		if k := review.DraftKey(resolve(t, fx.repo, branchSource(t, ref, source.HeadCommit))); k != keys["branch"] {
 			t.Errorf("branch %s and branch <first commit ID> name the same base trees; want one draft key", ref)
 		}
 	}
 	if again := review.DraftKey(resolve(t, fx.repo, source.Last())); again != keys["last"] {
 		t.Errorf("the same snapshot has keys %s and %s", keys["last"], again)
 	}
-	if again := review.DraftKey(resolve(t, fx.repo, branchSource(t, "t1", false))); again != keys["branch"] {
+	if again := review.DraftKey(resolve(t, fx.repo, branchSource(t, "t1", source.HeadCommit))); again != keys["branch"] {
 		t.Errorf("resolving t1 twice gives keys %s and %s", keys["branch"], again)
 	}
 

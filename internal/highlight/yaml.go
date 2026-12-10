@@ -196,7 +196,7 @@ func isYAMLNumber(w string) bool {
 // '...' where ” is a quote. Quoted scalars may span lines; an unclosed one ends the text.
 func yamlQuoteEnd(s string, i int) int {
 	if s[i] == '"' {
-		return quoteEnd(s, i, '"', true)
+		return quoteEnd(s, i, '"', spansLines)
 	}
 	for j := i + 1; j < len(s); j++ {
 		if s[j] == '\'' {

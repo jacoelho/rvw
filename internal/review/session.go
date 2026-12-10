@@ -9,6 +9,7 @@ import (
 	"sync"
 	"unicode/utf8"
 
+	"github.com/jacoelho/rvw/internal/iface"
 	"github.com/jacoelho/rvw/internal/source"
 )
 
@@ -33,11 +34,15 @@ type Session struct {
 	closed bool
 }
 
-// view is the snapshot the session reviews and its path index. It is immutable and replaced whole
-// by Refresh, so an operation that reads it without the lock reads one snapshot throughout.
+// view is the snapshot the session reviews, its path index and the session's review steps,
+// diagrams and interface changes, whose file indexes are the snapshot's. It is immutable once published and replaced whole by Refresh, so
+// an operation that reads it without the lock reads one snapshot throughout.
 type view struct {
-	snap  *source.Snapshot
-	paths pathIndex
+	snap     *source.Snapshot
+	paths    pathIndex
+	steps    []Step
+	diagrams []Diagram
+	iface    []iface.Entry
 }
 
 func newView(snap *source.Snapshot) *view { return &view{snap: snap, paths: newPathIndex(snap)} }
@@ -90,19 +95,41 @@ func (s state) clone() state {
 
 // Opening says how Start found the draft.
 type Opening struct {
-	movedReason error
-	movedTo     string
-	resumed     bool
+	movedReason      error
+	movedTo          string
+	droppedPaths     []string
+	droppedInterface []string
+	resumed          bool
 }
 
-// Resumed reports that a saved draft was restored and the seed ignored.
+// Resumed reports that a saved draft was restored and the seed's comments ignored.
 func (o Opening) Resumed() bool { return o.resumed }
+
+// DroppedSeedPaths lists the seed's review step and diagram node paths that placed on no changed
+// file when a restored draft was written for an earlier snapshot (REQ-CMT-014, REQ-CMT-017).
+func (o Opening) DroppedSeedPaths() []string { return o.droppedPaths }
+
+// DroppedInterfaceChanges names the seed's interface changes whose ranges did not place, or no
+// longer hold changed lines, when a draft was restored (REQ-CMT-018).
+func (o Opening) DroppedInterfaceChanges() []string { return o.droppedInterface }
 
 // MovedAside reports a saved draft that could not be restored: it was moved to path, and reason
 // says why. The session then started as if there were no draft.
 func (o Opening) MovedAside() (path string, ok bool, reason error) {
 	return o.movedTo, o.movedTo != "", o.movedReason
 }
+
+// Steps returns the session's review steps; their file indexes refer to Snapshot. Callers must not
+// modify them.
+func (s *Session) Steps() []Step { return s.view().steps }
+
+// Diagrams returns the session's diagrams; their file indexes refer to Snapshot. Callers must not
+// modify them.
+func (s *Session) Diagrams() []Diagram { return s.view().diagrams }
+
+// InterfaceChanges returns the session's interface changes; their file indexes refer to Snapshot.
+// Callers must not modify them.
+func (s *Session) InterfaceChanges() []iface.Entry { return s.view().iface }
 
 // Snapshot returns the snapshot the session reviews; every file index the session accepts or
 // reports refers to it until a Refresh replaces it.
@@ -125,14 +152,18 @@ func (s *Session) DraftPath() string {
 type Fresh struct {
 	// Viewed pre-sets viewed marks (REQ-RND-009), at most one per file.
 	Viewed []Mark
-	// Seed holds the agent's comments.
+	// Seed holds the agent's comments, review steps, diagrams and interface changes; all but the
+	// comments apply even when a draft is restored (REQ-DRF-003).
 	Seed Seed
 	// HideWhitespace is the Hide whitespace setting (REQ-DIFF-012).
 	HideWhitespace bool
 }
 
 // Start opens the session for snap. It validates fresh first, so an invalid seed or mark fails
-// even when a draft exists. It then restores the draft in store. A draft that no longer validates
+// even when a draft exists; only the seed's step and node paths wait for the draft: with a restored draft
+// they are placed as a refresh places them and those that place nowhere are dropped, otherwise one
+// that names no file a file comment can take fails the seed (REQ-CMT-014). It then restores the
+// draft in store. A draft that no longer validates
 // against snap, or that is unreadable as a draft, is moved aside and the session starts without
 // it. Without a restored draft, the session starts from fresh: its seed as agent comments, its
 // viewed marks and its Hide whitespace setting; a new draft is written only when that differs
@@ -151,10 +182,11 @@ func Start(ctx context.Context, store *Store, snap *source.Snapshot, fresh Fresh
 	}()
 	s := &Session{cur: newView(snap), store: store, state: emptyState()}
 	seed := fresh.Seed
-	seeded, err := s.seeded(ctx, seed)
+	checked, err := s.checkSeed(ctx, seed)
 	if err != nil {
 		return nil, Opening{}, err
 	}
+	seeded, pathProblems := checked.state, checked.pathProblems
 	for _, m := range fresh.Viewed {
 		if m.File < 0 || m.File >= snap.FileCount() {
 			return nil, Opening{}, fmt.Errorf("viewed mark for file index %d out of range", m.File)
@@ -170,11 +202,19 @@ func Start(ctx context.Context, store *Store, snap *source.Snapshot, fresh Fresh
 	if err == nil {
 		st, next, rerr := s.restore(ctx, d)
 		if rerr == nil {
+			placed, dropped := placeSeedSteps(seed.steps, s.cur)
+			diagrams, droppedNodePaths := placeSeedDiagrams(seed.diagrams, s.cur)
+			s.cur = &view{snap: snap, paths: s.cur.paths, steps: placed, diagrams: diagrams, iface: checked.iface}
+			dropped = append(dropped, droppedNodePaths...)
 			s.state, s.nextSeq = st, next
-			return s, Opening{resumed: true}, nil
+			return s, Opening{resumed: true, droppedPaths: dropped, droppedInterface: checked.droppedIface}, nil
 		}
 		err = rerr
 	}
+	if pathProblems != nil {
+		return nil, Opening{}, &SeedError{Problems: pathProblems}
+	}
+	s.cur = &view{snap: snap, paths: s.cur.paths, steps: checked.steps, diagrams: checked.diagrams, iface: checked.iface}
 	_, unusable := errors.AsType[*unusableDraftError](err)
 	_, invalidDraft := errors.AsType[*InvalidError](err)
 	switch {
@@ -296,6 +336,56 @@ func (s *Session) fileByPaths(vf viewedFile) (int, bool) {
 	return i, f.OldPath == vf.OldPath && f.NewPath == vf.NewPath
 }
 
+// ValidateSeed checks seed against snap as Start does when no draft is restored, so a seed it
+// accepts is accepted by every Start on snap (REQ-CMT-015). It reports every problem at once in a
+// *SeedError, and needs no store.
+func ValidateSeed(ctx context.Context, snap *source.Snapshot, seed Seed) error {
+	s := &Session{cur: newView(snap), state: emptyState()}
+	checked, err := s.checkSeed(ctx, seed)
+	if err != nil {
+		return err
+	}
+	if checked.pathProblems != nil {
+		return &SeedError{Problems: checked.pathProblems}
+	}
+	return nil
+}
+
+// checkedSeed is a seed that passed every check that does not depend on a restored draft.
+type checkedSeed struct {
+	steps    []Step
+	diagrams []Diagram
+	// iface holds the interface changes whose ranges place; droppedIface names the others.
+	iface        []iface.Entry
+	droppedIface []string
+	// pathProblems refuse the seed only when no draft is restored (REQ-CMT-014, REQ-CMT-018).
+	pathProblems []string
+	state        state
+}
+
+// checkSeed validates seed against the current view. A *SeedError lists every problem, step
+// paths included.
+func (s *Session) checkSeed(ctx context.Context, seed Seed) (checkedSeed, error) {
+	steps, pathProblems := resolveSteps(seed.steps, s.cur)
+	diagrams, nodeProblems := resolveDiagrams(seed.diagrams, s.cur)
+	pathProblems = append(pathProblems, nodeProblems...)
+	iface, ifaceProblems, droppedIface, err := resolveInterface(ctx, seed.iface, &validator{snap: s.cur.snap, paths: s.cur.paths})
+	if err != nil {
+		return checkedSeed{}, err
+	}
+	pathProblems = append(pathProblems, ifaceProblems...)
+	seeded, err := s.seeded(ctx, seed)
+	if err != nil {
+		if se, ok := errors.AsType[*SeedError](err); ok {
+			se.Problems = append(se.Problems, pathProblems...)
+		}
+		return checkedSeed{}, err
+	}
+	return checkedSeed{
+		state: seeded, steps: steps, diagrams: diagrams, iface: iface, droppedIface: droppedIface, pathProblems: pathProblems,
+	}, nil
+}
+
 // seeded validates every seed comment against the snapshot and the limits, and returns the
 // state holding them, numbered from 0. It reports every problem at once.
 func (s *Session) seeded(ctx context.Context, seed Seed) (state, error) {
@@ -322,6 +412,9 @@ func (s *Session) seeded(ctx context.Context, seed Seed) (state, error) {
 		}
 		next.bytes += len(c.Body)
 	}
+	problems = append(problems, stepProblems(seed.steps)...)
+	problems = append(problems, diagramProblems(seed.diagrams)...)
+	problems = append(problems, interfaceProblems(seed.iface)...)
 	if n := seed.Len(); n > MaxComments {
 		problems = append(problems, fmt.Sprintf("seed has %d comments; the limit is %d", n, MaxComments))
 	}
@@ -617,24 +710,40 @@ func (s *Session) DeleteComments(at map[string]int64) error {
 	})
 }
 
-// SetViewed sets or clears the viewed marks of files in one draft change (REQ-NAV-010). A mark it
-// sets records the current Hide whitespace setting, also when it was already set.
-func (s *Session) SetViewed(files []int, viewed bool) error {
+// MarkViewed sets the viewed marks of files in one draft change (REQ-NAV-010). Each mark records
+// the current Hide whitespace setting, also when it was already set.
+func (s *Session) MarkViewed(files []int) error {
 	return s.mutate(func(next *state) error {
-		for _, i := range files {
-			if i < 0 || i >= s.cur.snap.FileCount() {
-				return invalid("file index %d out of range", i)
-			}
+		if err := s.checkFiles(files); err != nil {
+			return err
 		}
 		for _, i := range files {
-			if viewed {
-				next.viewed[i] = next.hideWhitespace
-			} else {
-				delete(next.viewed, i)
-			}
+			next.viewed[i] = next.hideWhitespace
 		}
 		return nil
 	})
+}
+
+// ClearViewed clears the viewed marks of files in one draft change (REQ-NAV-010).
+func (s *Session) ClearViewed(files []int) error {
+	return s.mutate(func(next *state) error {
+		if err := s.checkFiles(files); err != nil {
+			return err
+		}
+		for _, i := range files {
+			delete(next.viewed, i)
+		}
+		return nil
+	})
+}
+
+func (s *Session) checkFiles(files []int) error {
+	for _, i := range files {
+		if i < 0 || i >= s.cur.snap.FileCount() {
+			return invalid("file index %d out of range", i)
+		}
+	}
+	return nil
 }
 
 // SetHideWhitespace changes the Hide whitespace setting (REQ-DIFF-012).

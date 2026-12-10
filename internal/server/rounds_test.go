@@ -204,7 +204,7 @@ func roundsRepo(t *testing.T) *testRepo {
 }
 
 var branchUncommitted = func() source.Source {
-	s, err := source.Branch("base", true)
+	s, err := source.Branch("base", source.HeadUncommitted)
 	if err != nil {
 		panic(err)
 	}
@@ -349,7 +349,7 @@ func TestSinceUnavailable(t *testing.T) {
 		// Round 2 commits its edit, so after gc only round 1's uncommitted blob is unreachable.
 		repo.write("a.txt", digitLines("a", 10, map[int]string{5: "05 a r2"}))
 		repo.commit("r2")
-		last, err := source.Branch("base", false)
+		last, err := source.Branch("base", source.HeadCommit)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -418,7 +418,7 @@ func TestSinceUnavailable(t *testing.T) {
 		repo.git("rm", "-q", "--cached", "a.txt")
 		repo.addGitlink("a.txt", strings.TrimSpace(repo.git("rev-parse", "base")))
 		repo.git("commit", "-q", "--no-verify", "-m", "submodule")
-		last, err := source.Branch("base", false)
+		last, err := source.Branch("base", source.HeadCommit)
 		if err != nil {
 			t.Fatal(err)
 		}

@@ -37,11 +37,11 @@ func scanSQL(o *out, s string, i int) {
 			o.tok(i, e, ClassComment)
 			i = e
 		case c == '\'':
-			e := sqlQuoteEnd(s, i, false)
+			e := sqlQuoteEnd(s, i, backslashLiteral)
 			o.tok(i, e, ClassString)
 			i = e
 		case c == '"' || c == '`':
-			i = sqlQuoteEnd(s, i, false) // a quoted name
+			i = sqlQuoteEnd(s, i, backslashLiteral) // a quoted name
 		case c == '$':
 			i = sqlDollar(o, s, i)
 		case (c == ':' || c == '@') && i+1 < len(s) && (isIdentStart(s[i+1]) || s[i+1] == '@'):
@@ -74,7 +74,11 @@ func sqlWord(o *out, s string, i int) int {
 	e := identEnd(s, i)
 	w := s[i:e]
 	if e-i == 1 && e < len(s) && s[e] == '\'' && strings.IndexByte("EeNnBbXx", w[0]) >= 0 {
-		end := sqlQuoteEnd(s, e, w[0]|0x20 == 'e')
+		bs := backslashLiteral
+		if w[0]|0x20 == 'e' {
+			bs = backslashEscapes
+		}
+		end := sqlQuoteEnd(s, e, bs)
 		o.tok(i, end, ClassString)
 		return end
 	}
@@ -93,14 +97,13 @@ func sqlWord(o *out, s string, i int) int {
 }
 
 // sqlQuoteEnd returns the index after the quote that closes the one at i, where a doubled quote
-// is part of the text and, with backslash, a backslash escapes the next byte. A string may span
-// lines; left open, it ends at the end of s.
-func sqlQuoteEnd(s string, i int, backslash bool) int {
+// is part of the text. A string may span lines; left open, it ends at the end of s.
+func sqlQuoteEnd(s string, i int, bs backslash) int {
 	q := s[i]
 	for j := i + 1; j < len(s); j++ {
 		switch s[j] {
 		case '\\':
-			if backslash {
+			if bs == backslashEscapes {
 				j++
 			}
 		case q:

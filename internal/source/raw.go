@@ -70,9 +70,9 @@ func (f ChangedFile) modeOnly() bool {
 	return regular(f.OldMode) && regular(f.NewMode) && f.OldMode != f.NewMode && f.OldBlob == f.NewBlob
 }
 
-// HasSide reports whether the file exists on the old (false) or new (true) side.
-func (f ChangedFile) HasSide(newSide bool) bool {
-	if newSide {
+// HasSide reports whether the file exists on side.
+func (f ChangedFile) HasSide(side Side) bool {
+	if side == SideNew {
 		return f.NewPath != ""
 	}
 	return f.OldPath != ""
@@ -104,13 +104,14 @@ var (
 	diffOutput = []string{noColor, "--no-ext-diff", "--no-textconv", "--src-prefix=a/", "--dst-prefix=b/"}
 )
 
-// diffTree returns the snapshot diff command's arguments up to the trees (Definitions).
-func diffTree(renames bool, format ...string) []string {
+// detectRenames are the snapshot diff command's rename detection options (Definitions).
+var detectRenames = []string{"-M", "-l1000"}
+
+// diffTree returns the snapshot diff command's arguments up to the trees (Definitions), with
+// options, such as detectRenames and the output format, last.
+func diffTree(options ...string) []string {
 	args := append(slices.Clone(diffConfig), "diff-tree", "-r", "-z")
-	if renames {
-		args = append(args, "-M", "-l1000")
-	}
-	return append(append(args, diffOutput...), format...)
+	return append(append(args, diffOutput...), options...)
 }
 
 // diffPairs returns the arguments of the command that diffs the raw records on its stdin, with
@@ -136,7 +137,7 @@ type listing struct {
 // rename detection, which reads no blob content, sizes every blob, and only when every blob is
 // present re-lists with -M. The -M listing pairs the same blobs, so the sizes cover it.
 func (r *Repo) changedFiles(ctx context.Context, base, head string) (listing, error) {
-	out, err := r.run.output(ctx, maxRawOutput, nil, append(diffTree(false, "--raw"), base, head)...)
+	out, err := r.run.output(ctx, maxRawOutput, nil, append(diffTree("--raw"), base, head)...)
 	if err != nil {
 		return listing{}, err
 	}
@@ -154,7 +155,7 @@ func (r *Repo) changedFiles(ctx context.Context, base, head string) (listing, er
 		}
 		return listing{files: files, records: records, sizes: sizes, renames: RenameDetectionMissingBlobs}, nil
 	}
-	out, stderr, err := r.run.outputStderr(ctx, maxRawOutput, []string{"LC_ALL=C"}, append(diffTree(true, "--raw"), base, head)...)
+	out, stderr, err := r.run.outputStderr(ctx, maxRawOutput, []string{"LC_ALL=C"}, append(diffTree(append(slices.Clone(detectRenames), "--raw")...), base, head)...)
 	if err != nil {
 		return listing{}, err
 	}

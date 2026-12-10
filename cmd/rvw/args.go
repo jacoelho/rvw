@@ -15,6 +15,8 @@ const usage = `Usage:
   rvw branch [<base-ref>] [--uncommitted] review the commits since <base-ref>, optionally
                                           with uncommitted changes on top
   rvw uncommitted                         review uncommitted changes, untracked files included
+  rvw validate --seed <file|-> <source>   check a seed against a source without starting a
+                                          review; <source> is any of the forms above
 
 The base ref defaults to the target of origin/HEAD. It goes directly after branch; write a ref
 named like an option in full (refs/heads/--json).
@@ -28,69 +30,120 @@ Options:
 rvw serves a review page on 127.0.0.1, opens it in the default browser, and blocks
 until the human finishes (exit 0, result on stdout), cancels (exit 3), closes the
 review page (exit 4, saved draft kept) or rvw is interrupted (exit 130 or 143, draft
-kept). Errors exit 1; usage errors exit 2.
+kept). Errors exit 1; usage errors exit 2. rvw validate exits 0 when the seed is valid and 1
+when it is not, naming each rejected comment, step, diagram element and interface change on stderr.
 `
+
+type mode uint8
+
+const (
+	modeReview mode = iota
+	// modeValidate checks the seed against the source instead of starting a review (REQ-CMT-015).
+	modeValidate
+	modeHelp
+)
+
+type format uint8
+
+const (
+	formatMarkdown format = iota
+	formatJSON
+)
+
+const (
+	wordValidate   = "validate"
+	optUncommitted = "--uncommitted"
+	optJSON        = "--json"
+	optSeed        = "--seed"
+	optSeedJoined  = optSeed + "="
+	optHelp        = "--help"
+	optHelpShort   = "-h"
+	stdinSeed      = "-"
+)
 
 type command struct {
 	seedPath string
 	request  request
-	json     bool
-	help     bool
+	mode     mode
+	format   format
 }
 
-// request is the source the command line asks for. When originHead is set, the base ref was
-// omitted and is origin/HEAD's target, which only the repository can tell; otherwise exact is the
-// source.
+// requestKind says how much of the source the command line settles.
+type requestKind uint8
+
+const (
+	requestExact requestKind = iota
+	// requestOriginHead: rvw branch without a base ref, which is origin/HEAD's target and only
+	// the repository can tell.
+	requestOriginHead
+)
+
+// request is the source the command line asks for: exact for requestExact, otherwise a branch
+// source reviewing head against origin/HEAD's target.
 type request struct {
-	exact                   source.Source
-	originHead, uncommitted bool
+	exact source.Source
+	kind  requestKind
+	head  source.Head
 }
+
+// baseArg says whether the command line named branch's base ref.
+type baseArg uint8
+
+const (
+	baseOmitted baseArg = iota
+	baseNamed
+)
 
 // isOption reports whether tok is one of rvw's options. It is the one list of options: the
 // argument after "branch" is the base ref unless it is one of these.
 func isOption(tok string) bool {
 	switch tok {
-	case "--uncommitted", "--json", "--seed", "-h", "--help":
+	case optUncommitted, optJSON, optSeed, optHelpShort, optHelp:
 		return true
 	}
-	return strings.HasPrefix(tok, "--seed=")
+	return strings.HasPrefix(tok, optSeedJoined)
 }
 
 // parseArgs parses the command line. The token directly after "branch" is the base ref unless it
 // is absent or an option, so a ref starting with "-" that is not an option is still a ref
 // (Definitions: base ref).
 func parseArgs(args []string) (command, error) {
+	var cmd command
+	if len(args) > 0 && args[0] == wordValidate {
+		cmd.mode = modeValidate
+		args = args[1:]
+	}
 	var (
-		cmd         command
-		seedSet     bool
-		kind        string
-		baseRef     string
-		refGiven    bool
-		uncommitted bool
+		help    bool
+		seedSet bool
+		kind    source.Kind
+		baseRef string
+		base    = baseOmitted
+		head    = source.HeadCommit
 	)
 	for i := 0; i < len(args); i++ {
 		a := args[i]
 		switch {
 		// Checked first, so an option this switch handles but isOption lacks fails here at once
 		// rather than being taken as a base ref after branch.
-		case !isOption(a) && strings.HasPrefix(a, "-") && a != "-":
+		case !isOption(a) && strings.HasPrefix(a, "-") && a != stdinSeed:
 			return command{}, fmt.Errorf("unknown option %s", a)
-		case a == "-h" || a == "--help":
-			cmd.help = true
-		case a == "--json":
-			cmd.json = true
-		case a == "--uncommitted":
-			uncommitted = true
-		case a == "--seed" || strings.HasPrefix(a, "--seed="):
+		case a == optHelpShort || a == optHelp:
+			help = true
+		case a == optJSON:
+			cmd.format = formatJSON
+		case a == optUncommitted:
+			head = source.HeadUncommitted
+		case a == optSeed || strings.HasPrefix(a, optSeedJoined):
 			if seedSet {
 				return command{}, errors.New("--seed given more than once")
 			}
 			seedSet = true
-			path, joined := strings.CutPrefix(a, "--seed=")
+			path, joined := strings.CutPrefix(a, optSeedJoined)
 			if !joined {
 				// A separate value that looks like an option is most likely a missing value; a
 				// file named like one is given as --seed=-x or --seed ./-x.
-				if i+1 >= len(args) || (strings.HasPrefix(args[i+1], "-") && args[i+1] != "-") {
+				if i+1 >= len(args) || (strings.HasPrefix(args[i+1], "-") && args[i+1] != stdinSeed) {
 					return command{}, errors.New("--seed needs a file name or -")
 				}
 				i++
@@ -101,41 +154,60 @@ func parseArgs(args []string) (command, error) {
 			}
 			cmd.seedPath = path
 		case kind == "":
-			kind = a
-			if kind == "branch" && i+1 < len(args) && !isOption(args[i+1]) {
+			kind = source.Kind(a)
+			if kind == source.KindBranch && i+1 < len(args) && !isOption(args[i+1]) {
 				i++
-				baseRef, refGiven = args[i], true
+				baseRef, base = args[i], baseNamed
 			}
 		default:
 			return command{}, fmt.Errorf("unexpected argument %q", a)
 		}
 	}
-	if cmd.help {
+	if help {
+		cmd.mode = modeHelp
 		return cmd, nil
 	}
-	switch kind {
-	case "last":
-		cmd.request.exact = source.Last()
-	case "uncommitted":
-		cmd.request.exact = source.Uncommitted()
-	case "branch":
-		if !refGiven {
-			cmd.request = request{originHead: true, uncommitted: uncommitted}
-			return cmd, nil
-		}
-		src, err := source.Branch(baseRef, uncommitted)
-		if err != nil {
-			return command{}, err
-		}
-		cmd.request.exact = src
-		return cmd, nil
-	case "":
-		return command{}, errors.New("name a source: last, branch [<base-ref>] or uncommitted")
-	default:
-		return command{}, fmt.Errorf("unknown source %q", kind)
+	if cmd.mode == modeValidate && cmd.seedPath == "" {
+		return command{}, errors.New("rvw validate needs --seed")
 	}
-	if uncommitted {
-		return command{}, errors.New("--uncommitted applies only to rvw branch")
+	if cmd.mode == modeValidate && cmd.format == formatJSON {
+		return command{}, errors.New("--json does not apply to rvw validate")
 	}
+	req, err := parseSource(kind, baseRef, base, head)
+	if err != nil {
+		return command{}, err
+	}
+	cmd.request = req
 	return cmd, nil
+}
+
+// parseSource turns the source words into a request: kind is the first word, baseRef the token
+// after branch when base is baseNamed, and head what --uncommitted asked for.
+func parseSource(kind source.Kind, baseRef string, base baseArg, head source.Head) (request, error) {
+	errUncommitted := errors.New("--uncommitted applies only to rvw branch")
+	switch kind {
+	case source.KindLast:
+		if head != source.HeadCommit {
+			return request{}, errUncommitted
+		}
+		return request{exact: source.Last()}, nil
+	case source.KindUncommitted:
+		if head != source.HeadCommit {
+			return request{}, errUncommitted
+		}
+		return request{exact: source.Uncommitted()}, nil
+	case source.KindBranch:
+		if base == baseOmitted {
+			return request{kind: requestOriginHead, head: head}, nil
+		}
+		src, err := source.Branch(baseRef, head)
+		if err != nil {
+			return request{}, err
+		}
+		return request{exact: src}, nil
+	case "":
+		return request{}, errors.New("name a source: last, branch [<base-ref>] or uncommitted")
+	default:
+		return request{}, fmt.Errorf("unknown source %q", kind)
+	}
 }

@@ -65,32 +65,32 @@ func TestShowable(t *testing.T) {
 	rename := textFacts(10, 10)
 	binary := source.FileFacts{Kind: source.KindBinary, Old: source.SideFacts{Present: true}, New: source.SideFacts{Present: true}}
 	for _, tc := range []struct {
-		name    string
-		facts   source.FileFacts
-		newSide bool
-		r       source.LineRange
-		want    bool
+		name  string
+		facts source.FileFacts
+		side  source.Side
+		r     source.LineRange
+		want  bool
 	}{
-		{"context before", small, true, source.LineRange{Start: 1, End: 2}, true},
-		{"hunk", small, true, source.LineRange{Start: 3, End: 5}, true},
-		{"whole new side", small, true, source.LineRange{Start: 1, End: 11}, true},
-		{"context after", small, true, source.LineRange{Start: 6, End: 11}, true},
-		{"past the new side", small, true, source.LineRange{Start: 11, End: 12}, false},
-		{"line 0", small, true, source.LineRange{Start: 0, End: 1}, false},
-		{"reversed", small, true, source.LineRange{Start: 3, End: 2}, false},
-		{"whole old side", small, false, source.LineRange{Start: 1, End: 10}, true},
-		{"old context after", small, false, source.LineRange{Start: 5, End: 10}, true},
-		{"past the old side", small, false, source.LineRange{Start: 10, End: 11}, false},
-		{"large hunk", large, true, source.LineRange{Start: 3, End: 5}, true},
-		{"large context", large, true, source.LineRange{Start: 1, End: 2}, false},
-		{"large across", large, true, source.LineRange{Start: 2, End: 3}, false},
-		{"rename, any line", rename, true, source.LineRange{Start: 1, End: 10}, true},
-		{"rename, old side", rename, false, source.LineRange{Start: 4, End: 4}, true},
-		{"rename, past the end", rename, true, source.LineRange{Start: 11, End: 11}, false},
-		{"binary", binary, true, source.LineRange{Start: 1, End: 1}, false},
+		{"context before", small, source.SideNew, source.LineRange{Start: 1, End: 2}, true},
+		{"hunk", small, source.SideNew, source.LineRange{Start: 3, End: 5}, true},
+		{"whole new side", small, source.SideNew, source.LineRange{Start: 1, End: 11}, true},
+		{"context after", small, source.SideNew, source.LineRange{Start: 6, End: 11}, true},
+		{"past the new side", small, source.SideNew, source.LineRange{Start: 11, End: 12}, false},
+		{"line 0", small, source.SideNew, source.LineRange{Start: 0, End: 1}, false},
+		{"reversed", small, source.SideNew, source.LineRange{Start: 3, End: 2}, false},
+		{"whole old side", small, source.SideOld, source.LineRange{Start: 1, End: 10}, true},
+		{"old context after", small, source.SideOld, source.LineRange{Start: 5, End: 10}, true},
+		{"past the old side", small, source.SideOld, source.LineRange{Start: 10, End: 11}, false},
+		{"large hunk", large, source.SideNew, source.LineRange{Start: 3, End: 5}, true},
+		{"large context", large, source.SideNew, source.LineRange{Start: 1, End: 2}, false},
+		{"large across", large, source.SideNew, source.LineRange{Start: 2, End: 3}, false},
+		{"rename, any line", rename, source.SideNew, source.LineRange{Start: 1, End: 10}, true},
+		{"rename, old side", rename, source.SideOld, source.LineRange{Start: 4, End: 4}, true},
+		{"rename, past the end", rename, source.SideNew, source.LineRange{Start: 11, End: 11}, false},
+		{"binary", binary, source.SideNew, source.LineRange{Start: 1, End: 1}, false},
 	} {
-		if got := tc.facts.Showable(tc.newSide, tc.r); got != tc.want {
-			t.Errorf("%s: Showable(%v, %+v) = %v; want %v", tc.name, tc.newSide, tc.r, got, tc.want)
+		if got := tc.facts.Showable(tc.side, tc.r); got != tc.want {
+			t.Errorf("%s: Showable(%v, %+v) = %v; want %v", tc.name, tc.side, tc.r, got, tc.want)
 		}
 	}
 }

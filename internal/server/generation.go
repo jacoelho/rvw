@@ -26,14 +26,12 @@ type generation struct {
 	// Both are guarded by Server.probeMu.
 	checked time.Time
 	snap    *source.Snapshot
-	prior   *round.Prior  // snap's round facts, from Config.Ledger
-	facts   *contentFacts // read by the run stopFacts ends
-	// stopFacts cancels the facts read and waits for it; set before the generation is served.
-	stopFacts func()
-	moved     []review.Moved // the comments the refresh that made this generation moved
-	id        uint64
-	changed   atomic.Bool // sticky: once the change under review changed, it stays changed
-	logged    bool
+	prior   *round.Prior   // snap's round facts, from Config.Ledger
+	reads   *reads         // shared with the generation a refresh keeps the files of
+	moved   []review.Moved // the comments the refresh that made this generation moved
+	id      uint64
+	changed atomic.Bool // sticky: once the change under review changed, it stays changed
+	logged  bool
 }
 
 // bound serves h for the current generation, if the request names it. Holding refreshMu shared,
@@ -131,15 +129,15 @@ func (s *Server) postRefresh(w http.ResponseWriter, r *http.Request) {
 	next := &generation{snap: snap, prior: round.NewPrior(snap, s.cfg.Ledger)}
 	if res.Unchanged {
 		// The same draft key and the same files (SameFiles): the same indexes and facts. The check starts again on the new snapshot.
-		next.id, next.facts, next.stopFacts, next.moved = old.id, old.facts, old.stopFacts, old.moved
+		next.id, next.reads, next.moved = old.id, old.reads, old.moved
 	} else {
-		next.id, next.facts, next.moved = old.id+1, newContentFacts(snap), res.Moved
-		next.stopFacts = s.facts.start(next.facts, snap) //nolint:contextcheck // The reads outlive the request, under Run's context.
+		next.id, next.reads, next.moved = old.id+1, s.newReads(snap), res.Moved
+		s.startReads(next) //nolint:contextcheck // The reads outlive the request, under Run's context.
 	}
 	s.gen.Store(next)
 	s.refreshMu.Unlock()
 	if !res.Unchanged {
-		old.stopFacts()
+		old.reads.stop()
 	}
 	s.writeJSON(w, refreshJSON{Unchanged: res.Unchanged, Generation: next.id, Moved: toMovedJSON(res.Moved)})
 }
@@ -177,8 +175,8 @@ func (s *Server) checkChanged(ctx context.Context, g *generation) {
 	}
 }
 
-// factRuns owns the content-fact reads of every generation: they run under Run's context, and
-// Run waits for all of them before it returns.
+// factRuns owns the content-fact reads and derivations of every generation: they run under Run's
+// context, and Run waits for all of them before it returns.
 type factRuns struct {
 	ctx     context.Context //nolint:containedctx // Run's, for reads a refresh starts.
 	stop    context.CancelFunc
@@ -194,10 +192,10 @@ func (f *factRuns) begin(ctx context.Context) {
 	f.ctx, f.stop = context.WithCancel(ctx)
 }
 
-// start runs c's reads of snap and returns what cancels them and waits for them to end. After
-// cancel it starts nothing: the session is ending and nobody reads the facts. Before begin, as
-// when tests serve the handler without Run, it starts nothing either.
-func (f *factRuns) start(c *contentFacts, snap *source.Snapshot) (stop func()) {
+// start runs read and returns what cancels it and waits for it to end. After cancel it starts
+// nothing: the session is ending and nobody reads the facts. Before begin, as when tests serve
+// the handler without Run, it starts nothing either.
+func (f *factRuns) start(read func(context.Context)) (stop func()) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if f.stopped || f.ctx == nil {
@@ -207,7 +205,7 @@ func (f *factRuns) start(c *contentFacts, snap *source.Snapshot) (stop func()) {
 	done := make(chan struct{})
 	f.wg.Go(func() {
 		defer close(done)
-		c.run(ctx, snap)
+		read(ctx)
 	})
 	return func() {
 		cancel()
@@ -229,4 +227,30 @@ func (f *factRuns) cancel() {
 func (f *factRuns) end() {
 	f.cancel()
 	f.wg.Wait()
+}
+
+// reads is what the server reads from a generation's snapshot once it is served: the content
+// facts and the derived interface changes. A refresh that keeps the files keeps them, whole.
+type reads struct {
+	facts   *contentFacts
+	derived *derivation
+	// stop cancels the facts read and the derivation and waits for them; startReads sets it
+	// before the generation is served.
+	stop func()
+}
+
+// newReads returns snap's reads, none started.
+func (s *Server) newReads(snap *source.Snapshot) *reads {
+	return &reads{facts: newContentFacts(snap), derived: newDerivation(snap, s.cfg.Extractors)}
+}
+
+// startReads starts g's facts read and derivation and sets g.reads.stop.
+func (s *Server) startReads(g *generation) {
+	r := g.reads
+	stopFacts := s.facts.start(func(ctx context.Context) { r.facts.run(ctx, g.snap) })
+	stopDerive := s.facts.start(func(ctx context.Context) { r.derived.run(ctx, g.snap, s.deriveSlot) })
+	r.stop = func() {
+		stopFacts()
+		stopDerive()
+	}
 }

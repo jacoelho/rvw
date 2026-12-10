@@ -6,6 +6,11 @@ agent and exits.
 
 macOS only. Requires `git` 2.50 or newer on `PATH`.
 
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/files-dark.png">
+  <img alt="The file list in the agent's order beside a file's diff" src="docs/images/files-light.png">
+</picture>
+
 ## Install
 
 ```sh
@@ -61,6 +66,30 @@ your default browser. If the browser cannot be opened, paste the URL yourself.
   carries your comments over: a line or range comment whose lines changed becomes a file comment,
   and one whose file left the change becomes a review comment, with its text kept; the page lists
   the moved comments. Other open tabs reload.
+- When the seed has diagrams or interface changes, or the change touches Go packages, a column of tabs beside the sidebar switches it
+  between Diagrams, Interface changes and Files, each tab showing its count. The tab follows what
+  the page shows: opening a file chooses Files.
+- When the agent's seed has diagrams, the page opens on the first one, drawn with the bundled
+  [pele](https://github.com/obsidianmd/pele) renderer, and the Diagrams tab lists them; clicking a
+  node opens the files it names. Parts the agent marks added, removed or modified are drawn in their
+  own styles, with a legend.
+- When the seed lists interface changes, or the change touches Go packages, an **Interface changes**
+  tab lists them by name; the page shows counts by status, then each change's name, status, quoted
+  lines with `-` and `+` marks, and the agent's impact and note; each range opens its file at those
+  lines. For Go, rvw derives the exported API changes itself with `go/packages` and apidiff, offline
+  and in the background, and marks each one breaking or additive; it shows which agent entries
+  disagree with that impact, which derived changes the agent did not list, and which packages it
+  could not load and why.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/diagram-dark.png">
+  <img alt="An agent's diagram of the change, with added and modified parts marked" src="docs/images/diagram-light.png">
+</picture>
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/interface-changes-dark.png">
+  <img alt="The Interface changes tab: each change by name beside its card with the quoted lines" src="docs/images/interface-changes-light.png">
+</picture>
 
 Keys:
 
@@ -75,9 +104,10 @@ Keys:
 | `w` | toggle Wrap lines |
 | `←` / `→` | scroll the split view sideways |
 | `/` | focus the file filter |
+| `d` / `D` | show the agent's diagram shown last, then the next / previous one |
 | `⌘K` | search: files, `path:line`, `:line`, `#text` |
 | `⌘↵` | save the comment; in the Finish dialog, send; elsewhere, open Finish |
-| `Esc` | close the editor, else the dialog |
+| `Esc` | close the editor, else the dialog, else return from a diagram or the interface changes to the file |
 
 In the search palette, plain text finds changed files by fuzzy path; `path:12` opens the best match at line 12;
 `:12` goes to line 12 of the shown file; `#text` searches the changed files' contents (at least 3 characters, a fixed

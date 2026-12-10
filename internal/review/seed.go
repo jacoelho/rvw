@@ -17,10 +17,15 @@ type SeedComment struct {
 	Target Target
 }
 
-// Seed is a parsed seed document. Start validates it as a whole, so a comment that is malformed and
-// one whose target is wrong for the snapshot are reported together.
+// Seed is a parsed seed document: agent comments, review steps, diagrams and interface changes.
+// Start validates it as
+// a whole, so an element that is malformed and one whose target or path is wrong for the snapshot
+// are reported together.
 type Seed struct {
-	entries []seedEntry
+	entries  []seedEntry
+	steps    []stepEntry
+	diagrams []diagramEntry
+	iface    []interfaceEntry
 }
 
 // seedEntry is one comment of the document: either a well-formed comment or why it is not.
@@ -121,14 +126,43 @@ func ParseSeed(r io.Reader) (Seed, error) {
 	}
 	var doc struct {
 		Comments []jsontext.Value `json:"comments"`
+		Steps    []jsontext.Value `json:"steps"`
+		Diagrams []jsontext.Value `json:"diagrams"`
+		Iface    []jsontext.Value `json:"interface"`
 	}
 	if err := decodeStrict(data, &doc); err != nil {
 		return Seed{}, &SeedError{Problems: []string{err.Error()}}
 	}
-	if doc.Comments == nil {
-		return Seed{}, &SeedError{Problems: []string{`missing "comments" array`}}
+	switch {
+	case doc.Comments == nil && doc.Steps == nil && doc.Diagrams == nil && doc.Iface == nil:
+		return Seed{}, &SeedError{Problems: []string{`the seed has none of a "comments", "steps", "diagrams" or "interface" array`}}
+	case doc.Steps != nil && len(doc.Steps) == 0:
+		return Seed{}, &SeedError{Problems: []string{`"steps" is empty`}}
+	case doc.Diagrams != nil && len(doc.Diagrams) == 0:
+		return Seed{}, &SeedError{Problems: []string{`"diagrams" is empty`}}
+	case doc.Iface != nil && len(doc.Iface) == 0:
+		return Seed{}, &SeedError{Problems: []string{`"interface" is empty`}}
 	}
-	seed := Seed{entries: make([]seedEntry, len(doc.Comments))}
+	seed := Seed{entries: make([]seedEntry, len(doc.Comments)), steps: make([]stepEntry, len(doc.Steps))}
+	for _, raw := range doc.Diagrams {
+		seed.diagrams = append(seed.diagrams, parseSeedDiagram(raw))
+	}
+	for _, raw := range doc.Iface {
+		c, err := parseSeedInterface(raw)
+		if err != nil {
+			seed.iface = append(seed.iface, interfaceEntry{problem: err.Error()})
+			continue
+		}
+		seed.iface = append(seed.iface, interfaceEntry{change: c})
+	}
+	for i, raw := range doc.Steps {
+		s, err := parseSeedStep(raw)
+		if err != nil {
+			seed.steps[i].problem = err.Error()
+			continue
+		}
+		seed.steps[i].step = s
+	}
 	for i, raw := range doc.Comments {
 		c, err := parseSeedComment(raw)
 		if err != nil {

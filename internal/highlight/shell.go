@@ -286,7 +286,7 @@ func (x *shScanner) dollar(a, d int) int {
 		}
 		return e
 	case c == '\'':
-		e := quoteEnd(s, d+1, '\'', true)
+		e := quoteEnd(s, d+1, '\'', spansLines)
 		o.tok(a, e, ClassString)
 		return e
 	case isIdentStart(c) && c < 0x80:

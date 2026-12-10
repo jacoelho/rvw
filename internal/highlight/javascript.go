@@ -174,7 +174,7 @@ func (x *jsScanner) literal(i int, prev string, dot bool) (int, bool) {
 		o.tok(i, i+1, ClassOperator)
 		return i + 1, true
 	case c == '"' || c == '\'':
-		e := quoteEnd(s, i, c, false)
+		e := quoteEnd(s, i, c, endsAtLineBreak)
 		o.tok(i, e, ClassString)
 		x.expr = false
 		return e, true
@@ -319,7 +319,7 @@ func (x *jsScanner) tag(i int) int {
 		}
 		return e
 	case c == '"' || c == '\'':
-		e := quoteEnd(s, i, c, true)
+		e := quoteEnd(s, i, c, spansLines)
 		o.tok(i, e, ClassString)
 		return e
 	case c == '{':

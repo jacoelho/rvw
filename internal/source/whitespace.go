@@ -94,7 +94,7 @@ func (s *Snapshot) WhitespaceOnlyFiles(ctx context.Context, yield func(i int)) e
 	if len(candidates) == 0 {
 		return nil
 	}
-	return s.numStat(ctx, candidates, true, func(i int, c LineCount) {
+	return s.numStat(ctx, candidates, ignoreWhitespace, func(i int, c LineCount) {
 		if !c.Binary && c.Added == 0 && c.Deleted == 0 {
 			yield(i)
 		}

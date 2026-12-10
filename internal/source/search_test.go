@@ -880,7 +880,11 @@ func TestSearchLineNumbers(t *testing.T) {
 			t.Errorf("Search(%q): %d matches", text, len(res.Matches))
 		}
 		for _, m := range res.Matches {
-			got, err := linesOf(t.Context(), snap, m.File, m.NewSide, m.Line, m.Line)
+			side := source.SideOld
+			if m.NewSide {
+				side = source.SideNew
+			}
+			got, err := linesOf(t.Context(), snap, m.File, side, m.Line, m.Line)
 			if err != nil {
 				t.Fatal(err)
 			}

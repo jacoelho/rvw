@@ -49,7 +49,7 @@ func templateAction(o *out, s string, i int) int {
 			o.tok(i, i+3, ClassKeyword)
 			return i + 3
 		case c == '"' || c == '\'':
-			e := quoteEnd(s, i, c, false)
+			e := quoteEnd(s, i, c, endsAtLineBreak)
 			o.tok(i, e, ClassString)
 			i = e
 		case c == '`':

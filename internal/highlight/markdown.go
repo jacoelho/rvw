@@ -1,6 +1,10 @@
 package highlight
 
-import "strings"
+import (
+	"strings"
+
+	"github.com/jacoelho/rvw/internal/language"
+)
 
 // CommonMark with GitHub's fenced code: a fence naming a highlighted language is read as that
 // language. YAML front matter, between --- lines at the start of the document, is read as YAML.
@@ -151,7 +155,7 @@ func mdFence(o *out, s string, k, le, n, nesting int) int {
 		}
 		j = e + 1
 	}
-	if lang := fenceLanguage(word); lang != langNone && nesting < maxNesting {
+	if lang := language.Fence(word); Supports(lang) && nesting < maxNesting {
 		scan(o, lang, s[:bodyEnd], body, nesting+1)
 	} else {
 		o.tok(body, bodyEnd, ClassString)

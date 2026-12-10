@@ -52,7 +52,7 @@ func TestRestoredDraftIgnoresThePreset(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := s.SetViewed([]int{iA}, false); err != nil {
+	if err := s.ClearViewed([]int{iA}); err != nil {
 		t.Fatal(err)
 	}
 	s.End()
@@ -97,9 +97,9 @@ func TestFreshRejectsAnInvalidMark(t *testing.T) {
 	}
 }
 
-// TestSetViewedBatch: one call sets or clears several marks, all or none (REQ-NAV-010); a mark
+// TestViewedMarksBatch: one call sets or clears several marks, all or none (REQ-NAV-010); a mark
 // records the Hide whitespace setting when it is set, also when it was already set.
-func TestSetViewedBatch(t *testing.T) {
+func TestViewedMarksBatch(t *testing.T) {
 	t.Parallel()
 	fx := newFixture(t)
 	s, st := fx.start(t, t.TempDir(), review.NewSeed())
@@ -111,7 +111,7 @@ func TestSetViewedBatch(t *testing.T) {
 		}
 		return m
 	}
-	if err := s.SetViewed([]int{iA, iB}, true); err != nil {
+	if err := s.MarkViewed([]int{iA, iB}); err != nil {
 		t.Fatal(err)
 	}
 	if got, want := marks(), map[int]bool{iA: false, iB: false}; !reflect.DeepEqual(got, want) {
@@ -119,7 +119,7 @@ func TestSetViewedBatch(t *testing.T) {
 	}
 
 	draft := readFile(t, st.Path())
-	err := s.SetViewed([]int{iD, fx.last.FileCount()}, true)
+	err := s.MarkViewed([]int{iD, fx.last.FileCount()})
 	if _, ok := errors.AsType[*review.InvalidError](err); !ok {
 		t.Fatalf("a batch with an out-of-range index: err = %v; want *InvalidError", err)
 	}
@@ -133,13 +133,13 @@ func TestSetViewedBatch(t *testing.T) {
 	if err := s.SetHideWhitespace(true); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.SetViewed([]int{iB, iD}, true); err != nil {
+	if err := s.MarkViewed([]int{iB, iD}); err != nil {
 		t.Fatal(err)
 	}
 	if got, want := marks(), map[int]bool{iA: false, iB: true, iD: true}; !reflect.DeepEqual(got, want) {
 		t.Errorf("after setting b and del with whitespace hidden: %v; want %v", got, want)
 	}
-	if err := s.SetViewed([]int{iA, iD}, false); err != nil {
+	if err := s.ClearViewed([]int{iA, iD}); err != nil {
 		t.Fatal(err)
 	}
 	if got, want := marks(), map[int]bool{iB: true}; !reflect.DeepEqual(got, want) {

@@ -39,14 +39,14 @@ func TestChangedReportsWhatResolvingAgainWouldChange(t *testing.T) {
 		{"commit", uncommitted, func(r *repo) { r.commit("more") }, true},
 		{"last: worktree edited", source.Last(), func(r *repo) { r.write("a.txt", "edited\n") }, false},
 		{"last: commit", source.Last(), func(r *repo) { r.commit("more") }, true},
-		{"branch: worktree edited", branchSource(t, "main", false), func(r *repo) { r.write("a.txt", "edited\n") }, false},
-		{"branch: base ref moved", branchSource(t, "main", false), func(r *repo) {
+		{"branch: worktree edited", branchSource(t, "main", source.HeadCommit), func(r *repo) { r.write("a.txt", "edited\n") }, false},
+		{"branch: base ref moved", branchSource(t, "main", source.HeadCommit), func(r *repo) {
 			r.git("update-ref", "refs/heads/main", "main~1")
 		}, true},
-		{"branch: base ref deleted", branchSource(t, "main", false), func(r *repo) {
+		{"branch: base ref deleted", branchSource(t, "main", source.HeadCommit), func(r *repo) {
 			r.git("update-ref", "-d", "refs/heads/main")
 		}, true},
-		{"branch with uncommitted: worktree edited", branchSource(t, "main", true), func(r *repo) {
+		{"branch with uncommitted: worktree edited", branchSource(t, "main", source.HeadUncommitted), func(r *repo) {
 			r.write("a.txt", "edited\n")
 		}, true},
 	}
@@ -79,7 +79,7 @@ func TestChangedFailsOnceClosed(t *testing.T) {
 	t.Parallel()
 	r := forkFixture(t)
 	repo := open(t, r.dir)
-	snap, err := repo.Resolve(t.Context(), source.Uncommitted(), quiet)
+	snap, err := repo.Resolve(t.Context(), quiet, source.Uncommitted())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -99,7 +99,7 @@ func TestChangedFailsOnceClosed(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	kept, err := other.Resolve(t.Context(), source.Uncommitted(), quiet)
+	kept, err := other.Resolve(t.Context(), quiet, source.Uncommitted())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -109,7 +109,7 @@ func TestChangedFailsOnceClosed(t *testing.T) {
 	if _, err := kept.Changed(t.Context()); !errors.Is(err, source.ErrClosed) {
 		t.Errorf("Changed after the repository's Close: err = %v; want ErrClosed", err)
 	}
-	if _, err := other.Resolve(t.Context(), source.Uncommitted(), quiet); err == nil {
+	if _, err := other.Resolve(t.Context(), quiet, source.Uncommitted()); err == nil {
 		t.Error("Resolve of an uncommitted source after the repository's Close succeeded")
 	}
 }

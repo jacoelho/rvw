@@ -52,9 +52,39 @@ func TestSeedArgument(t *testing.T) {
 	}
 }
 
-func mustBranch(t *testing.T, ref string, uncommitted bool) source.Source {
+func TestValidateNeedsSeedAndSourceAndRefusesJSON(t *testing.T) {
+	t.Parallel()
+	for _, args := range [][]string{
+		{"validate", "--seed", "s.json", "last"},
+		{"validate", "last", "--seed=s.json"},
+		{"validate", "branch", "main", "--uncommitted", "--seed", "-"},
+	} {
+		cmd, err := parseArgs(args)
+		if err != nil || cmd.mode != modeValidate || cmd.seedPath == "" {
+			t.Errorf("parseArgs(%q) = mode %v, seed %q, %v; want validate with a seed", args, cmd.mode, cmd.seedPath, err)
+		}
+	}
+	if cmd, err := parseArgs([]string{"last", "--seed", "validate"}); err != nil || cmd.mode != modeReview {
+		t.Errorf("a seed file named validate made the command validate (%v)", err)
+	}
+	for _, tc := range []struct {
+		args []string
+		want string
+	}{
+		{[]string{"validate", "last"}, "--seed"},
+		{[]string{"validate", "--seed", "s.json"}, "name a source"},
+		{[]string{"validate", "--seed", "s.json", "last", "--json"}, "--json"},
+		{[]string{"last", "validate"}, "unexpected argument"},
+	} {
+		if _, err := parseArgs(tc.args); err == nil || !strings.Contains(err.Error(), tc.want) {
+			t.Errorf("parseArgs(%q) error %v; want one containing %q", tc.args, err, tc.want)
+		}
+	}
+}
+
+func mustBranch(t *testing.T, ref string, head source.Head) source.Source {
 	t.Helper()
-	src, err := source.Branch(ref, uncommitted)
+	src, err := source.Branch(ref, head)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -65,23 +95,23 @@ func mustBranch(t *testing.T, ref string, uncommitted bool) source.Source {
 // is absent or one of rvw's options, in which case the base ref is origin/HEAD's target.
 func TestBranchBaseRefArgument(t *testing.T) {
 	t.Parallel()
-	originHead := request{originHead: true}
+	originHead := request{kind: requestOriginHead}
 	accepted := []struct {
-		args []string
-		want request
-		json bool
-		seed string
+		args   []string
+		want   request
+		seed   string
+		format format
 	}{
 		{args: []string{"branch"}, want: originHead},
-		{args: []string{"branch", "--uncommitted"}, want: request{originHead: true, uncommitted: true}},
-		{args: []string{"branch", "--json"}, want: originHead, json: true},
+		{args: []string{"branch", "--uncommitted"}, want: request{kind: requestOriginHead, head: source.HeadUncommitted}},
+		{args: []string{"branch", "--json"}, want: originHead, format: formatJSON},
 		{args: []string{"branch", "--seed", "x"}, want: originHead, seed: "x"},
 		{args: []string{"branch", "--seed=x"}, want: originHead, seed: "x"},
-		{args: []string{"branch", "refs/heads/--json"}, want: request{exact: mustBranch(t, "refs/heads/--json", false)}},
-		{args: []string{"branch", "-x"}, want: request{exact: mustBranch(t, "-x", false)}},
-		{args: []string{"branch", "--seedling"}, want: request{exact: mustBranch(t, "--seedling", false)}},
-		{args: []string{"--json", "branch"}, want: originHead, json: true},
-		{args: []string{"--json", "branch", "main", "--uncommitted"}, want: request{exact: mustBranch(t, "main", true)}, json: true},
+		{args: []string{"branch", "refs/heads/--json"}, want: request{exact: mustBranch(t, "refs/heads/--json", source.HeadCommit)}},
+		{args: []string{"branch", "-x"}, want: request{exact: mustBranch(t, "-x", source.HeadCommit)}},
+		{args: []string{"branch", "--seedling"}, want: request{exact: mustBranch(t, "--seedling", source.HeadCommit)}},
+		{args: []string{"--json", "branch"}, want: originHead, format: formatJSON},
+		{args: []string{"--json", "branch", "main", "--uncommitted"}, want: request{exact: mustBranch(t, "main", source.HeadUncommitted)}, format: formatJSON},
 	}
 	for _, tc := range accepted {
 		cmd, err := parseArgs(tc.args)
@@ -89,15 +119,15 @@ func TestBranchBaseRefArgument(t *testing.T) {
 			t.Errorf("parseArgs(%q): %v", tc.args, err)
 			continue
 		}
-		if cmd.help || cmd.request != tc.want || cmd.json != tc.json || cmd.seedPath != tc.seed {
-			t.Errorf("parseArgs(%q) = request %+v, json %v, seed %q, help %v; want request %+v, json %v, seed %q",
-				tc.args, cmd.request, cmd.json, cmd.seedPath, cmd.help, tc.want, tc.json, tc.seed)
+		if cmd.mode != modeReview || cmd.request != tc.want || cmd.format != tc.format || cmd.seedPath != tc.seed {
+			t.Errorf("parseArgs(%q) = request %+v, format %v, seed %q, mode %v; want request %+v, format %v, seed %q",
+				tc.args, cmd.request, cmd.format, cmd.seedPath, cmd.mode, tc.want, tc.format, tc.seed)
 		}
 	}
 
 	for _, args := range [][]string{{"branch", "--help"}, {"branch", "-h"}} {
-		if cmd, err := parseArgs(args); err != nil || !cmd.help {
-			t.Errorf("parseArgs(%q) = help %v, %v; want help", args, cmd.help, err)
+		if cmd, err := parseArgs(args); err != nil || cmd.mode != modeHelp {
+			t.Errorf("parseArgs(%q) = mode %v, %v; want help", args, cmd.mode, err)
 		}
 	}
 

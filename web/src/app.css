@@ -2,8 +2,9 @@
    and the file under review sits on a sheet inset from the window's right and bottom edges, with a
    hairline edge and no shadow. Colours follow prefers-color-scheme.
 
-   Colour budget: the chrome is neutral. The accent marks only the shown file (in the review strip
-   and the tree), focus, links and the line selection; the one filled button is near-black (white on
+   Colour budget: the chrome is neutral. The accent marks only the shown file in the review strip,
+   focus, links and the line selection; a chosen row, tab or pill takes the neutral --frame-active
+   fill, never an accent fill or edge bar (web/scripts/check-chrome.mjs); the one filled button is near-black (white on
    dark). Diff, syntax, file status and line counts are data and keep their own colours; author
    chips and file-type icons are identity tints, not data. The icons are Catppuccin's
    (web/src/icons): Latte's accents on light, Mocha's on dark, and the chrome's muted grey for their
@@ -17,6 +18,7 @@
   --frame: #f3f5f4;
   --frame-hover: #e9eceb;
   --frame-active: #dfe4e3;
+  --seg-on: #ffffff;
   --sheet: #ffffff;
   --raised: #f6f7f7;
   --sheet-hover: #eff2f2;
@@ -32,7 +34,7 @@
   --primary: #17191b;
   --primary-hover: #34373b;
   --primary-fg: #ffffff;
-  --positive: #1d784d;
+  --positive: #186a43;
   --negative: #c4242a;
   --negative-hover: #a01d22;
   --warning: #92400e;
@@ -98,7 +100,8 @@
   :root {
     --frame: #0c0d0f;
     --frame-hover: #16181b;
-    --frame-active: #1f2226;
+    --frame-active: #2a2d32;
+    --seg-on: #2e3238;
     --sheet: #141518;
     --raised: #1a1c1f;
     --sheet-hover: #1e2024;
@@ -404,12 +407,134 @@ kbd {
 /* Sidebar and file tree: on the frame. */
 
 .sidebar {
-  width: clamp(220px, 22vw, 320px);
-  min-width: 180px;
+  width: clamp(260px, 25vw, 368px);
+  min-width: 220px;
   display: flex;
-  flex-direction: column;
   resize: horizontal;
   overflow: hidden;
+}
+
+/* The sidebar's views (REQ-NAV-020): a rail of icon tabs, each with its count, beside the chosen
+   view's panel. The chosen tab takes the neutral pill every chosen row takes. The rail is centred
+   on the brand mark (16px inset, 28px wide), and its first tab fills the panels' title band. */
+.rail {
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  width: 60px;
+  padding: 0 0 4px;
+  border-right: 1px solid var(--border);
+}
+
+.rail-item {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  width: 38px;
+  height: calc(var(--subbar-h) + 1px);
+  padding: 0;
+  border: none;
+  border-radius: var(--radius-control);
+  background: none;
+  color: var(--muted);
+  font: inherit;
+  cursor: pointer;
+}
+
+.rail-item:hover {
+  background: var(--frame-hover);
+  color: var(--fg);
+}
+
+.rail-item[aria-selected="true"] {
+  background: var(--frame-active);
+  color: var(--fg);
+}
+
+.rail-icon {
+  width: 20px;
+  height: 20px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.rail-count {
+  font-size: 11px;
+  line-height: 12px;
+  font-variant-numeric: tabular-nums;
+}
+
+.panel {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.panel[hidden] {
+  display: none;
+}
+
+/* A panel's title fills the band the Files panel's filter fills, level with the sheet's header. */
+.sidebar-group-head.panel-title {
+  height: calc(var(--subbar-h) + 1px);
+  justify-content: flex-start;
+  color: var(--fg);
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.interface-index {
+  flex: 1;
+  overflow: auto;
+  padding-bottom: 8px;
+}
+
+.interface-index .interface-index-item {
+  left: 8px;
+  right: 4px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 28px;
+  padding: 0 8px;
+  border: none;
+  border-radius: var(--radius-control);
+  background: none;
+  color: var(--fg);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.interface-index-item:hover {
+  background: var(--frame-hover);
+}
+
+.interface-index-item[aria-current="true"] {
+  background: var(--frame-active);
+}
+
+.interface-index-item code {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 12.5px;
+}
+
+.interface-index-status {
+  flex: none;
+  margin-left: auto;
+  color: var(--muted);
+  font-size: 12px;
 }
 
 /* The filter box spans the sheet's header band edge to edge: its top on the sheet's top border,
@@ -475,7 +600,12 @@ kbd {
   background: var(--frame-hover);
 }
 
-.tree-row.selected {
+/* What the sheet shows, one treatment for a file, a diagram and the interface changes: a neutral
+   pill, a full step above the hover fill so it reads on the dark frame. The accent stays off
+   chrome. */
+.tree-row.selected,
+.diagram-item[aria-current="true"],
+.diagram-item[aria-current="true"]:hover {
   background: var(--frame-active);
 }
 
@@ -647,6 +777,7 @@ kbd {
 /* The sheet: the file under review. */
 
 .content {
+  position: relative;
   flex: 1;
   min-width: 0;
   display: flex;
@@ -1087,6 +1218,13 @@ kbd {
 .badge.agent {
   background: var(--agent-bg);
   color: var(--agent-ink);
+}
+
+/* What rvw itself found, apart from both authors' tints. */
+.badge.rvw {
+  background: var(--raised);
+  color: inherit;
+  box-shadow: inset 0 0 0 1px var(--rule);
 }
 
 .editor-text {
@@ -1676,33 +1814,46 @@ kbd {
   font-weight: 500;
 }
 
+/* A segmented switch: a sunken track with the chosen segment raised on it, so the choice reads by
+   shape as well as by a fill step. */
 .seg {
   flex: none;
   display: inline-flex;
+  gap: 2px;
   height: var(--control-h);
+  padding: 2px;
   border: 1px solid var(--control);
   border-radius: var(--radius-control);
-  overflow: hidden;
+  background: var(--frame-hover);
 }
 
 .seg button {
-  padding: 0 12px;
+  padding: 0 10px;
   border: 0;
-  background: var(--sheet);
+  border-radius: calc(var(--radius-control) - 2px);
+  background: none;
   color: var(--muted);
   font: inherit;
   white-space: nowrap;
   cursor: pointer;
 }
 
-.seg button + button {
-  border-left: 1px solid var(--control);
+.seg button:hover {
+  color: var(--fg);
 }
 
-.seg button.on {
-  background: var(--frame-active);
+.seg button[aria-pressed="true"] {
+  background: var(--seg-on);
+  box-shadow: 0 0 0 1px var(--control);
   color: var(--fg);
   font-weight: 500;
+}
+
+/* The agent's mark is identity, not state: off the chosen segment it goes grey, so its colour
+   does not read as the choice. */
+.seg button[aria-pressed="false"] .agent-mark {
+  filter: grayscale(1);
+  opacity: 0.7;
 }
 
 /* File and directory rows share this box. It is drawn rather than native so a checked box stays
@@ -1847,7 +1998,8 @@ kbd {
 }
 
 /* Narrow windows: the tree folds away behind the Files button and opens over the sheet; the
-   sheet becomes the window's width, and the progress row drops under the bar. */
+   sheet becomes the window's width. The spacer becomes a line break, so the bar keeps its actions
+   on one line and the progress and the view toggles drop to a second. */
 @media (max-width: 900px) {
   .top {
     flex-wrap: wrap;
@@ -1856,10 +2008,26 @@ kbd {
     padding: 9px 12px 10px;
   }
 
+  .top > .spacer {
+    order: 9;
+    flex: 1 0 100%;
+    height: 0;
+    margin-bottom: -10px;
+  }
+
+  .search-btn {
+    margin-left: auto;
+  }
+
   .top-progress {
     order: 10;
-    flex: 1 0 100%;
+    flex: 1 1 auto;
     margin: 0;
+  }
+
+  .wrap-toggle,
+  .ws-toggle {
+    order: 11;
   }
 
   .top-progress .strip {
@@ -1944,4 +2112,616 @@ kbd {
 .moved-list {
   margin: 6px 0 0;
   padding-left: 20px;
+}
+
+/* Sidebar groups: Diagrams, then Files with the order switch (REQ-NAV-011, REQ-NAV-014). A group
+   label starts on the rows' status column; the switch ends on their checkbox column. */
+.sidebar-group-head {
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  height: 32px;
+  padding: 0 12px 0 16px;
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.seg.compact {
+  height: 28px;
+}
+
+.seg.compact button {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 0 8px;
+  font-size: 12px;
+}
+
+.agent-mark {
+  flex: none;
+  width: 16px;
+  height: 16px;
+}
+
+.agent-mark rect {
+  fill: var(--agent-bg);
+}
+
+.agent-mark path {
+  fill: var(--agent-ink);
+}
+
+.order-btn .agent-mark {
+  width: 14px;
+  height: 14px;
+}
+
+/* A step is a heading over its files: its row's content sits low and its note, if any, hangs from
+   it, so each step reads as one block with space above it. The mark takes the status column and the
+   title starts on the file icons' column. */
+.tree-step {
+  gap: 4px;
+  padding-top: 8px;
+  cursor: default;
+}
+
+.tree-step .step-title {
+  color: var(--fg);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-weight: 600;
+}
+
+/* Not a tree-row: a step's note is never selected. Its text starts on the step title's line. */
+.tree .tree-note {
+  left: 8px;
+  right: 12px;
+  padding-left: 28px;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 16px;
+  cursor: default;
+}
+
+/* A path's directory follows its file name and gives way first, so the name stays readable. */
+.tree-name:has(+ .tree-path) {
+  flex: 0 1 auto;
+  min-width: 3ch;
+}
+
+.tree-path {
+  flex: 1 1 0;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.tree-other {
+  padding-left: 8px;
+  color: var(--muted);
+  cursor: default;
+}
+
+.diagram-list {
+  flex: 1;
+  overflow: auto;
+  display: flex;
+  flex-direction: column;
+  padding: 0 4px 4px 8px;
+}
+
+/* A diagram row is set like a step heading: its icon in the status column, its title on the file
+   icons' column. */
+.diagram-item {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  height: 28px;
+  padding: 0 8px;
+  border: none;
+  border-radius: var(--radius-control);
+  background: none;
+  color: var(--fg);
+  font: inherit;
+  text-align: left;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.diagram-item:hover {
+  background: var(--frame-hover);
+}
+
+.diagram-icon {
+  flex: none;
+  width: 16px;
+  height: 16px;
+  fill: none;
+  stroke: var(--muted);
+  stroke-width: 1.2;
+}
+
+.diagram-item:hover .diagram-icon,
+.diagram-item[aria-current="true"] .diagram-icon {
+  stroke: var(--fg);
+}
+
+.diagram-item-title {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.diagram-item[aria-current="true"] {
+  font-weight: 500;
+}
+
+.diagram-view {
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  display: flex;
+  flex-direction: column;
+  border-radius: var(--radius-sheet);
+  background: var(--sheet);
+  overflow: hidden;
+}
+
+.diagram-view[hidden] {
+  display: none;
+}
+
+.diagram-view:focus {
+  outline: none;
+}
+
+.diagram-head {
+  flex: none;
+  padding: 10px 14px 8px;
+  border-bottom: 1px solid var(--rule);
+}
+
+.diagram-title-line {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.diagram-title {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 600;
+}
+
+.diagram-note {
+  margin: 4px 0 0;
+  color: var(--muted);
+  white-space: pre-wrap;
+}
+
+.diagram-canvas {
+  flex: 1;
+  min-height: 0;
+  padding: 16px;
+  overflow: auto;
+}
+
+.diagram-canvas .pele {
+  --pele-bg: var(--sheet);
+  --pele-fg: var(--fg);
+  --pele-muted: var(--muted);
+  --pele-line: var(--muted);
+  --pele-surface: var(--raised);
+  --pele-surface-alt: var(--frame);
+  --pele-border: var(--control);
+  --pele-accent: var(--accent);
+  --pele-font: var(--sans);
+  --pele-font-mono: var(--mono);
+  max-width: none;
+}
+
+.diagram-canvas .pele-node:focus {
+  outline: none;
+}
+
+.diagram-canvas .pele-node:focus-visible rect {
+  stroke: var(--accent);
+  stroke-width: 2px;
+}
+
+.diagram-link {
+  cursor: pointer;
+}
+
+/* The agent's change marks (REQ-NAV-018): a hue per kind, and a dashed outline for what is removed,
+   so the kind reads without colour too. They outrank pele's presentation attributes. */
+.diagram-canvas .pele-node.mark-added rect,
+.diagram-legend-item.mark-added .diagram-legend-swatch.node rect {
+  fill: var(--add-bg);
+  stroke: var(--positive);
+  stroke-width: 1.5px;
+}
+
+.diagram-canvas .pele-node.mark-removed rect,
+.diagram-legend-item.mark-removed .diagram-legend-swatch.node rect {
+  fill: var(--del-bg);
+  stroke: var(--negative);
+  stroke-width: 1.5px;
+  stroke-dasharray: 4 3;
+}
+
+.diagram-canvas .pele-node.mark-modified rect,
+.diagram-legend-item.mark-modified .diagram-legend-swatch.node rect {
+  fill: var(--sheet);
+  stroke: var(--warning);
+  stroke-width: 2px;
+}
+
+.diagram-canvas .pele-edge.mark-added path,
+.diagram-legend-item.mark-added .diagram-legend-swatch.edge path {
+  stroke: var(--positive);
+  stroke-width: 2px;
+}
+
+.diagram-canvas .pele-edge.mark-removed path,
+.diagram-legend-item.mark-removed .diagram-legend-swatch.edge path {
+  stroke: var(--negative);
+  stroke-width: 1.5px;
+  stroke-dasharray: 4 3;
+}
+
+.diagram-canvas .pele-edge.mark-added .pele-marker {
+  fill: var(--positive);
+  stroke: none;
+}
+
+.diagram-canvas .pele-edge.mark-removed .pele-marker {
+  fill: var(--negative);
+  stroke: none;
+  stroke-dasharray: none;
+}
+
+.interface-head {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.interface-counts {
+  margin: 2px 0 0;
+  font-variant-numeric: tabular-nums;
+}
+
+.interface-claims {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 0;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.interface-rows {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  position: relative;
+}
+
+/* Each change is a card: a head band naming it over a body with its description and code, with
+   space between cards so where one change ends is never a matter of reading a hairline. */
+.interface-row {
+  padding: 6px 16px;
+}
+
+.interface-row:focus {
+  outline: none;
+}
+
+.interface-card {
+  overflow: hidden;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-control);
+  background: var(--sheet);
+}
+
+.interface-row:focus-visible .interface-card {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
+.interface-row-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  padding: 6px 12px;
+  border-bottom: 1px solid var(--border);
+  background: var(--raised);
+}
+
+.interface-body {
+  padding: 2px 12px 12px;
+}
+
+.interface-name {
+  min-width: 0;
+  overflow: hidden;
+  font: 600 13px/1.5 var(--mono);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* The status is a word on an outlined chip; its hue repeats what the word says. */
+.interface-status {
+  flex: none;
+  padding: 0 6px;
+  border: 1px solid currentColor;
+  border-radius: var(--radius-control);
+  font-size: 12px;
+  line-height: 18px;
+}
+
+.interface-status.status-added {
+  color: var(--positive);
+}
+
+.interface-status.status-removed {
+  color: var(--negative);
+}
+
+.interface-status.status-modified {
+  color: var(--warning);
+}
+
+.interface-note {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  margin: 4px 0 0;
+  color: var(--muted);
+  white-space: pre-wrap;
+}
+
+.interface-note .agent-mark {
+  flex: none;
+  margin-top: 2px;
+}
+
+.interface-range-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 8px 0 4px;
+}
+
+.interface-side {
+  width: 40px;
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.interface-open {
+  padding: 0;
+  border: none;
+  background: none;
+  color: var(--link);
+  font: 12px/1.6 var(--mono);
+  cursor: pointer;
+}
+
+.interface-open:hover {
+  text-decoration: underline;
+}
+
+.interface-code {
+  min-height: calc(var(--lines) * var(--row));
+  overflow: hidden;
+  border: 1px solid var(--rule);
+  border-radius: 4px;
+  background: var(--sheet);
+  font-family: var(--mono);
+  font-size: 12px;
+}
+
+.interface-code.failed {
+  color: var(--muted);
+}
+
+.interface-line {
+  display: flex;
+  height: var(--row);
+  line-height: var(--row);
+  white-space: pre;
+  overflow: hidden;
+}
+
+.interface-line.add {
+  background: var(--add-bg);
+}
+
+.interface-line.del {
+  background: var(--del-bg);
+}
+
+.interface-mark {
+  flex: none;
+  width: 18px;
+  color: var(--muted);
+  text-align: center;
+  user-select: none;
+}
+
+.interface-text {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.interface-cut {
+  padding-left: 18px;
+  color: var(--muted);
+}
+
+.interface-claims.busy {
+  color: var(--muted);
+}
+
+.interface-failed {
+  color: var(--negative);
+}
+
+.interface-not-derived {
+  margin: 2px 0 0;
+  color: var(--muted);
+}
+
+.interface-not-derived summary {
+  cursor: pointer;
+}
+
+.interface-not-derived ul {
+  margin: 4px 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.interface-not-derived li {
+  display: flex;
+  gap: 8px;
+  min-width: 0;
+}
+
+.interface-not-derived code {
+  flex: none;
+  font: 12px/1.6 var(--mono);
+}
+
+.interface-package {
+  min-width: 0;
+  margin-left: auto;
+  overflow: hidden;
+  color: var(--muted);
+  font: 12px/1.6 var(--mono);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.interface-unlisted,
+.interface-disagrees {
+  flex: none;
+  color: var(--warning);
+  font-size: 12px;
+}
+
+.interface-messages {
+  margin: 4px 0 0;
+  padding: 0;
+  list-style: none;
+  font: 12px/20px var(--mono);
+}
+
+.interface-agent {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  margin-top: 4px;
+}
+
+.interface-agent code {
+  font: 12px/1.6 var(--mono);
+}
+
+.interface-agent-note {
+  min-width: 0;
+  overflow: hidden;
+  color: var(--muted);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.interface-where {
+  font: 12px/1.6 var(--mono);
+}
+
+.interface-untouched {
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.diagram-legend {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 12px;
+  margin-top: 6px;
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.diagram-legend-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.diagram-legend-swatch {
+  width: 20px;
+  height: 12px;
+  fill: none;
+  stroke-width: 1.5px;
+}
+
+.diagram-link:hover rect {
+  stroke: var(--accent);
+}
+
+.diagram-files {
+  flex: none;
+  padding: 8px 14px;
+  border-bottom: 1px solid var(--rule);
+  background: var(--raised);
+}
+
+.diagram-files-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  color: var(--muted);
+}
+
+.diagram-file-list {
+  margin: 4px 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.diagram-file {
+  padding: 1px 4px;
+  border: none;
+  background: none;
+  color: var(--link);
+  font: 12px/1.6 var(--mono);
+  text-align: left;
+  cursor: pointer;
+}
+
+.diagram-file:hover {
+  text-decoration: underline;
+}
+
+.diagram-error {
+  color: var(--error-ink);
 }

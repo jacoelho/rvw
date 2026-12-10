@@ -1,7 +1,10 @@
-// The changed-file tree with its filter, vendored directories, generated-file groups and the
-// round groups (reviewed unchanged, whitespace only) last. Rows are virtual.
+// The changed-file list as rows: in Agent order the agent's review steps, then "Other changes";
+// the tree with its filter, vendored directories, generated-file groups and the round groups
+// (reviewed unchanged, whitespace only) last. arrangement.ts decides what goes where and the order;
+// this renders it. Rows are virtual.
 
-import { count as fmt, h } from "./dom";
+import { arrange, type Dir, type FileOrder } from "./arrangement";
+import { agentMark, count as fmt, h } from "./dom";
 import { fileIcon, folderIcon } from "./fileicon";
 import { VirtualList } from "./scroller";
 import type { State } from "./state";
@@ -14,6 +17,10 @@ type TreeRow =
   | { kind: "generated"; key: string; depth: number; collapsed: boolean; count: number }
   /** A round group: files set apart at the end of the tree, with their directories. */
   | { kind: "round"; key: string; label: string; depth: number; collapsed: boolean; count: number }
+  | { kind: "step"; key: string; step: number; depth: number; count: number }
+  /** A step's note, on the line below its title; not a tree-row, it is not selectable. */
+  | { kind: "note"; step: number; depth: number }
+  | { kind: "other"; depth: number }
   /** The rule between the tree and the round groups; not a tree-row, it is not selectable. */
   | { kind: "sep"; depth: number }
   | { kind: "file"; i: number; name: string; depth: number };
@@ -21,24 +28,8 @@ type TreeRow =
 /** Key suffix of a generated group row; a NUL never occurs in a path, so it cannot collide. */
 const GENERATED_KEY = "\0generated";
 
-/** The round groups, in tree order; their keys start with NUL, so they cannot collide with a path. */
-const ROUND_GROUPS = [
-  { key: "\0reviewed", label: "Reviewed, unchanged" },
-  { key: "\0whitespace", label: "Whitespace only" },
-] as const;
-
-interface Dir {
-  name: string;
-  dirs: Map<string, Dir>;
-  files: { i: number; name: string }[];
-  generated: { i: number; name: string }[];
-  /** The server named this directory a file's vendored_dir. */
-  vendored: boolean;
-  /** Files at any depth below. */
-  count: number;
-}
-
-const newDir = (name: string): Dir => ({ name, dirs: new Map(), files: [], generated: [], vendored: false, count: 0 });
+/** Key prefix of a step row; a NUL never occurs in a path, so it cannot collide. */
+const STEP_KEY = "\0step";
 
 export class FileTree {
   private readonly list: VirtualList;
@@ -49,9 +40,10 @@ export class FileTree {
   /** The same for vendored and generated rows while filtering; a new filter clears it, so matches show. */
   private filterToggled = new Map<string, boolean>();
   private selected = -1;
-  private fileOrder: number[] = [];
-  /** Every file in tree order, whatever the filter. */
-  private allOrder: number[] = [];
+  private ordering: FileOrder;
+  private fileOrder: readonly number[] = [];
+  /** Every file in shown order, whatever the filter. */
+  private allOrder: readonly number[] = [];
   /** Files below a collapsed vendored directory or generated group. */
   private folded = new Set<number>();
   /** Each file's directory keys, outermost first. */
@@ -67,13 +59,15 @@ export class FileTree {
     private readonly onSelect: (i: number) => void,
     /** Sets the viewed mark of files below a directory or group row, as one change. */
     private readonly onViewed: (files: number[], viewed: boolean) => void,
+    order: FileOrder,
   ) {
+    this.ordering = state.steps.length > 0 ? order : "tree";
     this.list = new VirtualList(el, ROW_HEIGHT);
     el.addEventListener("click", (e) => {
       const row = e.target instanceof Element ? e.target.closest<HTMLElement>("[data-row]") : null;
       if (!row) return;
       const r = this.rows[Number(row.dataset["row"])];
-      if (!r || r.kind === "sep") return;
+      if (!r || r.kind === "sep" || r.kind === "other" || r.kind === "note") return;
       if (e.target instanceof HTMLInputElement) {
         // The box shows the state the server saved; it changes when the save lands.
         e.preventDefault();
@@ -82,6 +76,7 @@ export class FileTree {
         if (files.length > 0) this.onViewed(files, anyClear);
         return;
       }
+      if (r.kind === "step") return;
       if (r.kind !== "file") {
         const hides = r.kind !== "dir" || r.vendored;
         (hides && this.filter ? this.filterToggled : this.toggled).set(r.key, !r.collapsed);
@@ -114,12 +109,18 @@ export class FileTree {
     if (at >= 0) this.list.scrollToIndex(at);
   }
 
-  /** File indexes in tree order, honouring the filter but not collapsed directories. */
-  order(): number[] {
+  /** Shows the agent's review steps or the tree; the selected file keeps its place on screen. */
+  setOrder(order: FileOrder): void {
+    this.ordering = this.state.steps.length > 0 ? order : "tree";
+    this.regroup(true);
+  }
+
+  /** File indexes in shown order, honouring the filter but not collapsed directories. */
+  order(): readonly number[] {
     return this.fileOrder;
   }
 
-  /** Every file index in tree order, ignoring the filter. */
+  /** Every file index in shown order, ignoring the filter. */
   fullOrder(): readonly number[] {
     return this.allOrder;
   }
@@ -162,65 +163,9 @@ export class FileTree {
     this.list.refresh();
   }
 
-  private matching(): { i: number; path: string }[] {
-    const out: { i: number; path: string }[] = [];
-    this.state.files.forEach((f, i) => {
-      const old = f.oldPath ?? "";
-      if (!this.filter || f.path.toLowerCase().includes(this.filter) || old.toLowerCase().includes(this.filter)) {
-        out.push({ i, path: f.path });
-      }
-    });
-    return out;
-  }
-
-  /**
-   * The round group of file i, or -1. Precedence: vendored, then reviewed unchanged, then
-   * generated, then whitespace only. A file with a comment or earlier comment at load stays put.
-   */
-  private roundGroupOf(i: number): number {
-    const s = this.state;
-    if (s.files[i]?.vendoredDir !== undefined || s.commentedAtStart.has(i)) return -1;
-    if (s.reviewedUnchanged(i)) return 0;
-    if (s.generated.has(i)) return -1;
-    if (s.hideWhitespace && s.whitespace.has(i)) return 1;
-    return -1;
-  }
-
-  /** Splits entries into the main tree's and each round group's. */
-  private partition(entries: readonly { i: number; path: string }[]): { i: number; path: string }[][] {
-    const out: { i: number; path: string }[][] = [[], ...ROUND_GROUPS.map(() => [])];
-    for (const e of entries) out[this.roundGroupOf(e.i) + 1]!.push(e);
-    return out;
-  }
-
-  /** The directory tree of entries; with split, generated files go apart in their directory's group. */
-  private dirsFor(entries: readonly { i: number; path: string }[], split = true): Dir {
-    const root = newDir("");
-    for (const { i, path } of entries) {
-      const vendoredDir = this.state.files[i]?.vendoredDir;
-      const parts = path.split("/");
-      const name = parts.pop() ?? path;
-      let d = root;
-      let at = "";
-      for (const p of parts) {
-        at = at ? `${at}/${p}` : p;
-        let next = d.dirs.get(p);
-        if (!next) {
-          next = newDir(p);
-          d.dirs.set(p, next);
-        }
-        if (at === vendoredDir) next.vendored = true;
-        next.count++;
-        d = next;
-      }
-      (split && this.state.generated.has(i) ? d.generated : d.files).push({ i, name });
-    }
-    return root;
-  }
-
   private rebuild(): void {
-    const [main = [], ...groups] = this.partition(this.matching());
-    const root = this.dirsFor(main);
+    const steps = this.ordering === "agent" ? this.state.steps : [];
+    const a = arrange(this.state, steps, this.filter);
     const rows: TreeRow[] = [];
     const folded = new Set<number>();
     const dirsOf = new Map<number, string[]>();
@@ -258,25 +203,29 @@ export class FileTree {
         for (const f of d.generated) file(f, depth + 1, [...dirs, key], shown && !collapsed, inFolded || collapsed);
       }
     };
-    walk(root, 0, "", [], true, false);
-    const order = orderOf(root);
-    let sep = false;
-    groups.forEach((entries, g) => {
-      if (entries.length === 0) return;
-      if (!sep) rows.push({ kind: "sep", depth: 0 });
-      sep = true;
-      const { key, label } = ROUND_GROUPS[g]!;
+    for (const s of a.steps) {
+      const key = `${STEP_KEY}${s.step}`;
+      rows.push({ kind: "step", key, step: s.step, depth: 0, count: s.files.length });
+      if (this.state.steps[s.step]!.note) rows.push({ kind: "note", step: s.step, depth: 0 });
+      for (const i of s.files) {
+        dirsOf.set(i, [key]);
+        rows.push({ kind: "file", i, name: this.state.files[i]!.path, depth: 0 });
+      }
+    }
+    if (a.steps.length > 0 && (a.tree.dirs.size > 0 || a.tree.files.length > 0 || a.tree.generated.length > 0)) {
+      rows.push({ kind: "other", depth: 0 });
+    }
+    walk(a.tree, 0, "", [], true, false);
+    a.rounds.forEach(({ key, label, dir, count }, g) => {
+      if (g === 0) rows.push({ kind: "sep", depth: 0 });
       // Collapsed by default, expanded while filtering (REQ-NAV-008), like a generated group.
       const collapsed = this.filter ? (this.filterToggled.get(key) ?? false) : (this.toggled.get(key) ?? true);
-      rows.push({ kind: "round", key, label, depth: 0, collapsed, count: entries.length });
-      // A round group outranks the generated group, so its files are not split again.
-      const d = this.dirsFor(entries, false);
-      walk(d, 1, key + "/", [key], !collapsed, collapsed);
-      orderOf(d, order);
+      rows.push({ kind: "round", key, label, depth: 0, collapsed, count });
+      walk(dir, 1, key + "/", [key], !collapsed, collapsed);
     });
     this.rows = rows;
-    this.fileOrder = order;
-    this.allOrder = this.filter ? this.orderAll() : this.fileOrder;
+    this.fileOrder = a.order;
+    this.allOrder = this.filter ? arrange(this.state, steps, "").order : a.order;
     this.folded = folded;
     this.dirsOf = dirsOf;
     const members = new Map<string, number[]>();
@@ -299,14 +248,6 @@ export class FileTree {
     });
   }
 
-  /** Every file in tree order, ignoring the filter. */
-  private orderAll(): number[] {
-    const [main = [], ...groups] = this.partition(this.state.files.map((f, i) => ({ i, path: f.path })));
-    const out = orderOf(this.dirsFor(main));
-    for (const g of groups) orderOf(this.dirsFor(g, false), out);
-    return out;
-  }
-
   private renderRow(n: number): HTMLElement {
     const r = this.rows[n]!;
     if (r.kind === "sep") {
@@ -314,15 +255,35 @@ export class FileTree {
       sep.setAttribute("role", "separator");
       return sep;
     }
+    if (r.kind === "note") {
+      const note = h("div", "tree-note");
+      const text = this.state.steps[r.step]!.note;
+      note.append(h("span", "step-note", text));
+      note.title = text;
+      return note;
+    }
+    if (r.kind === "other") {
+      const other = h("div", "tree-row tree-other");
+      other.append(h("span", "tree-name tree-hidden-label", "Other changes"));
+      other.title = "Files no review step shows, in the tree";
+      return other;
+    }
     const row = h("div", "tree-row");
     row.dataset["row"] = String(n);
     row.style.paddingLeft = `${8 + r.depth * 14}px`;
     if (r.kind !== "file") {
       row.classList.add("tree-dir");
-      const twisty = h("span", r.collapsed ? "tree-twisty collapsed" : "tree-twisty");
+      const twisty = h("span", r.kind !== "step" && r.collapsed ? "tree-twisty collapsed" : "tree-twisty");
       const label = (kind: string): string => `${kind} · ${r.count} ${r.count === 1 ? "file" : "files"}`;
       // The title carries the full text of a name or label truncated by a narrow sidebar.
-      if (r.kind === "generated") {
+      if (r.kind === "step") {
+        const step = this.state.steps[r.step]!;
+        row.classList.add("tree-step");
+        row.title = step.title;
+        const mark = agentMark("Agent's review step");
+        mark.classList.add("step-agent");
+        row.append(mark, h("span", "tree-name step-title", step.title));
+      } else if (r.kind === "generated") {
         row.classList.add("tree-group");
         row.title = label("generated");
         row.append(twisty, h("span", "tree-name tree-hidden-label", row.title));
@@ -338,7 +299,7 @@ export class FileTree {
       // A collapsed row shows its hidden files' comments in the file rows' comment column. The
       // slots are always present, so the row's label does not shift when it is toggled.
       let n = 0;
-      if (r.collapsed) for (const i of this.members.get(r.key) ?? []) n += this.comments.get(i) ?? 0;
+      if (r.kind !== "step" && r.collapsed) for (const i of this.members.get(r.key) ?? []) n += this.comments.get(i) ?? 0;
       const files = this.members.get(r.key) ?? [];
       const all = files.length > 0 && files.every((i) => this.state.viewed.has(i));
       const meta = h("span", "tree-meta");
@@ -351,7 +312,11 @@ export class FileTree {
     if (r.i === this.selected) row.classList.add("selected");
     if (this.state.viewed.has(r.i)) row.classList.add("viewed");
     row.title = f.renamedFrom !== undefined ? `${f.renamedFrom} → ${f.path}` : f.path;
-    row.append(h("span", `tree-status st-${f.status}`, f.status), fileIcon(f.path), h("span", "tree-name", r.name));
+    // A modification is the ordinary case; only the other change letters are worth a mark.
+    row.append(h("span", `tree-status st-${f.status}`, f.status === "M" ? "" : f.status), fileIcon(f.path));
+    const slash = r.name.lastIndexOf("/");
+    row.append(h("span", "tree-name", r.name.slice(slash + 1)));
+    if (slash >= 0) row.append(h("span", "tree-path", r.name.slice(0, slash)));
     // Every slot is always rendered, empty when it has nothing to show, so columns line up across rows.
     const meta = h("span", "tree-meta");
     const add = h("span", "cnt add");
@@ -423,15 +388,4 @@ function commentSlot(n: number): HTMLElement {
   count.setAttribute("aria-hidden", "true");
   slot.append(svg, count);
   return slot;
-}
-
-/**
- * The tree order of d's files: each subdirectory's in turn, then d's own files, then its generated
- * group. Collapsing single-child directory chains into one row leaves this order unchanged.
- */
-function orderOf(d: Dir, out: number[] = []): number[] {
-  for (const sub of d.dirs.values()) orderOf(sub, out);
-  for (const f of d.files) out.push(f.i);
-  for (const f of d.generated) out.push(f.i);
-  return out;
 }

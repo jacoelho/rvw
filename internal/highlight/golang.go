@@ -19,7 +19,7 @@ func scanGo(o *out, s string, i int) {
 		c := s[i]
 		switch {
 		case c == '"' || c == '\'':
-			e := quoteEnd(s, i, c, false)
+			e := quoteEnd(s, i, c, endsAtLineBreak)
 			o.tok(i, e, ClassString)
 			i = e
 		case c == '`':

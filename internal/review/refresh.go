@@ -30,6 +30,9 @@ type Refreshed struct {
 	MovedAside string
 	// Moved lists the comments moved to a wider target, in result order.
 	Moved []Moved
+	// DroppedInterface names the interface changes that did not place in the new snapshot
+	// (REQ-SES-018).
+	DroppedInterface []string
 	// Unchanged reports the same draft key and the same file list (source.Snapshot.SameFiles):
 	// only the snapshot was replaced, the draft is kept as it is, and file indexes still name the
 	// same files. In a partial clone, a blob arriving that leaves a file with none missing makes it
@@ -74,7 +77,9 @@ func (s *Session) Refresh(ctx context.Context, snap *source.Snapshot, opener fun
 	from, st, rev := s.cur, s.state, s.rev
 	sameKey := key == s.store.key
 	if sameKey && from.snap.SameFiles(snap) {
-		s.cur = newView(snap)
+		same := newView(snap)
+		same.steps, same.diagrams, same.iface = from.steps, from.diagrams, from.iface
+		s.cur = same
 		s.mu.Unlock()
 		return Refreshed{Unchanged: true, Snapshot: snap, OldSnapshot: from.snap}, nil
 	}
@@ -100,10 +105,19 @@ func (s *Session) Refresh(ctx context.Context, snap *source.Snapshot, opener fun
 	}
 
 	to := newView(snap)
-	next, moved, err := carry(ctx, from, to, st)
+	to.steps = carrySteps(from, to)
+	to.diagrams = carryDiagrams(from, to)
+	val := validator{snap: to.snap, paths: to.paths}
+	diffs := map[sideFile]diffResult{}
+	next, moved, err := carry(ctx, from, to, &val, diffs, st)
 	if err != nil {
 		return Refreshed{}, fmt.Errorf("carry the draft over: %w", err)
 	}
+	iface, droppedIface, err := carryInterface(ctx, from, to, &val, diffs)
+	if err != nil {
+		return Refreshed{}, fmt.Errorf("carry the interface changes over: %w", err)
+	}
+	to.iface = iface
 
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -130,7 +144,7 @@ func (s *Session) Refresh(ctx context.Context, snap *source.Snapshot, opener fun
 	if err := target.save(encode(snap, next)); err != nil {
 		return Refreshed{}, err
 	}
-	r := Refreshed{Snapshot: snap, OldSnapshot: from.snap, MovedAside: aside, Moved: moved}
+	r := Refreshed{Snapshot: snap, OldSnapshot: from.snap, MovedAside: aside, Moved: moved, DroppedInterface: droppedIface}
 	if store != nil {
 		r.OldDraftErr = errors.Join(s.store.delete(), s.store.Close())
 		s.store = store
@@ -142,14 +156,12 @@ func (s *Session) Refresh(ctx context.Context, snap *source.Snapshot, opener fun
 
 // carry returns st, whose file indexes refer to from, carried over to to, and the comments it moved
 // to a wider target, in result order.
-func carry(ctx context.Context, from, to *view, st state) (state, []Moved, error) {
+func carry(ctx context.Context, from, to *view, val *validator, diffs map[sideFile]diffResult, st state) (state, []Moved, error) {
 	next := emptyState()
 	next.summary, next.bytes, next.hideWhitespace = st.summary, st.bytes, st.hideWhitespace
-	val := validator{snap: to.snap, paths: to.paths}
-	diffs := map[sideFile]diffResult{}
 	var moved []Moved
 	for _, c := range sorted(st) {
-		t, file, err := carryTarget(ctx, from, to, &val, diffs, c)
+		t, file, err := carryTarget(ctx, from, to, val, diffs, c)
 		if err != nil {
 			return state{}, nil, commentError(c.ID, err)
 		}
@@ -171,9 +183,9 @@ func carry(ctx context.Context, from, to *view, st state) (state, []Moved, error
 
 // sideFile is one side of a file of the new snapshot, diffed from one blob.
 type sideFile struct {
-	from    source.Blob
-	file    int
-	newSide bool
+	from source.Blob
+	side Side
+	file int
 }
 
 type diffResult struct {
@@ -188,7 +200,7 @@ func carryTarget(ctx context.Context, from, to *view, val *validator, diffs map[
 		return c.Target, -1, nil
 	}
 	if kind == TargetLine || kind == TargetRange {
-		t, file, ok, err := carryLines(ctx, from, to, val, diffs, c)
+		t, file, ok, err := placeLines(ctx, from, to, val, diffs, c.File, c.Target)
 		if err != nil || ok {
 			return t, file, err
 		}
@@ -196,22 +208,22 @@ func carryTarget(ctx context.Context, from, to *view, val *validator, diffs map[
 	return carryFile(from, to, c)
 }
 
-// carryLines maps a line or range comment to the same lines in to; ok is false when they did not
-// survive.
-func carryLines(ctx context.Context, from, to *view, val *validator, diffs map[sideFile]diffResult, c Comment) (Target, int, bool, error) {
-	side := c.Target.side
+// placeLines maps a line or range target of from's file i to the same lines in to; ok is false
+// when they did not survive.
+func placeLines(ctx context.Context, from, to *view, val *validator, diffs map[sideFile]diffResult, i int, target Target) (Target, int, bool, error) {
+	side := target.side
 	m := to.paths.new
 	if side == Old {
 		m = to.paths.old
 	}
-	j, found := m[c.Target.path]
+	j, found := m[target.path]
 	if !found {
 		return Target{}, 0, false, nil
 	}
-	key := sideFile{from: from.snap.File(c.File).Side(side == New), file: j, newSide: side == New}
+	key := sideFile{from: from.snap.File(i).SideBlob(side), file: j, side: side}
 	d, seen := diffs[key]
 	if !seen {
-		hunks, err := to.snap.ChangesFrom(ctx, j, key.newSide, key.from)
+		hunks, err := to.snap.ChangesFrom(ctx, j, key.side, key.from)
 		switch {
 		case ctx.Err() != nil:
 			return Target{}, 0, false, errors.Join(ctx.Err(), err)
@@ -226,12 +238,12 @@ func carryLines(ctx context.Context, from, to *view, val *validator, diffs map[s
 	if !d.ok {
 		return Target{}, 0, false, nil
 	}
-	start, end := c.Target.Lines()
+	start, end := target.Lines()
 	start, end, ok := source.MapLines(d.hunks, start, end)
 	if !ok {
 		return Target{}, 0, false, nil
 	}
-	t := c.Target
+	t := target
 	t.start, t.end = start, end
 	if err := val.checkAt(ctx, j, t); err != nil {
 		if _, invalidTarget := errors.AsType[*InvalidError](err); invalidTarget {
@@ -246,14 +258,8 @@ func carryLines(ctx context.Context, from, to *view, val *validator, diffs map[s
 // matches: the one with c's display path, else c's file's new path, else its old path.
 func carryFile(from, to *view, c Comment) (Target, int, error) {
 	f := from.snap.File(c.File)
-	j, ok := to.paths.display[f.Path()]
-	if !ok && f.NewPath != "" {
-		j, ok = to.paths.new[f.NewPath]
-	}
-	if !ok && f.OldPath != "" {
-		j, ok = to.paths.old[f.OldPath]
-	}
-	if !ok || !to.paths.commentable[j] {
+	j, ok := to.paths.place(f.Path(), f.NewPath, f.OldPath)
+	if !ok {
 		return ReviewTarget(), -1, nil
 	}
 	t, err := FileTarget(to.snap.File(j).Path())
@@ -272,6 +278,6 @@ func sameFile(from, to *view, i int) (int, bool) {
 		return 0, false
 	}
 	g := to.snap.File(j)
-	same := f.OldPath == g.OldPath && f.NewPath == g.NewPath && f.Side(false) == g.Side(false) && f.Side(true) == g.Side(true)
+	same := f.OldPath == g.OldPath && f.NewPath == g.NewPath && f.SideBlob(Old) == g.SideBlob(Old) && f.SideBlob(New) == g.SideBlob(New)
 	return j, same
 }

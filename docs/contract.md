@@ -74,9 +74,58 @@ every comment the Finish dialog shows in one confirmed change (Q-59): new REQ-CM
 It also arranges the Finish dialog by consequence and renames its controls, without changing what any of them does:
 Close becomes ×, Copy as Markdown becomes Copy, Copy and finish becomes Copy and send in Send review's menu, and Cancel
 review becomes Discard review, apart at the footer's left (Q-59). REQ-OUT-008 is renamed with it.
+Contract revision: 14, 2026-12-10, against workspace `main` at 8050366. The repository owner accepted it on 2026-12-10: it adds agent review
+steps (Q-61): the seed may order the changed files into titled steps, and the review UI offers that order beside the
+tree. New: REQ-CMT-014, REQ-NAV-011 to REQ-NAV-013, REQ-SES-016, AC-NAV-005, the Review step, Agent order and Shown order
+definitions, and cases in AC-CMT-001, AC-SES-004 and AC-DRF-001. Changed: the Included list, Formats (seed),
+REQ-DRF-003, REQ-NAV-006, REQ-NAV-010, AC-NAV-003 and AC-NAV-004. **It changes REQ-NAV-001, REQ-CMT-003 and REQ-CMT-004,
+which revision 1 accepted**: the file list may show in Agent order, a seed may hold steps without comments, and an
+invalid seed names each rejected step. Accepting it does not accept the revision 2 and 3 text it builds on (REQ-DRF-003, REQ-NAV-008 to REQ-NAV-010), which remains proposed.
+Contract revision: 15, 2026-12-10, against workspace `main` at 8050366. The repository owner accepted it on 2026-12-10: it adds `rvw validate`, which checks a
+seed against a source without starting a review (Q-62): new REQ-CMT-015, REQ-CMT-016 and AC-CMT-006. Changed: the Included
+list, Formats (seed) and REQ-AGT-001. Accepting it does not accept the revision 2 text of REQ-AGT-001 it builds on (exit status 4), which remains proposed.
+Contract revision: 16, 2026-12-10, against workspace `main` at 8050366. Accepted by the repository owner on 2026-12-10:
+it adds agent diagrams (Q-63): the seed may hold diagrams of the change as nodes and edges, which the review UI draws with
+the bundled pele renderer, each node linking to the changed files it names. New: REQ-CMT-017, REQ-SES-017, REQ-NAV-014 to REQ-NAV-016, AC-NAV-006, the
+Diagram and Diagram node definitions, and cases in AC-CMT-001, AC-CMT-006 and AC-SES-004. Changed: the Included and
+Excluded lists, Formats (seed), REQ-CMT-015, REQ-CMT-016 and REQ-DRF-003. **It changes REQ-CMT-003 and REQ-CMT-004,
+which revision 1 accepted**: a seed may hold diagrams alone, and an invalid seed names each rejected diagram element.
+
+Contract revision: 17, 2026-12-10, against workspace `main` at 8050366. Accepted by the repository owner on 2026-12-10:
+it adds interface
+changes and change marks on diagrams (Q-64). The seed may list interface changes: each is a name with line ranges that
+the change removes, adds or both, which rvw checks against the snapshot's patch, quotes, and counts as Added, Removed or
+Modified; it may also mark a diagram node or edge as added, removed or modified, which the review UI draws in that
+change's style. New: REQ-CMT-018, REQ-SES-018, REQ-NAV-017, REQ-NAV-018, AC-NAV-007, the Interface change definition,
+and cases in AC-CMT-001, AC-CMT-006 and AC-SES-004. Changed: the Included and Excluded lists, the Diagram node
+definition, Formats (seed), REQ-CMT-015, REQ-CMT-016 and REQ-DRF-003. **It changes REQ-CMT-003 and REQ-CMT-004, which
+revision 1 accepted, and REQ-CMT-017, which revision 16 accepted**: a seed may hold interface changes alone, an invalid
+seed names each rejected interface change, and a diagram node or edge may carry a change mark.
 Decision owner: repository owner (jacoelho)
 Effective scope: target version only. No deployed contract, persisted data or compatibility promise binds this
 replacement (Q-03 in [decisions.md](decisions.md)).
+
+Contract revision: 18, 2026-12-10, against workspace `main` at 8050366. Accepted by the repository owner on 2026-12-10: rvw derives the
+interface changes of Go code itself and classifies each as breaking or additive by Go's compatibility rules, by
+type-checking the changed packages on both sides with the local Go toolchain, offline (Q-65). The Interface changes
+view shows derived rows beside the agent's entries, joined by overlapping ranges, marks a derived row the agent did not
+list and an impact claim that disagrees with it on whether callers break, and says which packages were not derived and why. New: REQ-API-001 to
+REQ-API-006, REQ-SES-019, REQ-NAV-019, AC-API-001 and the Derived interface change definition. Changed: the Excluded
+list (Q-64's exclusions of derived interface changes and of classifying them by language rules are narrowed to Go), and
+**REQ-PERF-003, which is accepted: derivation
+reads changed packages' module trees without a file request**.
+
+Contract revision: 19, 2026-12-10, against workspace `main` at 8050366. Accepted by the repository owner on 2026-12-10: the sidebar shows one
+view at a time, chosen from a rail of tabs, Diagrams, Interface changes and Files, and the Interface changes panel lists
+each row by name (Q-67). New: REQ-NAV-020 and AC-NAV-008. **It changes REQ-NAV-014 and AC-NAV-006, which revision 16
+accepted, and REQ-NAV-017 and AC-NAV-007, which revision 17 accepted**: diagrams and the Interface changes entry are no
+longer listed above the file list, but in views of their own beside it.
+
+Contract revision: 20, 2026-12-10, against workspace `main` at 8050366. Accepted by the repository owner on 2026-12-10: derivation matches what
+rvw does where revision 18's text and the code differ (Q-68). **It changes REQ-API-001, REQ-API-005 and REQ-API-006,
+which revision 18 accepted**: a package is eligible through a changed file's old or new path, a refresh stops a running
+derivation only when it serves a new snapshot, and a module whose files cannot be written is a reason a package is not
+derived.
 
 ## Intent and boundary
 
@@ -92,7 +141,10 @@ Included:
 - an immutable snapshot of the reviewed change;
 - a local browser UI with a project-owned diff renderer, file tree, comment editor and syntax highlighting;
 - the review result on stdout, its exit status, and draft persistence across interruptions;
-- seeding agent-authored comments from a file or stdin;
+- seeding agent-authored comments, an agent's review steps that order the changed files, an agent's diagrams of the
+  change, and an agent's list of interface changes anchored to the lines the change removes or adds, from a file or
+  stdin;
+- checking a seed against a source without starting a review (`rvw validate`);
 - a rewritten agent skill that drives the loop.
 
 Excluded:
@@ -106,7 +158,11 @@ Excluded:
 - treating formatting that moves code across lines, such as `gofmt` joining lines, as whitespace-only (Q-49);
 - Linux, Windows and WebAssembly (Q-14);
 - an MCP server (Q-05);
-- symbol search; regular-expression, fuzzy or Unicode case-folding content search; searching removed lines (Q-47).
+- symbol search; regular-expression, fuzzy or Unicode case-folding content search; searching removed lines (Q-47);
+- diagrams that rvw derives from the change, diagram markup languages such as Mermaid, agent-supplied graphics or
+  coordinates, and comments on a diagram (Q-63);
+- running extractor commands configured in the repository, and reading another tool's extraction or comparison documents
+  (Q-64); deriving or classifying interface changes of languages other than Go (Q-65).
 
 Preserved: none. Every current promise is replaceable (Q-03).
 
@@ -179,6 +235,23 @@ two and INV-PLAT-005 clears the environment.
 - **File key**: a changed file's old path and new path, either absent for an added or deleted file.
 - **File version**: a changed file's old mode and blob ID and new mode and blob ID, either side absent for an added or
   deleted file.
+- **Review step**: a title, an optional note and a non-empty ordered list of changed files, from the seed (REQ-CMT-014).
+  A file is named by its displayed path: the new path, or the old path when deleted.
+- **Agent order**: the review steps in seed order, each holding the files it shows (REQ-NAV-011), then one step owned by
+  rvw, "Other changes", holding every changed file no step shows, in tree order. Every changed file is in exactly one
+  step.
+- **Shown order**: the order of changed files in whichever of the tree and Agent order the review UI shows.
+- **Diagram**: a title, an optional note, diagram nodes and directed edges between them, from the seed (REQ-CMT-017).
+  An edge joins two nodes of its diagram and may carry a label.
+- **Diagram node**: an ID unique within its diagram, a label, an optional note, an optional list of changed files
+  named by displayed path, as a review step names them, and an optional change mark.
+- **Interface change**: a name, an optional note and impact, and a line range on the old side, the new side or both,
+  covering lines the change removes or adds, from the seed (REQ-CMT-018). Its status is Added when it has a new range
+  alone, Removed when it has an old range alone, and Modified when it has both.
+- **Derived interface change**: an exported Go object (a package-level name, a method or a field) whose type differs
+  between the two sides of the snapshot, or that exists on one side alone, found by type-checking the changed packages
+  (REQ-API-004): a package path, a name, a status, an impact, Go's description of the change, and the declaration's lines
+  on each side it exists on.
 - **Review ledger**: what the human has reviewed in one worktree, kept across sessions: per file key, the reviewed
   version; the earlier comments; and the Hide whitespace setting of the last recorded round.
 - **Reviewed version**: for one file key, the file version whose viewed mark was set when a review result carrying it
@@ -373,6 +446,30 @@ Status: accepted
 Statement: If a request that reads or changes the review names a different snapshot generation than the one served, then the rvw command shall refuse it and name the served generation, and the review UI shall reload, or, while an editor or the Finish dialog is open, offer to reload.
 Basis: Proposed (Q-57). File indices, line numbers and comment versions belong to one snapshot; a page showing another must not write against the current one. A refresh that finds the same trees and the same file list keeps the generation, so open pages keep working; revision 11, which the owner accepted on 2026-11-07, adds the file list (Q-58).
 
+#### REQ-SES-016 — Review steps across a refresh
+
+Status: accepted
+Statement: When a refresh serves a new snapshot, the rvw command shall place each review step's files as REQ-DRF-006 places a file comment, keep a file in the first step that names it, and drop the files that place nowhere and the steps left with none.
+Basis: Proposed (Q-61). One placement rule for comments and steps; "Other changes" then holds every changed file no step shows.
+
+#### REQ-SES-017 — Diagrams across a refresh
+
+Status: accepted
+Statement: When a refresh serves a new snapshot, the rvw command shall place each diagram node's files as REQ-DRF-006 places a file comment, drop the files that place nowhere, and keep every diagram, node and edge.
+Basis: Accepted (Q-63). One placement rule for comments, steps and diagram nodes; a node's label and edges still describe the change after its file moves on.
+
+#### REQ-SES-018 — Interface changes across a refresh
+
+Status: accepted
+Statement: When a refresh serves a new snapshot, the rvw command shall place each range of each interface change as REQ-DRF-006 places a range comment's lines, apply REQ-CMT-018's changed-line rule to the placed ranges, drop each entry with a range that does not place or that fails the rule, keep the others in order, and name each dropped entry on stderr.
+Basis: Accepted (Q-64). An interface change is a claim about specific lines; widening it to a file, as a moved comment is, would leave a status no quoted line supports, so it is dropped instead.
+
+#### REQ-SES-019 — Derived interface changes across a refresh
+
+Status: accepted
+Statement: When a refresh serves a new snapshot, the rvw command shall discard the derived interface changes of the earlier snapshot and derive them again for the new one as REQ-API-001 to REQ-API-004 state, and shall not carry a derived change across the refresh.
+Basis: Accepted (Q-65). Derived changes are a projection of the snapshot; recomputing them keeps one source, where carrying them would let a stale row outlive the lines it describes.
+
 #### REQ-SES-012 — Page closed
 
 Status: proposed
@@ -452,14 +549,14 @@ Basis: Proposed. The human curates agent comments (Q-18).
 #### REQ-CMT-003 — Agent comment seeding
 
 Status: accepted
-Statement: When `rvw` starts with `--seed <file>`, the rvw command shall read at most 16 MiB from that file, or from stdin when the file is `-`, parse it as a comment seed document and add each comment with author `agent`.
-Basis: Proposed (Q-18). An agent can review first and let the human curate. An explicit flag avoids blocking on an inherited pipe that never closes. The seed document format is defined in [Formats](#formats).
+Statement: When `rvw` starts with `--seed <file>`, the rvw command shall read at most 16 MiB from that file, or from stdin when the file is `-`, parse it as a seed document and add each comment with author `agent`; a seed document holds at least one of comments, review steps (REQ-CMT-014), diagrams (REQ-CMT-017) and interface changes (REQ-CMT-018).
+Basis: Proposed (Q-18). An agent can review first and let the human curate. Revision 14 adds review steps to the seed (Q-61), changing this requirement, which revision 1 accepted; the repository owner accepted that change on 2026-12-10. Revision 16 adds diagrams (Q-63), changing it again; the repository owner accepted that change on 2026-12-10. Revision 17 adds interface changes (Q-64), changing it again; the repository owner accepted that change on 2026-12-10. An explicit flag avoids blocking on an inherited pipe that never closes. The seed document format is defined in [Formats](#formats).
 
 #### REQ-CMT-004 — Invalid seed
 
 Status: accepted
-Statement: If the seed exceeds 16 MiB, is malformed, has a comment with an invalid target, or would exceed the comment limits, then the rvw command shall exit with status 1 and a stderr message naming each rejected comment, without serving the review UI.
-Basis: Proposed (Q-18). This keeps the current all-or-nothing seed behaviour.
+Statement: If the seed exceeds 16 MiB, is malformed, has a comment with an invalid target, would exceed the comment limits, or has review steps REQ-CMT-014 refuses, diagrams REQ-CMT-017 refuses or interface changes REQ-CMT-018 refuses, then the rvw command shall exit with status 1 and a stderr message naming each rejected comment, step, diagram, node, edge or interface change by its position, without serving the review UI.
+Basis: Proposed (Q-18). This keeps the current all-or-nothing seed behaviour. Revision 14 adds review steps (Q-61), changing this requirement, which revision 1 accepted; the repository owner accepted that change on 2026-12-10. Revision 16 adds diagrams (Q-63), changing it again; the repository owner accepted that change on 2026-12-10. Revision 17 adds interface changes (Q-64), changing it again; the repository owner accepted that change on 2026-12-10.
 
 #### REQ-CMT-005 — Comment limits
 
@@ -490,6 +587,36 @@ Basis: The repository owner asked for drag-select for multi-line ranges, 2026-11
 Status: proposed
 Statement: When the human confirms Delete all in the Finish dialog, the rvw command shall delete, in one draft change, every comment the dialog lists under its filter at the version the page shows, or, if any of them was saved since, delete none and the review UI shall show the comments as stored.
 Basis: The repository owner asked for a way to delete all comments after a review copied without finishing was addressed and the refresh carried its comments over, 2026-11-18 (Q-59). The summary, viewed marks and earlier comments are not comments of the draft's list and stay; the Agent filter narrows the delete to `agent` comments.
+
+#### REQ-CMT-014 — Review steps in the seed
+
+Status: accepted
+Statement: When the seed has `steps`, the rvw command shall read it as a non-empty ordered list of at most 500 review steps, each with a `title` that is non-empty after trimming spaces, an optional `note`, both valid UTF-8 without control characters and at most 500 bytes, and `files`, a non-empty list of displayed paths each naming a changed file as a file comment's target does (REQ-CMT-001), and refuse the seed (REQ-CMT-004) when a step is malformed or over these limits or a changed file is named more than once across all steps; when no draft is restored, also refuse it when a path names no changed file or a file that cannot take a file comment, or is a renamed file's old path; when a draft is restored (REQ-DRF-003), instead place each path as REQ-SES-016 places a step's file, drop the paths that place nowhere and the steps left with none, and name the dropped paths on stderr.
+Basis: Proposed (Q-61). Steps are optional and partial, so an agent need not list every file; "Other changes" keeps every file reachable. All-or-nothing, as for comments. A renamed file's old path is refused with a message naming its new path, because rvw's rename pairing may differ from the agent's. A restored draft means the snapshot may have moved on since the seed was written: a refresh saves the draft under the new snapshot's key (REQ-DRF-006), so restarting with the same seed after a stepped file was renamed or deleted must not exit 1. Its steps are then placed as a refresh places them, with the dropped paths named, as the seed's comments are ignored with a notice.
+
+#### REQ-CMT-015 — Seed validation
+
+Status: accepted
+Statement: When `rvw validate --seed <file|-> <source>` starts, where `<source>` is any source form REQ-SRC-001 to REQ-SRC-004 accept, the rvw command shall resolve the snapshot as a review of that source would, validate the seed as REQ-CMT-003, REQ-CMT-004, REQ-CMT-014, REQ-CMT-017 and REQ-CMT-018 do when no draft is restored, and exit with status 0 when the seed is valid, or with status 1 and REQ-CMT-004's stderr message when it is not, without taking the session lock, reading or writing a draft, reading or writing the review ledger, listening on a port, opening a browser or writing to stdout.
+Basis: Proposed (Q-62). An agent can check a seed while it is still working and fix it before a human is waiting. The fresh-start rules are the strict ones, so a seed that passes is accepted by any start. Leaving out the lock, the draft and the ledger keeps the check read-only and lets it run beside a session on the same snapshot. Validating a seed costs what a start's validation costs (REQ-PERF-001). Revision 16 adds diagrams (Q-63); the repository owner accepted that change on 2026-12-10. Revision 17 adds interface changes (Q-64); the repository owner accepted that change on 2026-12-10.
+
+#### REQ-CMT-016 — Validation with a saved draft
+
+Status: accepted
+Statement: If a draft file exists for the snapshot's draft key (REQ-DRF-002) when `rvw validate` runs, then the rvw command shall also write to stderr that a review of this source would restore that draft, ignore the seed's comments, drop step and diagram node paths that name no changed file, and drop interface changes whose ranges do not place or no longer cover removed or added lines, and keep the exit status REQ-CMT-015 gives.
+Basis: Proposed (Q-62). The check answers whether the seed is valid, not what a start would do with it; the note tells the agent that its comments would not reach the human. It looks only for the file and does not read it, so a draft that cannot be restored is reported as existing. Revision 16 adds diagram node paths (Q-63); the repository owner accepted that change on 2026-12-10. Revision 17 adds interface changes (Q-64); the repository owner accepted that change on 2026-12-10.
+
+#### REQ-CMT-017 — Diagrams in the seed
+
+Status: accepted
+Statement: When the seed has `diagrams`, the rvw command shall read it as a non-empty ordered list of at most 10 diagrams, each with a `title` and an optional `note` as a review step's (REQ-CMT-014), `nodes`, a non-empty list of at most 60 diagram nodes, and `edges`, a list of at most 150 edges; each node with an `id` of 1 to 64 ASCII letters, digits, `-` or `_` that no other node of its diagram has, a `label` that is non-empty after trimming spaces and at most 100 bytes, an optional `note` of at most 500 bytes, both valid UTF-8 without control characters, optional `files`, a list of at most 100 displayed paths naming changed files as a review step's do, none twice in one node, and an optional `change` of `added`, `removed` or `modified`; each edge with `from` and `to` naming two different nodes of its diagram, an optional `label` as a node's and an optional `change` of `added` or `removed`; and refuse the seed (REQ-CMT-004) when a diagram, node or edge is malformed or over these limits, or two edges of a diagram join the same `from` and `to`; node paths are refused, or placed and dropped when a draft is restored, as REQ-CMT-014 says for step paths, and a node left with no file stays.
+Basis: Accepted (Q-63). Nodes and edges are data the seed's parser can check position by position, as it checks steps; rvw owns the layout (REQ-NAV-015), so the agent supplies meaning, not geometry. The limits keep a diagram readable at a glance and its layout cheap; a larger change takes several diagrams. A file may be in several nodes, because a diagram is a view of the change, not a partition of it as the steps are. A node keeps its place without files, since its label alone may carry the explanation. Revision 17 adds the change mark (Q-64), changing this requirement, which revision 16 accepted; the repository owner accepted that change on 2026-12-10. An edge has no `modified`, because an edge carries no content of its own to change beyond its label.
+
+#### REQ-CMT-018 — Interface changes in the seed
+
+Status: accepted
+Statement: When the seed has `interface`, the rvw command shall read it as a non-empty ordered list of at most 500 interface changes, each with a `name` that is non-empty after trimming spaces, at most 200 bytes, valid UTF-8 without control characters and held by no other entry, an optional `note` as a review step's (REQ-CMT-014), an optional `impact` of `breaking`, `additive` or `compatible`, and at least one of `old` and `new`, each a range with `path`, `start` and `end` on that side, `start` at most `end` and at most 20 lines, naming lines as a range comment's target does (REQ-CMT-001); and refuse the seed (REQ-CMT-004) when an entry is malformed or over these limits, has `impact` `additive` without `new`, has one range holding a line the change does not remove (`old`) or add (`new`), or has two ranges holding no removed or added line between them; when a draft is restored (REQ-DRF-003), instead place each range as REQ-SES-018 does, drop the entries that fail, and name them on stderr.
+Basis: Accepted (Q-64). The agent names what changed in the interface and where; rvw checks every range against the snapshot's patch, so Added, Removed and Modified describe quoted lines the human can see, not the agent's word. A one-sided range must be wholly removed or added lines, or context would read as a removal; a two-sided entry needs one changed line, so a signature that only loses a line is accepted. Checking reads the patch of each anchored file once, as seeded line comments already do (REQ-PERF-004). The name, note and impact stay the agent's claims. The limits bound quoting to 500 entries of two 20-line ranges.
 
 #### REQ-CMT-009 — Earlier comments in a file
 
@@ -530,8 +657,8 @@ Basis: Proposed (Q-13). The same change resumes its draft. Any different content
 #### REQ-DRF-003 — Draft resume
 
 Status: proposed
-Statement: When a session starts for a snapshot that has a restorable draft, the rvw command shall restore that draft, ignore any seed and say so on stderr.
-Basis: Proposed (Q-13). The draft already holds the earlier seed as curated by the human; merging would duplicate comments or restore deleted ones.
+Statement: When a session starts for a snapshot that has a restorable draft, the rvw command shall restore that draft, ignore the seed's comments and say so on stderr; the seed's review steps, diagrams and interface changes apply whether or not a draft is restored, their paths placed as REQ-CMT-014 says and their ranges as REQ-CMT-018 says.
+Basis: Proposed (Q-13). The draft already holds the earlier seed as curated by the human; merging would duplicate comments or restore deleted ones. Review steps, diagrams and interface changes are not curated by the human and belong to the session, not the draft (Q-61, Q-63, Q-64).
 
 #### REQ-DRF-004 — Draft lock
 
@@ -722,8 +849,8 @@ Basis: The repository owner asked for wrapping after comparing rvw with diffshub
 #### REQ-NAV-001 — File tree
 
 Status: accepted
-Statement: The review UI shall show every changed file in a tree with single-child directories collapsed into one row, each file showing its status, viewed mark, comment count and, once computed, its line counts.
-Basis: Proposed (Q-04).
+Statement: The review UI shall show every changed file in a tree with single-child directories collapsed into one row, or in Agent order (REQ-NAV-011), each file showing its status, viewed mark, comment count and, once computed, its line counts.
+Basis: Proposed (Q-04). Revision 14 adds Agent order (Q-61), changing this requirement, which revision 1 accepted; the repository owner accepted that change on 2026-12-10.
 
 #### REQ-NAV-002 — File filter
 
@@ -752,7 +879,7 @@ Basis: The repository owner asked that well-formed generated Go files be hidden 
 #### REQ-NAV-006 — Search palette
 
 Status: proposed
-Statement: When the human presses ⌘K outside a comment editor or text area, the review UI shall open a search palette, which lists changed files regardless of the file filter, in which: empty input lists the first 50 changed files in tree order; other text lists up to 50 changed files whose path, or old path of a rename, fuzzy-matches it, best first; `<path>:<n>`, with n a positive decimal without leading zeros, opens the best-matching file at line n of its new side, or of its old side for a deleted file, so a path ending in `:<digits>` is read as a line; `:<n>` goes to line n of the shown file without reloading it; a line between hunks is shown by expanding context, and a line that cannot be shown opens the file with a notice saying so; choosing a result first leaves the open comment editor as any other navigation does (Q-46), and goes nowhere if that is refused; and Enter while results for a newer query are pending is ignored.
+Statement: When the human presses ⌘K outside a comment editor or text area, the review UI shall open a search palette, which lists changed files regardless of the file filter, in which: empty input lists the first 50 changed files in shown order; other text lists up to 50 changed files whose path, or old path of a rename, fuzzy-matches it, best first; `<path>:<n>`, with n a positive decimal without leading zeros, opens the best-matching file at line n of its new side, or of its old side for a deleted file, so a path ending in `:<digits>` is read as a line; `:<n>` goes to line n of the shown file without reloading it; a line between hunks is shown by expanding context, and a line that cannot be shown opens the file with a notice saying so; choosing a result first leaves the open comment editor as any other navigation does (Q-46), and goes nowhere if that is refused; and Enter while results for a newer query are pending is ignored.
 Basis: The repository owner asked for a ⌘K search palette for files, lines and text, 2026-11-05/06 (Q-47). Its query and results are transient UI state, not part of the draft.
 
 #### REQ-NAV-007 — Content search
@@ -776,10 +903,70 @@ Basis: Proposed (Q-49). Finding whitespace-only files runs one `git diff-pairs -
 #### REQ-NAV-010 — Viewed marks on rows that hold files
 
 Status: proposed
-Statement: When the human toggles the viewed mark of a directory row or of a vendored, generated, reviewed-unchanged or whitespace-only row, the review UI shall set the viewed mark of every changed file the tree shows below it if any of them is clear, or otherwise clear all of them, in one draft change, and show the row as viewed while every file it shows below it is viewed.
-Basis: The repository owner asked for an easier way to mark files reviewed, "perhaps per directory", 2026-11-06 (Q-49). One draft change keeps a thousand marks to one atomic write (REQ-DRF-001). Under a filter only the files shown are marked, so no file is marked reviewed unseen. The marks record the current Hide whitespace setting.
+Statement: When the human toggles the viewed mark of a directory row or of a vendored, generated, reviewed-unchanged, whitespace-only or review step row, the review UI shall set the viewed mark of every changed file the tree shows below it if any of them is clear, or otherwise clear all of them, in one draft change, and show the row as viewed while every file it shows below it is viewed.
+Basis: The repository owner asked for an easier way to mark files reviewed, "perhaps per directory", 2026-11-06 (Q-49). One draft change keeps a thousand marks to one atomic write (REQ-DRF-001). Under a filter only the files shown are marked, so no file is marked reviewed unseen. The marks record the current Hide whitespace setting. Revision 14 adds review step rows (Q-61).
+
+#### REQ-NAV-011 — Agent order
+
+Status: accepted
+Statement: While the session has review steps, the review UI shall be able to show the changed files in Agent order, labelled as chosen by the agent, with each step as a row bearing its title, its note on one line with the full note on hover, and the files it shows in the step's order, each by its full displayed path with the facts REQ-NAV-001 lists; a step shows only the files it names that the tree shows outside a vendored, generated, reviewed-unchanged or whitespace-only row, those files staying in such rows under "Other changes"; a step that shows no file is not shown; step rows do not collapse; and under a file filter a step shows its matching files and is not shown when none match.
+Basis: Proposed (Q-61). Vendored and reviewed-unchanged files are hidden by the owner's decisions (Q-23, Q-49), and the agent cannot know round state, so rvw's grouping wins over a step. Generated and whitespace-only marks arrive after the UI is served (REQ-NAV-005, REQ-NAV-009), so a named file may leave its step then, as files regroup in the tree. Titles and notes are set as text; "Other changes" is told apart from an agent's step by its mark, not its title.
+
+#### REQ-NAV-012 — Order choice
+
+Status: accepted
+Statement: While the session has review steps, the review UI shall open in Agent order, let the human switch between Agent order and the tree, and keep the choice for the browser tab across reloads within the session.
+Basis: Proposed (Q-61). A refresh reloads the page (REQ-SES-015), and losing the choice then would undo the human's switch to the tree, the main check on an order that steers attention. The listener's port changes every session, so the choice never crosses sessions.
+
+#### REQ-NAV-013 — Navigation follows the shown order
+
+Status: accepted
+Statement: Wherever the review UI lists or moves through changed files in tree order, namely the first file shown, moving to the next or previous file, to the next unviewed file or to the next or previous comment in another file, the review strip and the search palette's empty list and ties, it shall use the shown order; the Finish dialog and content search keep the result order (REQ-OUT-003).
+Basis: Proposed (Q-61). One order per page, so the keys move through files as the list shows them.
+
+#### REQ-NAV-014 — Diagram view
+
+Status: accepted
+Statement: While the session has diagrams, the review UI shall list each diagram by title in the Diagrams view of the sidebar (REQ-NAV-020), labelled as drawn by the agent, open on the first diagram, show a selected diagram with its title and note in the place of the file view, and let the human reach each diagram and return to the file last shown from the keyboard as well as the pointer.
+Basis: Accepted (Q-63, Q-67). A diagram is the change's overview, so the page opens on it; a view of their own keeps diagrams reachable whichever order the human chose (REQ-NAV-012). The agent's mark tells the human that the picture is the agent's account of the change, not a fact rvw checked.
+
+#### REQ-NAV-015 — Diagram drawing
+
+Status: accepted
+Statement: The review UI shall draw each diagram from its nodes and edges alone as a left-to-right flowchart with the pele renderer bundled in the UI, links and images disabled: every node's label shown whole, each node with files showing their count, each edge drawn from its `from` node to its `to` node with an arrowhead and its label, an edge that closes a cycle drawn, notes shown on hover, and a diagram wider or taller than the view scrolling; every character of seed text reaches the renderer as a character entity, so no seed text is read as diagram syntax or markup.
+Basis: Accepted (Q-63). rvw, not the agent, owns the layout, so diagrams look alike and a seed cannot misplace a box; pele draws Mermaid flowcharts without a runtime dependency or network access, so rvw writes no layout of its own. Encoding every character keeps seed text out of Mermaid's syntax whatever it holds. REQ-CMT-017's limits bound the drawing work.
+
+#### REQ-NAV-016 — Diagram nodes open files
+
+Status: accepted
+Statement: When the human activates a diagram node that names one changed file, the review UI shall show that file; when it names several, it shall list them by full displayed path in shown order, each showing its file when activated; a node that names no file does nothing when activated.
+Basis: Accepted (Q-63). The diagram is a map into the review, not a picture beside it; listing a multi-file node's files avoids guessing which one the human meant.
+
+#### REQ-NAV-017 — Interface changes view
+
+Status: accepted
+Statement: While the session has interface changes, the review UI shall offer an Interface changes view in the sidebar (REQ-NAV-020), labelled as the agent's list, whose panel lists each row below by name and status in the rows' order, a name showing its row when activated, and show the view, when chosen, in the place of the file view: first the number of entries of each status in words, then the number of entries and of each impact, labelled as the agent's; then one row per interface change in seed order with its name, its status as a word, each range's lines quoted from the snapshot with the patch's removed and added marks, its impact and note labelled as the agent's, and a control per range that shows that file at that range; rows are rendered as REQ-PERF-001 requires, and a row's quotes are read only when the row is shown. The human shall reach the view's tab, each name, each row and each range's control from the keyboard as well as the pointer.
+Basis: Accepted (Q-64, Q-67). One list answers what changed for the code's callers before the human reads the files. Counts and quotes come from the snapshot and carry no agent label; the name, note, impact and the list's completeness are the agent's claims and say so. Status is a word and a line mark, never colour alone.
+
+#### REQ-NAV-018 — Diagram change marks
+
+Status: accepted
+Statement: When a diagram node or edge has a `change`, the review UI shall draw it in that change's style, a removed element dashed, include the change's word in the element's accessible name, and show under the diagram a legend of the styles that diagram uses, labelled as the agent's.
+Basis: Accepted (Q-64). A diagram of a change reads faster when its new and removed parts stand out. A node is a concept, not a file, so the mark is the agent's claim; the node's files and their statuses remain the facts rvw shows.
+
+#### REQ-NAV-020 — Sidebar views
+
+Status: accepted
+Statement: While the session has diagrams or interface changes, the review UI shall show in the sidebar a column of tabs, one per view in the order Diagrams, Interface changes and Files, each with its icon and count and named on hover and to assistive technology, beside the chosen view's panel alone; the chosen view is the one listing what the place of the file view shows: Diagrams for a diagram, Interface changes for that view, Files for a file; choosing Diagrams shows the diagram shown last, Interface changes its view, and Files the file shown last, or the first file when none was; the Files panel holds the file filter, the order choice (REQ-NAV-012) and the file list; and the human shall reach each tab from the keyboard as well as the pointer.
+Basis: Accepted (Q-67). Above the file list, the diagrams and the Interface changes entry did not read as places the human could go, and they pushed the files down. One view per panel gives each list the sidebar's height, and a tab that follows what the sheet shows keeps the two from disagreeing. Without diagrams or interface changes the sidebar holds the files alone, as before.
 
 ### Syntax highlighting
+
+#### REQ-NAV-019 — Derived rows in the Interface changes view
+
+Status: accepted
+Statement: While the session has eligible packages (REQ-API-001), the Interface changes view (REQ-NAV-017) shall list each derived change as one row showing its impact and Go's description labelled as rvw's, with the agent entries whose range overlaps one of its ranges on the same file and side; mark a derived row with no such entry as not in the agent's list, and an agent entry that claims an impact as disagreeing when exactly one of that impact and the derived one is `breaking`; list each agent entry that overlaps no derived change as REQ-NAV-017 does; count statuses over derived rows plus those agent entries; show while derivation runs that it is running; and name each package not derived with its reason.
+Basis: Accepted (Q-65). The entry's presence follows the changed-file list, so it does not appear partway through the session. An agent entry may name a flag or a route that no Go object matches, so unmatched entries stay; joining by name would hide them. Go's compatibility rules tell a breaking change from one that is not and nothing finer, so the agent's `additive` and `compatible` both agree with a derived `additive`.
 
 #### REQ-HL-001 — Highlighted languages
 
@@ -792,6 +979,44 @@ Basis: The repository owner chose Go, TypeScript, shell and Makefile, 2026-11-05
 Status: accepted
 Statement: If highlighting a file fails or is unavailable for its language, then the review UI shall show the file without syntax highlighting.
 Basis: Proposed (Q-19).
+
+### Interface derivation
+
+#### REQ-API-001 — Packages eligible for derivation
+
+Status: accepted
+Statement: After the review UI is served, the rvw command shall derive interface changes for each Go package directory that holds a changed file whose old or new path ends in `.go` and not `_test.go`, that is not in a vendored directory (REQ-NAV-004), and whose package is not `main` on a side where it exists.
+Basis: Accepted (Q-65); the old path, accepted in revision 20 (Q-68). Type information can change through a file the change does not touch only via a changed package, so the changed packages are the ones to compare. Test files and `main` packages export nothing another package imports. A file moved or renamed out of a package changes the package it left, which its displayed path does not name.
+
+#### REQ-API-002 — Trees to type-check
+
+Status: accepted
+Statement: For each side, the rvw command shall write the files of each Go module root holding an eligible package, read from that side's snapshot tree through `git ls-tree` and object reads, into a new directory that only the current user can read, outside the repository, and remove it when derivation ends, is cancelled, or the session exits.
+Basis: Accepted (Q-65). `uncommitted` has a snapshot tree too (Definitions), so every source works. `git archive` is not used: `export-ignore` and `export-subst` attributes drop or rewrite files. The worktree is never type-checked: it may differ from the head tree, and the toolchain must not write in the repository.
+
+#### REQ-API-003 — Offline toolchain
+
+Status: accepted
+Statement: The rvw command shall type-check the eligible packages by running the `go` executable found on `PATH` in each side's module root with `GOPROXY=off`, `GOTOOLCHAIN=local`, `GOFLAGS=-mod=readonly`, `GOWORK=off` and `CGO_ENABLED=0`, using the user's module and build caches, and with no other change to the environment.
+Basis: Accepted (Q-65). These settings forbid module downloads, switching to a toolchain the module names, workspace files that point outside the tree, and cgo, so the toolchain opens no network connection (INV-PLAT-003), runs no repository code, and writes only to its caches. A module missing from the cache is a load error, not a download.
+
+#### REQ-API-004 — Comparison and impact
+
+Status: accepted
+Statement: For each eligible package present on either side, the rvw command shall list a derived interface change for each exported object on the new side alone (Added), on the old side alone (Removed), or on both with a different type (Modified); its impact shall be `breaking` when Go's compatibility rules (`golang.org/x/exp/apidiff`) report an incompatible change for the object, and `additive` otherwise; its ranges shall be the object's declaration lines on each side, whether or not they hold changed lines.
+Basis: Accepted (Q-65). A type can change through an embedded or aliased type declared in another file, so a derived change is anchored to the declaration it affects rather than to changed lines; REQ-CMT-018's changed-line rule stays a rule for the agent's entries.
+
+#### REQ-API-005 — Bounds of derivation
+
+Status: accepted
+Statement: The rvw command shall run one derivation at a time, stop it and its child processes 120 seconds after it starts, write at most 2 GiB of files per side, retain only derived changes, keep at most 5,000 of them, and stop a derivation that is running when a refresh serves a new snapshot (REQ-SES-019) or the session ends.
+Basis: Accepted (Q-65); stopping on a new snapshot alone, accepted in revision 20 (Q-68). A refresh that finds nothing new keeps the same snapshot, so its derivation would give the same result. Measured on this repository: loading two changed packages takes 0.14 s with a warm build cache and 3.8 s with an empty one; a repository with many dependencies and an empty cache takes minutes, so the budget bounds the wait and the view says when it ran out.
+
+#### REQ-API-006 — Packages not derived
+
+Status: accepted
+Statement: If `go` is not on `PATH`, the files of a side's module root holding an eligible package cannot be written (REQ-API-002), a side of an eligible package does not load or type-check, or a limit of REQ-API-005 is reached, then the rvw command shall derive nothing for that package and report it as not derived with the write error, the toolchain's first error or the limit.
+Basis: Accepted (Q-65); the write error, accepted in revision 20 (Q-68). On a case-insensitive volume, two tree paths that differ only in case cannot both be written, and dropping one would type-check a different package. Deriving from one side alone would list every object of the other side as Added or Removed. The toolchain's error names what to fix, such as a module missing from the cache.
 
 ### Performance
 
@@ -811,7 +1036,7 @@ Basis: Provisional value pending the measurement in Q-12.
 
 Status: proposed
 Statement: The rvw command shall read a changed file's patch and contents only when the review UI requests that file, or when a content search (REQ-NAV-007) reads the changed files' contents through `git grep`, and discard them after the response is sent.
-Basis: Proposed. Server memory stays proportional to one request, not to the snapshot. Revision 2 adds the content-search clause to this requirement, which revision 1 accepted (Q-47); that change is proposed.
+Basis: Proposed. Server memory stays proportional to one request, not to the snapshot. Revision 2 adds the content-search clause to this requirement, which revision 1 accepted (Q-47); that change is proposed. Revision 18 adds a third reader, accepted: derivation of interface changes (REQ-API-002) reads the module trees of changed Go packages once per side, after the review UI is served, writes them to a private directory it removes, and keeps only its rows (Q-65).
 
 #### REQ-PERF-004 — Startup proportional to change
 
@@ -850,8 +1075,8 @@ Basis: Proposed (Q-12). Repository content and comment bodies are rendered only 
 #### REQ-AGT-001 — Agent skill
 
 Status: proposed
-Statement: The rvw repository shall provide one agent skill that tells an agent when to request human review, to name the source explicitly, to run `rvw` as a background command with stdout redirected to a file and wait for it to exit, to address every comment in the review result read from that file, treating `human` comments as the human's instructions and `agent` comments as its own findings that the human kept, to treat exit status 3 as a cancelled review, and to treat exit status 4 as the page closed with the saved draft kept.
-Basis: Proposed (Q-05, Q-15). The Claude Code foreground Bash timeout is at most 10 minutes, so a blocking review must run in the background. Revision 2 adds exit status 4 (Q-42).
+Statement: The rvw repository shall provide one agent skill that tells an agent when to request human review, to name the source explicitly, to run `rvw` as a background command with stdout redirected to a file and wait for it to exit, to address every comment in the review result read from that file, treating `human` comments as the human's instructions and `agent` comments as its own findings that the human kept, to treat exit status 3 as a cancelled review, to treat exit status 4 as the page closed with the saved draft kept, and to check a seed with `rvw validate` before starting the review.
+Basis: Proposed (Q-05, Q-15). The Claude Code foreground Bash timeout is at most 10 minutes, so a blocking review must run in the background. Revision 2 adds exit status 4 (Q-42). Revision 15 adds the seed check (Q-62); the repository owner accepted that change on 2026-12-10.
 
 ### Formats
 
@@ -862,7 +1087,8 @@ This section is normative.
 
 `--seed <file>`, `--seed=<file>` and `--seed -` (stdin) are accepted, once. An empty path, a repeated `--seed`, and
 a separated value starting with `-` other than `-` itself (most likely a missing value, as in `--seed --json`) are
-usage errors; `--seed=-x` or `--seed ./-x` names such a file.
+usage errors; `--seed=-x` or `--seed ./-x` names such a file. `rvw validate` takes `--seed` with the same rules and
+requires it; `--json` with `rvw validate` is a usage error (REQ-SES-009).
 
 The [rvw-human-review](../skills/rvw-human-review/SKILL.md) skill documents it for agents:
 
@@ -872,13 +1098,42 @@ The [rvw-human-review](../skills/rvw-human-review/SKILL.md) skill documents it f
   {"target": "file", "path": "a.go", "body": "..."},
   {"target": "line", "path": "a.go", "side": "new", "line": 12, "body": "..."},
   {"target": "range", "path": "a.go", "side": "old", "start": 3, "end": 9, "body": "..."}
-]}
+ ],
+ "steps": [
+  {"title": "The new type", "note": "Everything else builds on it.", "files": ["a.go"]},
+  {"title": "Callers", "files": ["b.go", "c_test.go"]}
+ ],
+ "diagrams": [
+  {"title": "Request flow", "note": "What a request passes through.",
+   "nodes": [
+    {"id": "args", "label": "Parse the command line", "files": ["a.go"]},
+    {"id": "run", "label": "Run the review", "note": "Blocks until the human finishes.", "files": ["b.go", "c_test.go"]},
+    {"id": "human", "label": "The human"}
+   ],
+   "edges": [
+    {"from": "args", "to": "run", "label": "command"},
+    {"from": "run", "to": "human", "change": "added"}
+   ]}
+ ],
+ "interface": [
+  {"name": "rvw validate", "note": "A new subcommand.", "impact": "additive",
+   "new": {"path": "cmd/rvw/args.go", "start": 40, "end": 44}},
+  {"name": "Run(ctx, opts)", "impact": "breaking",
+   "old": {"path": "a.go", "start": 12, "end": 12},
+   "new": {"path": "a.go", "start": 12, "end": 13}}
+ ]}
 ```
 
+`comments`, `steps`, `diagrams` and `interface` are each optional, but a seed holds at least one of them. A step's
+`note`, a diagram's `note`, a node's `note`, `files` and `change`, an edge's `label` and `change`, and an interface
+change's `note` and `impact` are optional; `edges` may be empty; an interface change has `old`, `new` or both.
+
 Unknown fields and trailing data are rejected, as are fields that do not belong to the comment's target: `path` on a
-review comment, `side` or lines on a file comment, `start`/`end` on a line comment and `line` on a range comment. Input over 16 MiB is rejected. A malformed comment and a comment whose
-target is wrong for the snapshot are reported together, each by its position; the seed is validated before any draft
-is loaded, so an invalid seed fails even when it would be ignored. Bodies are UTF-8 and checked against
+review comment, `side` or lines on a file comment, `start`/`end` on a line comment and `line` on a range comment. Input over 16 MiB is rejected. A malformed comment or step and one whose
+target or path is wrong for the snapshot are reported together, each by its position; the seed is validated before any draft
+is loaded, so an invalid seed fails even when it would be ignored. Step paths are the exception: whether they must name a
+changed file depends on whether a draft is restored (REQ-CMT-014), and so does whether a diagram node's paths must
+(REQ-CMT-017) and whether an interface change's ranges must place (REQ-CMT-018). Bodies are UTF-8 and checked against
 REQ-CMT-005. The server normalises CRLF and CR to LF in every body, seeded or submitted, before storing it, so an editor
 saved unchanged never counts as an edit (REQ-CMT-007).
 
@@ -973,8 +1228,8 @@ Counterexample: Exiting 0 on cancel fails.
 
 ### AC-SES-004 — Change notice and refresh
 
-Covers: REQ-SES-010, REQ-SES-013, REQ-SES-014, REQ-SES-015, REQ-DRF-006, REQ-SRC-005
-Expected: For `rvw uncommitted`, editing a tracked file, adding an untracked file, deleting an untracked file or committing shows the notice within 20 seconds; touching a file without changing it, adding an ignored file or staging a file unchanged does not, and no check writes an object. For `rvw last` and `rvw branch`, only a new commit or a moved or deleted base ref shows it. A status request without the visible flag never runs the check; a failing check leaves the status working and is logged once. After a worktree edit that inserts a line above a line comment and changes the line of another, Refresh moves the first down one line, makes the second a file comment with its body and author, lists it on the page, keeps the summary, saves the new draft and deletes the old one; a request naming the old generation is refused with the new one, and a second open page reloads by itself. Refresh with nothing changed keeps the page and the draft. After a refresh, Finish delivers the carried comments with the new snapshot's code. In a partial clone, the last missing blob of a changed file arriving shows the notice without fetching anything, and Refresh then advances the generation with the same trees, and comments keep their paths and quote their own file's lines.
+Covers: REQ-SES-010, REQ-SES-013, REQ-SES-014, REQ-SES-015, REQ-SES-016, REQ-SES-017, REQ-SES-018, REQ-DRF-006, REQ-SRC-005
+Expected: For `rvw uncommitted`, editing a tracked file, adding an untracked file, deleting an untracked file or committing shows the notice within 20 seconds; touching a file without changing it, adding an ignored file or staging a file unchanged does not, and no check writes an object. For `rvw last` and `rvw branch`, only a new commit or a moved or deleted base ref shows it. A status request without the visible flag never runs the check; a failing check leaves the status working and is logged once. After a worktree edit that inserts a line above a line comment and changes the line of another, Refresh moves the first down one line, makes the second a file comment with its body and author, lists it on the page, keeps the summary, saves the new draft and deletes the old one; a request naming the old generation is refused with the new one, and a second open page reloads by itself. Refresh with nothing changed keeps the page and the draft. After a refresh, Finish delivers the carried comments with the new snapshot's code. In a partial clone, the last missing blob of a changed file arriving shows the notice without fetching anything, and Refresh then advances the generation with the same trees, and comments keep their paths and quote their own file's lines. With review steps, a refresh after renaming a stepped file keeps it in its step, one after deleting it drops it, and a step left with no file is not shown. With a diagram, a refresh after renaming a node's file keeps it in its node, and one after deleting a node's only file keeps the node, its label and its edges, with no file. With interface changes, a refresh after inserting a line above one entry's range moves the range down one line and keeps the entry; one after reverting the lines of another entry's `new` range drops that entry and names it on stderr.
 Verification: Go tests in `internal/source`, `internal/review` and `internal/server`; browser tests in `cmd/rvw`.
 Counterexample: Moving a comment by searching for its original text reattaches it to a duplicated line and fails the line check.
 
@@ -998,9 +1253,9 @@ Verification: Planned Go test with expectations written by hand from the fixture
 
 ### AC-CMT-001 — Comment validation, seeding and limits
 
-Covers: REQ-CMT-001, REQ-CMT-002, REQ-CMT-003, REQ-CMT-004, REQ-CMT-005, REQ-CMT-007
-Expected: A whitespace-only body, a line beyond the side's file length, a line outside the hunks of a large file and a range with start not before end are rejected. A valid seed adds `agent` comments that the human can edit and delete. Editing an `agent` comment's body makes its author `human`; saving it unchanged keeps `agent`. An invalid or oversized seed fails before serving. A line comment outside the hunks is accepted and shown with expanded context. A file with a non-UTF-8 path accepts no file or line comment. The 4,097th comment is rejected and the existing 4,096 are unchanged.
-Verification: Planned Go tests plus a browser test for editing.
+Covers: REQ-CMT-001, REQ-CMT-002, REQ-CMT-003, REQ-CMT-004, REQ-CMT-005, REQ-CMT-007, REQ-CMT-017, REQ-CMT-018
+Expected: A whitespace-only body, a line beyond the side's file length, a line outside the hunks of a large file and a range with start not before end are rejected. A valid seed adds `agent` comments that the human can edit and delete. Editing an `agent` comment's body makes its author `human`; saving it unchanged keeps `agent`. An invalid or oversized seed fails before serving. A line comment outside the hunks is accepted and shown with expanded context. A file with a non-UTF-8 path accepts no file or line comment. The 4,097th comment is rejected and the existing 4,096 are unchanged. A seed holding only steps is accepted. A seed is refused with exit 1, each rejected step named by its position, for empty `steps`, a blank title, a title or note over 500 bytes or holding a CR, empty `files`, an unknown path, a renamed file's old path (the message names the new path), a path whose file cannot take a file comment, a file named in two steps, and 501 steps. A seed holding only diagrams is accepted. A seed is refused with exit 1, each rejected element named by its diagram's and its own position, for empty `diagrams`, empty `nodes`, 11 diagrams, 61 nodes, 151 edges, a node ID with a space or over 64 bytes, two nodes with one ID, a blank label, a label over 100 bytes, an edge naming an unknown node, an edge from a node to itself, two edges with the same `from` and `to`, a node naming one file twice, an unknown node path, and a node `change` or edge `change` outside its values, including an edge marked `modified`; a file named by two nodes is accepted. A seed holding only interface changes is accepted. A seed is refused with exit 1, each rejected interface change named by its position, for empty `interface`, 501 entries, a blank name, a name over 200 bytes, two entries with one name, an entry with neither `old` nor `new`, a range of 21 lines, a range with `start` after `end`, an unknown path, an `old` range alone holding a context line, a `new` range alone holding a context line, two ranges holding only context lines, `impact` `additive` without `new`, and an unknown `impact`; an entry whose `old` range loses one line and whose `new` range is unchanged context is accepted.
+Verification: Planned Go tests plus a browser test for editing; the step cases are a table in `internal/review` and one process test.
 
 ### AC-CMT-002 — Comment overview and copy
 
@@ -1027,6 +1282,13 @@ Covers: REQ-CMT-013
 Expected: With two human comments, Delete all asks to delete 2 comments; confirming deletes both in one request, and the draft file holds neither. If another page edited one after this page loaded it, confirming deletes neither, the dialog shows the edited text and says nothing was deleted. With the Agent filter on, only `agent` comments are deleted. A comment the page did not list, such as one another page created, is kept. The summary and viewed marks are unchanged. Delete all is disabled while an editor is open in the dialog and hidden while no comment is shown.
 Verification: Go tests in `internal/review` and `internal/server`; browser test in `cmd/rvw`.
 
+### AC-CMT-006 — Seed validation
+
+Covers: REQ-CMT-015, REQ-CMT-016, REQ-SES-009
+Expected: For each of `last`, `branch` and `uncommitted`, a valid seed exits 0 with empty stdout, and an invalid one exits 1 with the same stderr lines a start with that seed gives, naming each rejected comment, step, diagram element and interface change; neither listens on a port nor opens a browser. A step path, diagram node path or interface change range that names no changed line exits 1 even when a draft exists for the snapshot, and stderr then also says the draft would be restored and the seed's comments ignored. While a review session runs on the same snapshot, validation succeeds and leaves the session, its draft and its lock as they were. No draft file, ledger file or ref is created or changed, and for `uncommitted` the index and worktree are unchanged. An unresolvable source exits 1. `rvw validate` without `--seed`, without a source, or with `--json` exits 2.
+Verification: Process tests in `cmd/rvw`.
+Counterexample: Validating with the restored-draft rules passes a seed whose stale step path a fresh start refuses.
+
 ### AC-SES-003 — Finish acknowledgement
 
 Covers: REQ-SES-011, REQ-SES-007
@@ -1036,7 +1298,7 @@ Verification: Planned process test with a browser.
 ### AC-DRF-001 — Draft survives interruption
 
 Covers: REQ-DRF-001, REQ-DRF-002, REQ-DRF-003, REQ-DRF-005
-Expected: After SIGINT, restarting the same source on the unchanged repository restores all comments, the summary and the viewed marks, and a repeated seed is ignored with a stderr notice. After a further commit, the same command starts an empty draft. `rvw branch`, `rvw branch main` and `rvw branch origin/main` naming the same base commit share one draft. A draft file replaced by invalid JSON, or holding a comment on a line outside the file, is moved aside on the next start: stderr names the moved file, which keeps the old bytes, and the session starts with the seed applied.
+Expected: After SIGINT, restarting the same source on the unchanged repository restores all comments, the summary and the viewed marks, and a repeated seed's comments are ignored with a stderr notice while its review steps are shown; restarting with the same seed after a refresh renamed one stepped file and deleted another restores the draft, keeps the renamed file in its step, names the deleted file's path on stderr and does not exit 1; restarting without `--seed` shows no steps. After a further commit, the same command starts an empty draft. `rvw branch`, `rvw branch main` and `rvw branch origin/main` naming the same base commit share one draft. A draft file replaced by invalid JSON, or holding a comment on a line outside the file, is moved aside on the next start: stderr names the moved file, which keeps the old bytes, and the session starts with the seed applied.
 Verification: Planned process test.
 
 ### AC-RND-001 — Recording rounds in the ledger
@@ -1105,14 +1367,44 @@ Verification: Go tests for detection and the status stream; planned browser test
 ### AC-NAV-003 — Search palette
 
 Covers: REQ-NAV-003, REQ-NAV-006, REQ-NAV-007, REQ-PERF-003
-Expected: ⌘K opens the palette with its input focused, and does nothing in a comment editor; Esc closes it, gives the focus back and leaves an editor behind it open. `util` lists `internal/util.go` before `pkg/test_util.go` before `pkg/util/other.go`; a camelCase query finds its file; a rename is found and highlighted through its old path; equal scores keep tree order; at most 50 rows show; a query matching nothing says so; an empty query lists the first files in tree order; a vendored or generated file opens with its group expanded; with the filter `long` applied, the empty palette lists the full tree order and a file hidden by the filter can be opened through it, and the filter is kept. `docs/a b:c.md` is a files query; `x:0`, `x:007`, `x:-1` and `x:1.5` are files queries; `long.txt:300` and `:12` are line queries. `long.txt:10` selects and centres the line; `long.txt:200` expands it as context; `long.txt:9999` and a large file's line outside its hunks open the file with a notice, also before the line counts arrive; `deleted.txt:3` selects the old side; an unknown path gives a message and Enter goes nowhere; `c` after a reveal comments on that line. `:N` in the shown file keeps context expanded earlier and does not reload the file. `#needle` rows each mark one match, and choosing a row shows its line, also outside hunks and on a deleted file's old side. Search requests wait 200 ms after the last keystroke, are aborted when superseded, and a superseded or late reply is never shown, nor is a reply after close-and-reopen or after switching to a files query; Enter while a reply is pending goes nowhere; short, over-long and files-mode queries send nothing; refused, unavailable, failed and malformed replies are shown inline and the palette stays usable. A search over a 600-line match file says it stopped early, and the rows in the document stay at most the visible rows plus 50. File text and paths with markup render as text. On the server, a search reads the snapshot trees, not the worktree, skips binary, symlink, missing, submodule and over-1 MiB sides and regular files that change only their mode, so a mode-only file never uses up the 500-line cap, folds ASCII case only, replaces invalid UTF-8, never sends a raw path, takes a file slot after validating its text, and its `git` process stops when the client goes away or the session ends.
+Expected: ⌘K opens the palette with its input focused, and does nothing in a comment editor; Esc closes it, gives the focus back and leaves an editor behind it open. `util` lists `internal/util.go` before `pkg/test_util.go` before `pkg/util/other.go`; a camelCase query finds its file; a rename is found and highlighted through its old path; equal scores keep the shown order; at most 50 rows show; a query matching nothing says so; an empty query lists the first files in shown order; a vendored or generated file opens with its group expanded; with the filter `long` applied, the empty palette lists the full tree order and a file hidden by the filter can be opened through it, and the filter is kept. `docs/a b:c.md` is a files query; `x:0`, `x:007`, `x:-1` and `x:1.5` are files queries; `long.txt:300` and `:12` are line queries. `long.txt:10` selects and centres the line; `long.txt:200` expands it as context; `long.txt:9999` and a large file's line outside its hunks open the file with a notice, also before the line counts arrive; `deleted.txt:3` selects the old side; an unknown path gives a message and Enter goes nowhere; `c` after a reveal comments on that line. `:N` in the shown file keeps context expanded earlier and does not reload the file. `#needle` rows each mark one match, and choosing a row shows its line, also outside hunks and on a deleted file's old side. Search requests wait 200 ms after the last keystroke, are aborted when superseded, and a superseded or late reply is never shown, nor is a reply after close-and-reopen or after switching to a files query; Enter while a reply is pending goes nowhere; short, over-long and files-mode queries send nothing; refused, unavailable, failed and malformed replies are shown inline and the palette stays usable. A search over a 600-line match file says it stopped early, and the rows in the document stay at most the visible rows plus 50. File text and paths with markup render as text. On the server, a search reads the snapshot trees, not the worktree, skips binary, symlink, missing, submodule and over-1 MiB sides and regular files that change only their mode, so a mode-only file never uses up the 500-line cap, folds ASCII case only, replaces invalid UTF-8, never sends a raw path, takes a file slot after validating its text, and its `git` process stops when the client goes away or the session ends.
 Verification: Go tests in `internal/source` and `internal/server`; browser tests in `cmd/rvw`.
 
 ### AC-NAV-004 — Viewed marks on rows that hold files
 
 Covers: REQ-NAV-010, REQ-DIFF-007
-Expected: Toggling a directory with one of three files viewed marks all three in one draft write; toggling it again clears all three; the directory shows viewed exactly while all files below it are viewed, also after one is cleared from its own row. Toggling a collapsed vendored row marks its files without expanding it. A directory of 1,000 files is marked by one request.
+Expected: Toggling a directory with one of three files viewed marks all three in one draft write; toggling it again clears all three; the directory shows viewed exactly while all files below it are viewed, also after one is cleared from its own row. Toggling a collapsed vendored row marks its files without expanding it. Toggling a review step row marks the files it shows in one draft write. A directory of 1,000 files is marked by one request.
 Verification: Planned Go test of the draft write and browser test of the tree.
+
+### AC-NAV-005 — Agent order
+
+Covers: REQ-NAV-011, REQ-NAV-012, REQ-NAV-013
+Expected: In a fixture of 9 changed files whose seed steps name 6 (a rename by its new path, a deletion by its old path, a vendored file and a generated Go file), with one generated and one vendored file not named and a title and a note holding markup, the page opens in Agent order labelled as the agent's; the steps show in seed order with their one-line notes, and the markup renders as text; the named vendored file shows in its vendored row under "Other changes", not in its step; once the generated marks arrive, the named generated file is in its generated row, its step shows the rest, and the selected file keeps its place; `j`/`k`, `v`, `]`/`[` into another file, the review strip and the empty palette follow Agent order, also under a filter; a filter matching no file of a step hides that step; switching to the tree shows the tree and survives a refresh's reload, and a new session opens in Agent order; a step titled "Other changes" still carries the agent's mark; without steps the page shows no order switch.
+Verification: Browser test in `cmd/rvw`.
+
+### AC-NAV-006 — Diagrams
+
+Covers: REQ-NAV-014, REQ-NAV-015, REQ-NAV-016, REQ-SES-017
+Expected: With a seed of two diagrams, the first with a cycle, a node with no file, a node naming one file, a node naming three files, and a label, note and edge label holding markup, the page opens on the first diagram, labelled as the agent's, with the Diagrams view chosen, and lists both diagrams in it; the markup renders as text and the page holds no element the seed's markup names; every node and edge is drawn with its label, and the cycle's closing edge is drawn; activating the one-file node shows its file, the three-file node lists its files in shown order and each opens its file, and the no-file node does nothing; the keyboard reaches each diagram, its nodes, and the file last shown; a diagram of 60 nodes and 150 edges draws within one second and scrolls; without diagrams no Diagrams view or diagram list shows.
+Verification: Browser test in `cmd/rvw`; flowchart-text unit tests with `node --test` in `web/test`.
+
+### AC-NAV-007 — Interface changes and diagram marks
+
+Covers: REQ-NAV-017, REQ-NAV-018
+Expected: With a seed of three interface changes, one with a new range alone, one with an old range alone and one with both, the first `additive` and the last `breaking`, the Interface changes tab follows Diagrams and precedes Files, its panel is labelled as the agent's and lists the three names, and activating a name shows and focuses its row; its view reads "1 added, 1 removed, 1 modified", then 3 listed, 1 breaking and 1 additive labelled as the agent's; each row shows its name, status word, quoted lines with `-` and `+` marks and its impact; activating a range's control shows its file at that range; the keyboard reaches the tab, each name, each row and each control. With 500 entries, only the shown rows are in the page and the view opens within one second. A diagram whose nodes are marked added, removed and modified and whose edges are marked added and removed draws each in its style, the removed ones dashed, names each mark in the element's accessible name, and shows a legend of the three node styles and two edge styles; a diagram without marks shows no legend.
+Verification: Browser test in `cmd/rvw`; Go tests for the changed-line rule in `internal/source` and `internal/review`.
+
+### AC-NAV-008 — Sidebar views
+
+Covers: REQ-NAV-020
+Expected: With two diagrams and interface changes, the sidebar shows the tabs Diagrams, Interface changes and Files in that order, Diagrams chosen with its panel alone shown; showing a file chooses Files and shows the filter, order choice and file list; choosing Diagrams shows the diagram shown last; choosing Interface changes shows its view; Esc back to the file chooses Files; with neither diagrams nor interface changes no Diagrams tab shows.
+Verification: Browser test in `cmd/rvw`.
+
+### AC-API-001 — Derived Go interface changes
+
+Covers: REQ-API-001 to REQ-API-006, REQ-SES-019, REQ-NAV-019
+Expected: With a change that adds a parameter to an exported function, removes an exported method, adds an exported type, adds a method to a struct embedded from an unchanged file of the same package, edits only a function body, edits a `_test.go` file and a `main` package, and breaks the new side of a second package so it does not type-check, and a seed listing the edited function as `additive`, the added type as `compatible` and a CLI flag: the view lists the function Modified and breaking with the agent's entry on it marked as disagreeing, the method Removed and breaking, the type Added and additive with the agent's entry on it not marked as disagreeing, the embedding type Modified and additive at its declaration, each not in the agent's list where it is not, the flag as an agent entry, nothing for the body edit, the test file or the `main` package, and names the second package as not derived with the type error; with `go` absent from `PATH`, every package is named as not derived; after a refresh that reverts the parameter edit the function row is gone; no network connection is opened, no temporary directory remains, and the repository's index, worktree, configuration and refs are unchanged.
+Verification: Go tests of the Go extractor over fixture modules, one with a `toolchain` line, a `go.work` and cgo files; a browser test in `cmd/rvw` that also checks the repository's state and the temporary directory after the session.
 
 ### AC-HL-001 — Highlighting
 
@@ -1151,3 +1443,4 @@ Verification: Planned manual run in Claude Code.
 - The word-diff algorithm, within REQ-DIFF-003's cap.
 - Visual design, colours and theme, provided both light and dark system appearances are readable.
 - The review ledger's file format, provided it carries a format version, and the retention commit's message.
+- The pele version, the flowchart text rvw generates for it, and the diagram view's keys and styling, within REQ-NAV-015.

@@ -1,0 +1,158 @@
+package source
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"path"
+	"path/filepath"
+	"strconv"
+	"strings"
+)
+
+// maxTreeListing bounds one recursive ls-tree's output.
+const maxTreeListing = 256 << 20
+
+// ErrTreeLimit is wrapped by Tree.Write's error when the files would exceed its byte limit.
+var ErrTreeLimit = errors.New("files exceed the write limit")
+
+// Tree reads one side of a snapshot: the base tree for SideOld, the head tree for SideNew.
+type Tree struct {
+	repo *Repo
+	id   string
+}
+
+// Tree returns side's tree.
+func (s *Snapshot) Tree(side Side) Tree {
+	if side == SideOld {
+		return Tree{repo: s.repo, id: s.baseTree}
+	}
+	return Tree{repo: s.repo, id: s.headTree}
+}
+
+// Exists reports whether the tree holds a regular file at p, a slash-separated path from the
+// tree's root.
+func (t Tree) Exists(ctx context.Context, p string) (bool, error) {
+	found := false
+	err := t.list(ctx, []string{p}, listNamed, func(e treeEntry) error {
+		found = found || (e.path == p && e.regular())
+		return nil
+	})
+	return found, err
+}
+
+// Write writes the regular files under directory root ("" for the whole tree) into dir, at
+// their paths from the tree's root, with permissions for the current user alone. It writes
+// nothing when they total more than limit bytes, and returns the bytes written; when a write
+// fails, it returns the bytes of all the files it listed, so a caller bounding the total counts
+// whatever part of them reached dir. Symbolic links
+// and submodules are not written: a link could name a file outside dir.
+func (t Tree) Write(ctx context.Context, root, dir string, limit int64) (int64, error) {
+	var pathspecs []string
+	if root != "" {
+		pathspecs = []string{root}
+	}
+	var files []treeEntry
+	var total int64
+	err := t.list(ctx, pathspecs, listBelow, func(e treeEntry) error {
+		if !e.regular() {
+			return nil
+		}
+		if !validTreePath(e.path) {
+			return fmt.Errorf("ls-tree: unsafe path %q", e.path)
+		}
+		total += e.size
+		if total > limit {
+			return fmt.Errorf("%s: %w (%d bytes)", t.id, ErrTreeLimit, limit)
+		}
+		files = append(files, e)
+		return nil
+	})
+	if err != nil {
+		return 0, err
+	}
+	for _, f := range files {
+		if err := t.writeFile(ctx, f, filepath.Join(dir, filepath.FromSlash(f.path))); err != nil {
+			return total, err
+		}
+	}
+	return total, nil
+}
+
+func (t Tree) writeFile(ctx context.Context, f treeEntry, to string) error {
+	if err := os.MkdirAll(filepath.Dir(to), 0o700); err != nil {
+		return err
+	}
+	out, err := os.OpenFile(to, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600) //nolint:gosec // to is under the caller's directory: validTreePath rejects escapes
+	if err != nil {
+		return err
+	}
+	err = t.repo.readBlob(ctx, f.id, func(_ int64, body io.Reader) error {
+		_, copyErr := io.Copy(out, body)
+		return copyErr
+	})
+	return errors.Join(err, out.Close())
+}
+
+// validTreePath reports that p is a relative, clean, slash-separated path naming no parent.
+func validTreePath(p string) bool {
+	return p != "" && !strings.HasPrefix(p, "/") && path.Clean(p) == p && p != ".." && !strings.HasPrefix(p, "../") &&
+		!strings.Contains(p, "\x00")
+}
+
+type treeEntry struct {
+	mode, kind, id, path string
+	size                 int64
+}
+
+func (e treeEntry) regular() bool {
+	return e.kind == "blob" && (e.mode == "100644" || e.mode == "100755")
+}
+
+// listDepth is what list lists of a pathspec naming a directory.
+type listDepth uint8
+
+const (
+	listNamed listDepth = iota // the entry itself
+	listBelow                  // every file below it
+)
+
+// list runs ls-tree -l over pathspecs from the tree's root.
+func (t Tree) list(ctx context.Context, pathspecs []string, depth listDepth, fn func(treeEntry) error) error {
+	args := []string{"ls-tree", "-z", "-l", "--full-tree"}
+	if depth == listBelow {
+		args = append(args, "-r")
+	}
+	args = append(append(args, t.id, "--"), pathspecs...)
+	out, err := t.repo.run.output(ctx, maxTreeListing, nil, args...)
+	if err != nil {
+		return err
+	}
+	// -z -l records: "<mode> SP <type> SP <object> SP+ <size> TAB <path> NUL"; size is "-" for a
+	// tree or submodule.
+	for rest := out; len(rest) > 0; {
+		rec, after, ok := bytes.Cut(rest, []byte{0})
+		if !ok {
+			return fmt.Errorf("ls-tree: unterminated record %q", truncate(rest, 40))
+		}
+		rest = after
+		meta, p, ok := bytes.Cut(rec, []byte{'\t'})
+		fields := strings.Fields(string(meta))
+		if !ok || len(fields) != 4 {
+			return fmt.Errorf("ls-tree: malformed record %q", truncate(rec, 40))
+		}
+		e := treeEntry{mode: fields[0], kind: fields[1], id: fields[2], path: string(p)}
+		if fields[3] != "-" {
+			if e.size, err = strconv.ParseInt(fields[3], 10, 64); err != nil || e.size < 0 {
+				return fmt.Errorf("ls-tree: bad size in %q", truncate(rec, 40))
+			}
+		}
+		if err := fn(e); err != nil {
+			return err
+		}
+	}
+	return nil
+}

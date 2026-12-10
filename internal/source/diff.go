@@ -79,9 +79,12 @@ type SideFacts struct {
 // FileFacts is what rvw knows about one changed file without keeping its content.
 type FileFacts struct {
 	// Hunks are the patch hunks' header numbers in patch order; nil unless Kind is KindText.
-	Hunks    []HunkRange
-	Old, New SideFacts
-	Kind     FileKind
+	Hunks []HunkRange
+	// Removed and Added are the runs of lines the patch removes from the old side and adds to the
+	// new side, in ascending order; nil unless Kind is KindText.
+	Removed, Added []LineRange
+	Old, New       SideFacts
+	Kind           FileKind
 	// Large reports a text file either of whose sides exceeds LargeBytes or LargeLines. Only a
 	// KindText file can be large.
 	Large bool
@@ -102,17 +105,25 @@ type FileDiff struct {
 // Facts reads changed file i's facts: one patch run, plus a line count of each present side no
 // larger than LargeBytes. It retains nothing.
 func (s *Snapshot) Facts(ctx context.Context, i int) (FileFacts, error) {
-	d, err := s.read(ctx, i, false)
+	d, err := s.read(ctx, i, factsOnly)
 	return d.Facts, err
 }
 
 // Diff reads changed file i: its facts, its hunks and, unless large, both sides' content.
 func (s *Snapshot) Diff(ctx context.Context, i int) (FileDiff, error) {
-	return s.read(ctx, i, true)
+	return s.read(ctx, i, withContent)
 }
 
-// read is Diff, keeping the hunk lines and side content only when keep is set.
-func (s *Snapshot) read(ctx context.Context, i int, keep bool) (FileDiff, error) {
+// readContent is what read keeps beside a file's facts.
+type readContent uint8
+
+const (
+	factsOnly readContent = iota
+	withContent
+)
+
+// read is Diff, keeping the hunk lines and side content only withContent.
+func (s *Snapshot) read(ctx context.Context, i int, content readContent) (FileDiff, error) {
 	if i < 0 || i >= s.FileCount() {
 		return FileDiff{}, fmt.Errorf("file index %d out of range", i)
 	}
@@ -175,17 +186,59 @@ func (s *Snapshot) read(ctx context.Context, i int, keep bool) (FileDiff, error)
 	}
 	d.Facts.Kind = KindText
 	d.record = s.records[i]
-	d.Facts.Hunks = make([]HunkRange, len(hunks))
-	for k, h := range hunks {
-		d.Facts.Hunks[k] = h.HunkRange
-	}
-	if keep {
+	d.Facts = d.Facts.withHunks(hunks)
+	if content == withContent {
 		d.Hunks = hunks
 		if !d.Facts.Large {
 			d.Old, d.New = oldData, newData
 		}
 	}
 	return d, nil
+}
+
+// withHunks returns f with hunks' header numbers and their removed and added line runs.
+func (f FileFacts) withHunks(hunks []Hunk) FileFacts {
+	f.Hunks = make([]HunkRange, len(hunks))
+	f.Removed, f.Added = []LineRange{}, []LineRange{}
+	for k, h := range hunks {
+		f.Hunks[k] = h.HunkRange
+		for _, l := range h.Lines {
+			switch l.Op {
+			case OpDelete:
+				f.Removed = extendRun(f.Removed, l.Old)
+			case OpAdd:
+				f.Added = extendRun(f.Added, l.New)
+			case OpContext:
+			}
+		}
+	}
+	return f
+}
+
+func extendRun(runs []LineRange, line int) []LineRange {
+	if n := len(runs); n > 0 && runs[n-1].End == line-1 {
+		runs[n-1].End = line
+		return runs
+	}
+	return append(runs, LineRange{Start: line, End: line})
+}
+
+// ChangedLines returns how many lines of r on side the patch removes (SideOld) or adds (SideNew).
+func (f FileFacts) ChangedLines(side Side, r LineRange) int {
+	runs := f.Added
+	if side == SideOld {
+		runs = f.Removed
+	}
+	n := 0
+	for _, run := range runs {
+		if run.Start > r.End {
+			break
+		}
+		if lo, hi := max(run.Start, r.Start), min(run.End, r.End); lo <= hi {
+			n += hi - lo + 1
+		}
+	}
+	return n
 }
 
 // side reads a blob unless it exceeds LargeBytes; data is nil when the side is absent or large.
@@ -255,7 +308,7 @@ func (s *Snapshot) patch(ctx context.Context, i int) ([][]byte, error) {
 func (s *Snapshot) numstatBinary(ctx context.Context, i int) (bool, error) {
 	var count LineCount
 	n := 0
-	err := s.numStat(ctx, []int{i}, false, func(_ int, c LineCount) { count, n = c, n+1 })
+	err := s.numStat(ctx, []int{i}, countWhitespace, func(_ int, c LineCount) { count, n = c, n+1 })
 	if err != nil {
 		return false, err
 	}
@@ -341,7 +394,7 @@ func parsePatch(section []byte) (binary bool, hunks []Hunk, err error) {
 	return binary, hunks, nil
 }
 
-func scanLF(data []byte, atEOF bool) (advance int, token []byte, err error) {
+func scanLF(data []byte, atEOF bool) (advance int, token []byte, err error) { //nolint:revive // flag-parameter: bufio.SplitFunc fixes this signature.
 	if k := bytes.IndexByte(data, '\n'); k >= 0 {
 		return k + 1, data[:k], nil
 	}
@@ -405,13 +458,13 @@ type LineRange struct{ Start, End int }
 // memory is bounded by the ranges' total length whatever the blob holds; with no ranges it reads
 // no blob. It returns an error and no lines when i is out of range, the side has no content, a
 // range is invalid, or reading the blob fails.
-func (s *Snapshot) Lines(ctx context.Context, i int, newSide bool, ranges []LineRange, keep int) ([][]SideLine, error) {
+func (s *Snapshot) Lines(ctx context.Context, i int, side Side, ranges []LineRange, keep int) ([][]SideLine, error) {
 	if i < 0 || i >= s.FileCount() {
 		return nil, fmt.Errorf("file index %d out of range", i)
 	}
 	f := s.File(i)
 	id := f.OldBlob
-	if newSide {
+	if side == SideNew {
 		id = f.NewBlob
 	}
 	if id == "" || f.Submodule() {
@@ -521,12 +574,21 @@ func (s *Snapshot) NumStat(ctx context.Context, yield func(i int, c LineCount)) 
 	if len(present) == 0 {
 		return nil
 	}
-	return s.numStat(ctx, present, false, yield)
+	return s.numStat(ctx, present, countWhitespace, yield)
 }
 
 // maxNumStatOutput bounds one numstat command's output: two counts, the record's paths and a
 // delimiter per file, so never more than the listing it was fed.
 const maxNumStatOutput = maxRawOutput
+
+// whitespace is how numStat counts lines whose only changes are whitespace.
+type whitespace uint8
+
+const (
+	countWhitespace whitespace = iota
+	// ignoreWhitespace counts with -w, so a whitespace-only change changes no line.
+	ignoreWhitespace
+)
 
 // numStat runs one numstat command over the records of files, which are in list order, and
 // yields each file's count as it arrives. Each record is followed by a lone NUL, which makes
@@ -535,9 +597,9 @@ const maxNumStatOutput = maxRawOutput
 // diff-pairs prints one record per input record in input order, except that with ignoreSpace it
 // prints none for a whitespace-only pair; each is checked against the file it is taken for before
 // it is yielded.
-func (s *Snapshot) numStat(ctx context.Context, files []int, ignoreSpace bool, yield func(i int, c LineCount)) error {
+func (s *Snapshot) numStat(ctx context.Context, files []int, space whitespace, yield func(i int, c LineCount)) error {
 	format := []string{"--numstat"}
-	if ignoreSpace {
+	if space == ignoreWhitespace {
 		format = []string{"-w", "--numstat"}
 	}
 	in := make([]io.Reader, 0, 2*len(files))
@@ -551,7 +613,7 @@ func (s *Snapshot) numStat(ctx context.Context, files []int, ignoreSpace bool, y
 			}
 			// With -w, git prints no record for a pair whose only changes are whitespace: the
 			// batch is its delimiter alone, and the pair changes no line.
-			if ignoreSpace {
+			if space == ignoreWhitespace {
 				if b, err := out.Peek(1); err == nil && b[0] == 0 {
 					if _, err := out.ReadByte(); err != nil {
 						return err
@@ -715,7 +777,7 @@ func (h HunkRange) First() (oldLine, newLine int) {
 // or a gap, so the file view can show it: it is the rule for which lines a comment may target.
 // A range may span a hunk and the context beside it. A large file has no gaps, so only its hunk
 // lines are showable. An invalid r reports false.
-func (f FileFacts) Showable(newSide bool, r LineRange) bool {
+func (f FileFacts) Showable(side Side, r LineRange) bool {
 	if f.Kind != KindText || r.Start < 1 || r.End < r.Start {
 		return false
 	}
@@ -731,13 +793,13 @@ func (f FileFacts) Showable(newSide bool, r LineRange) bool {
 	gaps := f.Gaps()
 	for k, h := range f.Hunks {
 		if gaps != nil {
-			if g := gaps[k]; g != (Gap{}) && cover(gapStart(g, newSide), g.To-g.From+1) {
+			if g := gaps[k]; g != (Gap{}) && cover(gapStart(g, side), g.To-g.From+1) {
 				return true
 			}
 		}
 		o, n := h.First()
 		first, count := o, h.OldCount
-		if newSide {
+		if side == SideNew {
 			first, count = n, h.NewCount
 		}
 		if cover(first, count) {
@@ -745,15 +807,15 @@ func (f FileFacts) Showable(newSide bool, r LineRange) bool {
 		}
 	}
 	if gaps != nil {
-		if g := gaps[len(f.Hunks)]; g != (Gap{}) && cover(gapStart(g, newSide), g.To-g.From+1) {
+		if g := gaps[len(f.Hunks)]; g != (Gap{}) && cover(gapStart(g, side), g.To-g.From+1) {
 			return true
 		}
 	}
 	return false
 }
 
-func gapStart(g Gap, newSide bool) int {
-	if newSide {
+func gapStart(g Gap, side Side) int {
+	if side == SideNew {
 		return g.From
 	}
 	return g.OldFrom

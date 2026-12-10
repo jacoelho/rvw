@@ -163,7 +163,11 @@ func (s *Server) putViewed(w http.ResponseWriter, r *http.Request, g *generation
 		http.Error(w, fmt.Sprintf("give 1 to %d file indexes", g.snap.FileCount()), http.StatusBadRequest)
 		return
 	}
-	if err := s.cfg.Session.SetViewed(req.Files, req.Viewed); err != nil {
+	setViewed := s.cfg.Session.ClearViewed
+	if req.Viewed {
+		setViewed = s.cfg.Session.MarkViewed
+	}
+	if err := setViewed(req.Files); err != nil {
 		s.fail(w, r, err)
 		return
 	}

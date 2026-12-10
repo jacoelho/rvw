@@ -1,4 +1,4 @@
-// The review strip: every changed file as one cell in tree order, so the human sees at a glance
+// The review strip: every changed file as one cell in shown order, so the human sees at a glance
 // how much is left before the review goes back to the agent, and where. It draws on one canvas of
 // fixed width, so its cost is bounded by its pixels, not by the number of files; when files
 // outnumber pixel columns, a column shows the last file drawn into it and the shown file always
@@ -19,7 +19,7 @@ export class ReviewStrip {
 
   constructor(
     private readonly state: State,
-    /** Every file index in tree order. */
+    /** Every file index in shown order. */
     private readonly order: () => readonly number[],
     private readonly onSelect: (i: number) => void,
   ) {

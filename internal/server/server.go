@@ -16,6 +16,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/jacoelho/rvw/internal/iface"
 	"github.com/jacoelho/rvw/internal/review"
 	"github.com/jacoelho/rvw/internal/round"
 	"github.com/jacoelho/rvw/internal/source"
@@ -68,9 +69,12 @@ const (
 // result to the agent; it is called at most once, after the session has ended and before the finish
 // request is answered.
 type Config struct {
-	Assets  fs.FS
-	Session *review.Session
-	Deliver func(review.Result) error
+	Assets fs.FS
+	// Extractors derives the interface changes of the files of each language (REQ-API-001);
+	// a language without one derives nothing.
+	Extractors iface.Extractors
+	Session    *review.Session
+	Deliver    func(review.Result) error
 	// Refresh moves Session to a new snapshot of the same source (REQ-SES-013) and releases what
 	// it replaced before returning; the server reads Snapshot, Unchanged and Moved. Nil refuses refreshes.
 	Refresh func(context.Context) (review.Refreshed, error)
@@ -101,7 +105,9 @@ type Server struct {
 	log      *slog.Logger // cfg.Log, or a discarding logger
 	presence *presence
 	facts    *factRuns
-	cfg      Config
+	// deriveSlot holds the one derivation running (REQ-API-005).
+	deriveSlot chan struct{}
+	cfg        Config
 	// refreshMu orders refreshes against the requests bound to a generation: they hold it shared,
 	// a refresh exclusively, so no bound request sees two snapshots (Q-57).
 	refreshMu sync.RWMutex
@@ -136,12 +142,12 @@ func New(cfg Config) *Server {
 		check = defaultCheckInterval
 	}
 	s := &Server{
-		cfg: cfg, log: logger, facts: &factRuns{},
+		cfg: cfg, log: logger, facts: &factRuns{}, deriveSlot: make(chan struct{}, 1),
 		ended: make(chan Outcome, 1),
 		slots: make(chan struct{}, fileSlots), presence: newPresence(grace),
 		statusInterval: min(maxStatusInterval, grace/2), checkInterval: check,
 	}
-	s.gen.Store(&generation{id: 1, snap: snap, prior: round.NewPrior(snap, cfg.Ledger), facts: newContentFacts(snap)})
+	s.gen.Store(&generation{id: 1, snap: snap, prior: round.NewPrior(snap, cfg.Ledger), reads: s.newReads(snap)})
 	return s
 }
 
@@ -162,8 +168,7 @@ func (s *Server) Run(ctx context.Context, ln net.Listener) (Outcome, error) {
 	// The content reads end before Run returns, so no git process outlives the session.
 	s.facts.begin(ctx)
 	defer s.facts.end()
-	g := s.gen.Load()
-	g.stopFacts = s.facts.start(g.facts, g.snap) //nolint:contextcheck // factRuns holds Run's context from begin.
+	s.startReads(s.gen.Load()) //nolint:contextcheck // factRuns holds Run's context from begin.
 
 	serveErr := make(chan error, 1)
 	go func() { serveErr <- srv.Serve(ln) }()
@@ -271,6 +276,9 @@ func (s *Server) handler(addr string) http.Handler {
 	api.HandleFunc("GET /api/file", s.bound(s.getFile))
 	api.HandleFunc("GET /api/file/context", s.bound(s.getContext))
 	api.HandleFunc("GET /api/quotes", s.bound(draftOnly(s.getQuotes)))
+	api.HandleFunc("GET /api/interface/quotes", s.bound(draftOnly(s.getInterfaceQuotes)))
+	api.HandleFunc("GET /api/interface/derived", s.bound(s.getDerived))
+	api.HandleFunc("GET /api/interface/derived/quotes", s.bound(s.getDerivedQuotes))
 	api.HandleFunc("GET /api/search", s.bound(s.getSearch))
 	api.HandleFunc("PUT /api/comments/{id}", s.bound(draftOnly(s.putComment)))
 	api.HandleFunc("DELETE /api/comments/{id}", s.bound(draftOnly(s.deleteComment)))
@@ -488,12 +496,19 @@ func (c *contentFacts) publish(fc fileCount) {
 	c.counts = append(c.counts, fc)
 }
 
-// since returns the counts after cursor from, and the whitespace-only marks unless wsKnown says
-// the client holds them. The generated marks belong to the stream's start: they and genDone are
+type wsMarks uint8
+
+const (
+	wsMarksWanted wsMarks = iota
+	wsMarksHeld
+)
+
+// since returns the counts after cursor from, and the whitespace-only marks unless the client
+// holds them. The generated marks belong to the stream's start: they and genDone are
 // returned only for from 0. Every count is published after the marks, so a
 // client whose cursor moved past 0 already holds them, and one at 0 never sees genDone without
 // them. One lock makes each view a consistent snapshot.
-func (c *contentFacts) since(from int, wsKnown bool) factsView {
+func (c *contentFacts) since(from int, marks wsMarks) factsView {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	from = min(max(from, 0), len(c.counts))
@@ -504,7 +519,7 @@ func (c *contentFacts) since(from int, wsKnown bool) factsView {
 	if from == 0 {
 		v.generated, v.genDone, v.genErr = c.generated, c.genDone, c.genErr
 	}
-	if !wsKnown {
+	if marks == wsMarksWanted {
 		v.ws, v.wsDone, v.wsErr = c.ws, c.wsDone, c.wsErr
 	}
 	return v

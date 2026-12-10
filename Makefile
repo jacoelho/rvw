@@ -5,9 +5,9 @@ GOLANGCI_LINT_VERSION := v2.15.0
 RVW := $(BIN)/rvw
 export GOBIN := $(BIN)
 
-.PHONY: check fmt-check lint test test-race vet build dependencies web web-check
+.PHONY: check fmt-check lint test test-race vet build dependencies web web-check web-test
 
-check: fmt-check dependencies web-check lint test test-race vet build
+check: fmt-check dependencies web-check lint web-test test test-race vet build
 
 fmt-check:
 	@test -z "$$(gofmt -l $(GO_FILES))" || { \
@@ -35,6 +35,9 @@ vet:
 dependencies:
 	$(GO) mod verify
 	$(GO) list -m -mod=readonly all >/dev/null
+
+web-test: web/node_modules
+	cd web && npm test
 
 # web/dist is committed and embedded so `go install` needs no Node.
 web: web/node_modules

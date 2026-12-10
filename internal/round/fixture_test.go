@@ -141,7 +141,7 @@ var quiet = slog.New(slog.DiscardHandler)
 // uncommitted resolves the worktree's uncommitted changes.
 func (r *repo) uncommitted(sr *source.Repo) *source.Snapshot {
 	r.t.Helper()
-	snap, err := sr.Resolve(r.t.Context(), source.Uncommitted(), quiet)
+	snap, err := sr.Resolve(r.t.Context(), quiet, source.Uncommitted())
 	if err != nil {
 		r.t.Fatalf("Resolve uncommitted in %s: %v", r.dir, err)
 	}

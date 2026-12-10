@@ -20,6 +20,8 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/jacoelho/rvw/internal/iface"
+	"github.com/jacoelho/rvw/internal/language/go/interfaces"
 	"github.com/jacoelho/rvw/internal/review"
 	"github.com/jacoelho/rvw/internal/round"
 	"github.com/jacoelho/rvw/internal/server"
@@ -64,7 +66,7 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		}
 		return exitUsage
 	}
-	if cmd.help {
+	if cmd.mode == modeHelp {
 		if _, werr := io.WriteString(stderr, usage); werr != nil {
 			msg.Error("write usage help", "err", werr)
 			return exitFailure
@@ -109,7 +111,7 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 				if o == server.DeliveryFailed {
 					cause = "a second signal ended the session before the review result was delivered"
 				}
-				if c := l.report(o, cause, msg); c != exitInterrupted {
+				if c := l.report(msg, o, cause); c != exitInterrupted {
 					code = c
 				}
 			}
@@ -123,7 +125,12 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		return signalCode(received)
 	}
 
-	code := session(ctx, cmd, stdin, stdout, msg, &current)
+	var code int
+	if cmd.mode == modeValidate {
+		code = validate(ctx, msg, cmd, stdin)
+	} else {
+		code = session(ctx, msg, cmd, stdin, stdout, &current)
+	}
 	if code == exitInterrupted {
 		return signalExit()
 	}
@@ -149,55 +156,107 @@ type live struct {
 	code int
 }
 
-func (l *live) report(o server.Outcome, cause string, msg *slog.Logger) int {
+func (l *live) report(msg *slog.Logger, o server.Outcome, cause string) int {
 	l.once.Do(func() {
 		if cause != "" {
 			msg.Error(cause)
 		}
-		l.code = exitFor(o, l.sess.DraftPath(), msg)
+		l.code = exitFor(msg, o, l.sess.DraftPath())
 	})
 	return l.code
 }
 
-func session(ctx context.Context, cmd command, stdin io.Reader, stdout io.Writer, msg *slog.Logger, current *atomic.Pointer[live]) int {
-	// fail ends a startup step. A signal that cut the step short is reported as the signal, not
-	// as the step's failure.
-	fail := func(err error) int {
-		msg.Error("cannot start the review", "err", err)
-		if ctx.Err() != nil {
-			return exitInterrupted
-		}
-		return exitFailure
-	}
+// resolved is what a review and a seed check both start from: the repository, the source the
+// command line names, its snapshot and the seed.
+type resolved struct {
+	repo *source.Repo
+	src  source.Source
+	snap *source.Snapshot
+	seed review.Seed
+}
+
+// resolve opens the repository, resolves the command line's source and reads the seed. On
+// failure it closes what it opened; otherwise the caller closes the repository with closeRepo.
+func resolve(ctx context.Context, msg *slog.Logger, cmd command, stdin io.Reader) (_ resolved, err error) {
 	wd, err := os.Getwd()
 	if err != nil {
-		return fail(err)
+		return resolved{}, err
 	}
 	repo, err := source.Open(ctx, wd)
 	if err != nil {
-		return fail(err)
+		return resolved{}, err
 	}
 	defer func() {
-		if closeErr := repo.Close(); closeErr != nil {
-			msg.Warn("close repository", "err", closeErr)
+		if err != nil {
+			closeRepo(msg, repo)
 		}
 	}()
 	src, err := resolveRequest(ctx, repo, cmd.request)
 	if err != nil {
-		return fail(err)
+		return resolved{}, err
 	}
-	snap, err := repo.Resolve(ctx, src, msg)
+	snap, err := repo.Resolve(ctx, msg, src)
 	if err != nil {
-		return fail(err)
+		return resolved{}, err
 	}
-	msg.LogAttrs(ctx, slog.LevelInfo, "reviewing", review.SourceAttrs(snap)...)
-
+	action := "reviewing"
+	if cmd.mode == modeValidate {
+		action = "validating the seed against"
+	}
+	msg.LogAttrs(ctx, slog.LevelInfo, action, review.SourceAttrs(snap)...)
 	var seed review.Seed
 	if cmd.seedPath != "" {
 		if seed, err = readSeed(cmd.seedPath, stdin); err != nil {
-			return fail(err)
+			return resolved{}, err
 		}
 	}
+	return resolved{repo: repo, src: src, snap: snap, seed: seed}, nil
+}
+
+func closeRepo(msg *slog.Logger, repo *source.Repo) {
+	if err := repo.Close(); err != nil {
+		msg.Warn("close repository", "err", err)
+	}
+}
+
+// failed reports a step that ended rvw before it served or checked anything. A signal that cut
+// the step short is reported as the signal, not as the step's failure.
+func failed(ctx context.Context, msg *slog.Logger, what string, err error) int {
+	msg.Error(what, "err", err)
+	if ctx.Err() != nil {
+		return exitInterrupted
+	}
+	return exitFailure
+}
+
+// validate checks the seed against the source and exits without a review (REQ-CMT-015).
+func validate(ctx context.Context, msg *slog.Logger, cmd command, stdin io.Reader) int {
+	const failure = "cannot validate the seed"
+	r, err := resolve(ctx, msg, cmd, stdin)
+	if err != nil {
+		return failed(ctx, msg, failure, err)
+	}
+	defer closeRepo(msg, r.repo)
+	if err := review.ValidateSeed(ctx, r.snap, r.seed); err != nil {
+		return failed(ctx, msg, failure, err)
+	}
+	msg.Info("the seed is valid")
+	noteDraft(msg, r.snap)
+	return exitOK
+}
+
+func session(ctx context.Context, msg *slog.Logger, cmd command, stdin io.Reader, stdout io.Writer, current *atomic.Pointer[live]) int {
+	fail := func(err error) int { return failed(ctx, msg, "cannot start the review", err) }
+	extractors, err := iface.NewExtractors(interfaces.Extractor{})
+	if err != nil {
+		return fail(err)
+	}
+	r, err := resolve(ctx, msg, cmd, stdin)
+	if err != nil {
+		return fail(err)
+	}
+	defer closeRepo(msg, r.repo)
+	repo, src, snap, seed := r.repo, r.src, r.snap, r.seed
 
 	dir, err := review.DraftDir()
 	if err != nil {
@@ -211,7 +270,7 @@ func session(ctx context.Context, cmd command, stdin io.Reader, stdout io.Writer
 	if err != nil {
 		return fail(err)
 	}
-	ledgerStore, ledger := openLedger(snap, msg)
+	ledgerStore, ledger := openLedger(msg, snap)
 	prior := round.NewPrior(snap, ledger)
 	// The session owns the store from here, failed or not; main only records the URL in it below,
 	// before serving.
@@ -230,8 +289,14 @@ func session(ctx context.Context, cmd command, stdin io.Reader, stdout io.Writer
 		msg.Warn("the saved draft could not be restored and was moved aside", "path", path, "reason", reason)
 	} else if opening.Resumed() {
 		msg.Info("resuming the saved draft", "path", sess.DraftPath())
-		if cmd.seedPath != "" {
-			msg.Info("the seed was ignored because a draft exists")
+		if seed.Len() > 0 {
+			msg.Info("the seed's comments were ignored because a draft exists")
+		}
+		if dropped := opening.DroppedSeedPaths(); len(dropped) > 0 {
+			msg.Warn("review step and diagram node paths that name no changed file were dropped", "paths", dropped)
+		}
+		if dropped := opening.DroppedInterfaceChanges(); len(dropped) > 0 {
+			msg.Warn("interface changes whose ranges no longer hold changed lines were dropped", "names", dropped)
 		}
 	}
 
@@ -248,13 +313,14 @@ func session(ctx context.Context, cmd command, stdin io.Reader, stdout io.Writer
 	drafts := &drafts{repo: repo, sess: sess, src: src, dir: dir, url: url, msg: msg}
 	srv := server.New(server.Config{
 		Session: sess, Ledger: ledger, Token: token, Assets: web.Assets(), Log: msg,
-		Deliver: func(r review.Result) error { return deliver(stdout, r, cmd.json) },
-		Refresh: drafts.refresh,
+		Deliver:    func(r review.Result) error { return deliver(stdout, r, cmd.format) },
+		Refresh:    drafts.refresh,
+		Extractors: extractors,
 	})
 	l := &live{srv: srv, sess: sess}
 	current.Store(l)
 	msg.Info("review at", "url", url)
-	stopOpener := startOpener(ctx, url, msg)
+	stopOpener := startOpener(ctx, msg, url)
 	outcome, err := srv.Run(ctx, ln)
 	stopOpener()
 	if err != nil {
@@ -272,7 +338,7 @@ func session(ctx context.Context, cmd command, stdin io.Reader, stdout io.Writer
 			msg.Warn("record the review round", "err", recErr)
 		}
 	}
-	return l.report(outcome, "", msg)
+	return l.report(msg, outcome, "")
 }
 
 // drafts refreshes the session: it resolves the source again and opens the store of a new draft
@@ -289,7 +355,7 @@ type drafts struct {
 // refresh resolves the session's source again and moves the session to it. On failure the
 // session is unchanged and what refresh opened is closed.
 func (d *drafts) refresh(ctx context.Context) (review.Refreshed, error) {
-	snap, err := d.repo.Resolve(ctx, d.src, d.msg)
+	snap, err := d.repo.Resolve(ctx, d.msg, d.src)
 	if err != nil {
 		return review.Refreshed{}, err
 	}
@@ -314,6 +380,9 @@ func (d *drafts) refresh(ctx context.Context) (review.Refreshed, error) {
 	}
 	if res.MovedAside != "" {
 		d.msg.Warn("a draft saved for the new snapshot was moved aside", "path", res.MovedAside)
+	}
+	if len(res.DroppedInterface) > 0 {
+		d.msg.Warn("interface changes whose ranges no longer hold changed lines were dropped", "names", res.DroppedInterface)
 	}
 	if res.OldDraftErr != nil {
 		d.msg.Warn("release the replaced draft", "err", res.OldDraftErr)
@@ -341,7 +410,7 @@ func newLogger(stderr io.Writer) *slog.Logger {
 // openLedger opens and loads the worktree's review ledger. Every failure is reported and leaves the
 // session without history (REQ-RND-006): the zero Ledger, and a nil store when there is none to
 // record into.
-func openLedger(snap *source.Snapshot, msg *slog.Logger) (*round.Store, round.Ledger) {
+func openLedger(msg *slog.Logger, snap *source.Snapshot) (*round.Store, round.Ledger) {
 	dir, err := round.LedgerDir()
 	if err != nil {
 		msg.Warn("find the review ledger", "err", err)
@@ -362,10 +431,28 @@ func openLedger(snap *source.Snapshot, msg *slog.Logger) (*round.Store, round.Le
 	return store, l
 }
 
+// noteDraft says on stderr when a review of snap would restore a saved draft, which ignores the
+// seed's comments (REQ-CMT-016). It neither locks nor reads the draft.
+func noteDraft(msg *slog.Logger, snap *source.Snapshot) {
+	dir, err := review.DraftDir()
+	if err != nil {
+		msg.Warn("look for a saved draft", "err", err)
+		return
+	}
+	path, exists, err := review.DraftExists(dir, review.DraftKey(snap))
+	if err != nil {
+		msg.Warn("look for a saved draft", "err", err)
+		return
+	}
+	if exists {
+		msg.Info("a saved draft exists: a review would restore it, ignore the seed's comments and drop step and diagram node paths that name no changed file and interface changes whose ranges hold no changed line", "path", path)
+	}
+}
+
 // resolveRequest turns the command line's request into a source. An omitted base ref is
 // origin/HEAD's target; the repository says what that is.
 func resolveRequest(ctx context.Context, repo *source.Repo, req request) (source.Source, error) {
-	if !req.originHead {
+	if req.kind == requestExact {
 		return req.exact, nil
 	}
 	ref, err := repo.OriginHead(ctx)
@@ -375,11 +462,11 @@ func resolveRequest(ctx context.Context, repo *source.Repo, req request) (source
 	if err != nil {
 		return source.Source{}, err
 	}
-	return source.Branch(ref, req.uncommitted)
+	return source.Branch(ref, req.head)
 }
 
 // exitFor reports a session's outcome on stderr and returns rvw's exit status for it.
-func exitFor(outcome server.Outcome, draft string, msg *slog.Logger) int {
+func exitFor(msg *slog.Logger, outcome server.Outcome, draft string) int {
 	switch outcome {
 	case server.Finished:
 		return exitOK
@@ -418,9 +505,9 @@ func readSeed(path string, stdin io.Reader) (seed review.Seed, err error) {
 }
 
 // deliver writes the whole result to stdout. A short or failed write is a delivery failure.
-func deliver(stdout io.Writer, r review.Result, asJSON bool) error {
+func deliver(stdout io.Writer, r review.Result, f format) error {
 	var data []byte
-	if asJSON {
+	if f == formatJSON {
 		var err error
 		if data, err = review.RenderJSON(r); err != nil {
 			return err
@@ -449,12 +536,12 @@ func deliver(stdout io.Writer, r review.Result, asJSON bool) error {
 
 // startOpener opens url in the background. The returned stop cancels the open command if it is
 // still running and waits for it, so no open process outlives the session.
-func startOpener(ctx context.Context, url string, msg *slog.Logger) (stop func()) {
+func startOpener(ctx context.Context, msg *slog.Logger, url string) (stop func()) {
 	ctx, cancel := context.WithCancel(ctx)
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
-		openBrowser(ctx, url, msg)
+		openBrowser(ctx, msg, url)
 	}()
 	return func() {
 		cancel()
@@ -463,7 +550,7 @@ func startOpener(ctx context.Context, url string, msg *slog.Logger) (stop func()
 }
 
 // openBrowser asks macOS to open url. Failure is reported and the session keeps serving.
-func openBrowser(ctx context.Context, url string, msg *slog.Logger) {
+func openBrowser(ctx context.Context, msg *slog.Logger, url string) {
 	ctx, cancel := context.WithTimeout(ctx, openTimeout)
 	defer cancel()
 	// G204: the executable is fixed and url is the session URL rvw built.

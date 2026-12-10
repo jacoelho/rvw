@@ -10,6 +10,7 @@ import (
 	"strings"
 	"unicode/utf8"
 
+	"github.com/jacoelho/rvw/internal/iface"
 	"github.com/jacoelho/rvw/internal/source"
 )
 
@@ -88,46 +89,137 @@ func (s *Session) Quotes(ctx context.Context, ids []string) (map[string]Quote, e
 	return out, nil
 }
 
-// quote reads the quote of each comment: out[k] is cs[k]'s. Each file side is read once, whatever
-// the number of comments on it.
+// quote reads the quote of each comment: out[k] is cs[k]'s, empty for a review or file comment.
 func (v *view) quote(ctx context.Context, cs []Comment) ([]Quote, error) {
+	var spans []quoteSpan
+	var of []int // of[j] is the comment spans[j] quotes
+	for k, c := range cs {
+		if kind := c.Target.Kind(); kind == TargetLine || kind == TargetRange {
+			spans = append(spans, targetSpan(c.File, c.Target))
+			of = append(of, k)
+		}
+	}
+	quotes, err := quoteSpans(ctx, v.snap, spans)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]Quote, len(cs))
+	for j, k := range of {
+		out[k] = quotes[j]
+	}
+	return out, nil
+}
+
+// quoteSpan is lines start to end on one side of changed file file.
+type quoteSpan struct {
+	side       Side
+	file       int
+	start, end int
+}
+
+// targetSpan is the span of t, a line or range target of changed file file.
+func targetSpan(file int, t Target) quoteSpan {
+	start, end := t.Lines()
+	return quoteSpan{side: t.side, file: file, start: start, end: end}
+}
+
+// quoteSpans reads the quote of each span: out[k] is spans[k]'s. Each file side is read once,
+// whatever the number of spans on it.
+func quoteSpans(ctx context.Context, snap *source.Snapshot, spans []quoteSpan) ([]Quote, error) {
 	type sideKey struct {
 		side Side
 		file int
 	}
 	type quoteGroup struct {
-		comments []int // indexes into cs
-		ranges   []source.LineRange
-		key      sideKey
+		spans  []int
+		ranges []source.LineRange
+		key    sideKey
 	}
-	out := make([]Quote, len(cs))
+	out := make([]Quote, len(spans))
 	var groups []*quoteGroup
 	byKey := map[sideKey]*quoteGroup{}
-	for k, c := range cs {
-		if kind := c.Target.Kind(); kind != TargetLine && kind != TargetRange {
-			continue
-		}
-		key := sideKey{file: c.File, side: c.Target.side}
+	for k, s := range spans {
+		key := sideKey{file: s.file, side: s.side}
 		g := byKey[key]
 		if g == nil {
 			g = &quoteGroup{key: key}
 			byKey[key] = g
 			groups = append(groups, g)
 		}
-		g.comments = append(g.comments, k)
-		start, end := c.Target.Lines()
-		g.ranges = append(g.ranges, QuoteRange(start, end))
+		g.spans = append(g.spans, k)
+		g.ranges = append(g.ranges, QuoteRange(s.start, s.end))
 	}
 	for _, g := range groups {
-		lines, err := v.snap.Lines(ctx, g.key.file, g.key.side == New, g.ranges, QuoteKeep)
+		lines, err := snap.Lines(ctx, g.key.file, g.key.side, g.ranges, QuoteKeep)
 		if err != nil {
-			f := v.snap.File(g.key.file)
+			f := snap.File(g.key.file)
 			return nil, fmt.Errorf("quote %s: %w", f.Path(), err)
 		}
-		for j, k := range g.comments {
-			start, end := cs[k].Target.Lines()
-			out[k] = CutQuote(start, end, lines[j])
+		for j, k := range g.spans {
+			out[k] = CutQuote(spans[k].start, spans[k].end, lines[j])
 		}
+	}
+	return out, nil
+}
+
+// InterfaceQuote is the code of an interface change's ranges; a side the change has no range on
+// is nil.
+type InterfaceQuote struct {
+	Old, New *Quote
+}
+
+// InterfaceQuotes returns the quotes of the interface changes at the given indexes of
+// InterfaceChanges, in that order. An index out of range is an error.
+func (s *Session) InterfaceQuotes(ctx context.Context, indexes []int) ([]InterfaceQuote, error) {
+	v := s.view()
+	pairs := make([][2]*iface.Range, len(indexes))
+	for k, i := range indexes {
+		if i < 0 || i >= len(v.iface) {
+			return nil, fmt.Errorf("interface change index %d out of range", i)
+		}
+		pairs[k] = [2]*iface.Range{v.iface[i].Old, v.iface[i].New}
+	}
+	return quoteRanges(ctx, v.snap, pairs)
+}
+
+// QuoteDerived returns the quotes of derived's ranges in snap's changed files, in order; a range
+// in a file the change does not touch has no quote.
+func QuoteDerived(ctx context.Context, snap *source.Snapshot, derived []iface.Derived) ([]InterfaceQuote, error) {
+	pairs := make([][2]*iface.Range, len(derived))
+	for k, d := range derived {
+		pairs[k] = [2]*iface.Range{d.Old, d.New}
+	}
+	return quoteRanges(ctx, snap, pairs)
+}
+
+// quoteRanges quotes the old and new range of each pair, reading each file side once; a range
+// that is nil or has no marks has no quote.
+func quoteRanges(ctx context.Context, snap *source.Snapshot, pairs [][2]*iface.Range) ([]InterfaceQuote, error) {
+	var spans []quoteSpan
+	for _, p := range pairs {
+		for k, side := range [2]Side{Old, New} {
+			if r := p[k]; r != nil && r.Marks != nil {
+				spans = append(spans, quoteSpan{side: side, file: r.Marks.File, start: r.Lines.Start, end: r.Lines.End})
+			}
+		}
+	}
+	quotes, err := quoteSpans(ctx, snap, spans)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]InterfaceQuote, len(pairs))
+	next := 0
+	take := func(r *iface.Range) *Quote {
+		if r == nil || r.Marks == nil {
+			return nil
+		}
+		q := quotes[next]
+		next++
+		return &q
+	}
+	for k, p := range pairs {
+		out[k].Old = take(p[0])
+		out[k].New = take(p[1])
 	}
 	return out, nil
 }

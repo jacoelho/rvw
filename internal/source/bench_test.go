@@ -58,7 +58,7 @@ func BenchmarkResolve(b *testing.B) {
 				}
 				b.Cleanup(func() { _ = repo.Close() })
 				check := func() {
-					snap, err := repo.Resolve(ctx, source.Last(), quiet)
+					snap, err := repo.Resolve(ctx, quiet, source.Last())
 					if err != nil {
 						b.Fatal(err)
 					}
@@ -120,7 +120,7 @@ func BenchmarkSearch(b *testing.B) {
 		b.Fatal(err)
 	}
 	b.Cleanup(func() { _ = repo.Close() })
-	snap, err := repo.Resolve(ctx, source.Last(), quiet)
+	snap, err := repo.Resolve(ctx, quiet, source.Last())
 	if err != nil {
 		b.Fatal(err)
 	}

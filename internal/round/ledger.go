@@ -37,7 +37,7 @@ type Version struct{ Old, New source.Blob }
 
 // VersionOf returns f's file version.
 func VersionOf(f source.ChangedFile) Version {
-	return Version{Old: f.Side(false), New: f.Side(true)}
+	return Version{Old: f.SideBlob(source.SideOld), New: f.SideBlob(source.SideNew)}
 }
 
 // Snapshot names a delivered snapshot by its trees: what a retention ref keeps.
