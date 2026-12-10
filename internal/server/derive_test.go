@@ -2,6 +2,8 @@ package server_test
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"net/http"
 	"reflect"
 	"slices"
@@ -64,6 +66,7 @@ type rowDTO struct {
 
 type derivationDTO struct {
 	State      string   `json:"state"`
+	Error      string   `json:"error"`
 	Rows       []rowDTO `json:"rows"`
 	NotDerived []struct {
 		Package string `json:"package"`
@@ -96,7 +99,7 @@ func TestDerivedInterface(t *testing.T) {
 	r.commit("head")
 	ex := extractor{release: make(chan struct{}), asked: make(chan []iface.File, 1)}
 	f := newFixture(t, r, fixtureOptions{
-		extractors: map[language.ID]server.Extractor{language.Go: ex},
+		extractors: goOnly(ex),
 		seed: `{"interface": [
 			{"name": "F", "impact": "additive", "new": {"path": "a.go", "start": 3, "end": 3}},
 			{"name": "notes", "impact": "breaking", "new": {"path": "notes.txt", "start": 1, "end": 1}}
@@ -179,7 +182,7 @@ func TestDerivedNothingEligible(t *testing.T) {
 	r.write("notes.txt", "y\n")
 	r.commit("head")
 	ex := extractor{release: make(chan struct{}), asked: make(chan []iface.File, 1)}
-	f := newFixture(t, r, fixtureOptions{extractors: map[language.ID]server.Extractor{language.Go: ex}})
+	f := newFixture(t, r, fixtureOptions{extractors: goOnly(ex)})
 	f.serveRun()
 	resp := f.do(http.MethodGet, "/api/session", "")
 	f.mustStatus(resp, http.StatusOK, "session")
@@ -188,6 +191,108 @@ func TestDerivedNothingEligible(t *testing.T) {
 	}
 	if d := f.derivation(); d.State != "done" || len(d.Rows) != 0 {
 		t.Errorf("derivation = %+v; want done with no rows", d)
+	}
+}
+
+// extractFunc is an Extractor that calls itself.
+type extractFunc func(ctx context.Context, req iface.Request) ([]iface.Extracted, []iface.NotDerived, error)
+
+func (e extractFunc) Extract(ctx context.Context, req iface.Request) ([]iface.Extracted, []iface.NotDerived, error) {
+	return e(ctx, req)
+}
+
+// goOnly is the extractors of a fixture whose one extractor derives Go.
+func goOnly(e server.Extractor) map[language.ID]server.Extractor {
+	return map[language.ID]server.Extractor{language.Go: e}
+}
+
+// spreadRepo is a change to a Go file at the root, a test-only Go package p, and a Go file in q
+// renamed to a text file in r.
+func spreadRepo(t *testing.T) *testRepo {
+	t.Helper()
+	r := newTestRepo(t)
+	r.write("go.mod", "module m\n")
+	r.write("a.go", "package m\n\nfunc F() {}\n")
+	r.write("p/p_test.go", "package p\n\nfunc helper() {}\n")
+	r.write("q/x.go", "package q\n\n// X is long enough for git to pair the rename.\nfunc X() {}\n")
+	r.commit("base")
+	r.write("a.go", "package m\n\nfunc F(int) {}\n")
+	r.write("p/p_test.go", "package p\n\nfunc helper(int) {}\n")
+	r.remove("q/x.go")
+	r.write("r/x.txt", "package q\n\n// X is long enough for git to pair the rename.\nfunc X() {}\n")
+	r.commit("head")
+	return r
+}
+
+// TestDerivedTimedOut covers REQ-API-005: when derivation runs out of time, it is done with no
+// derived change, and names as not derived the directory of every old and new path of the eligible
+// files, test-only and renamed-away directories included.
+func TestDerivedTimedOut(t *testing.T) {
+	t.Parallel()
+	var asked []iface.File
+	ex := extractFunc(func(_ context.Context, req iface.Request) ([]iface.Extracted, []iface.NotDerived, error) {
+		asked = req.Files
+		return nil, nil, fmt.Errorf("load: %w", context.DeadlineExceeded)
+	})
+	f := newFixture(t, spreadRepo(t), fixtureOptions{extractors: goOnly(ex)})
+	f.serveRun()
+	d := waitDerived(t, f)
+	type notDTO = struct {
+		Package string `json:"package"`
+		Reason  string `json:"reason"`
+	}
+	const reason = "derivation did not finish within 2m0s"
+	want := []notDTO{{".", reason}, {"p", reason}, {"q", reason}, {"r", reason}}
+	if len(d.Rows) != 0 || d.Error != "" || !reflect.DeepEqual(d.NotDerived, want) {
+		t.Errorf("derivation = %+v; want done, no rows, not derived %+v (extractor asked about %+v)", d, want, asked)
+	}
+}
+
+// TestDerivedFailed covers REQ-API-005: an extractor failure fails the derivation with the
+// language named in the error.
+func TestDerivedFailed(t *testing.T) {
+	t.Parallel()
+	ex := extractFunc(func(context.Context, iface.Request) ([]iface.Extracted, []iface.NotDerived, error) {
+		return nil, nil, errors.New("read tree: boom")
+	})
+	f := newFixture(t, spreadRepo(t), fixtureOptions{extractors: goOnly(ex)})
+	f.serveRun()
+	deadline := time.Now().Add(30 * time.Second)
+	d := f.derivation()
+	for d.State == "running" && time.Now().Before(deadline) {
+		time.Sleep(10 * time.Millisecond)
+		d = f.derivation()
+	}
+	if d.State != "failed" || d.Error != "derive go interface changes: read tree: boom" || len(d.Rows) != 0 {
+		t.Errorf("derivation = %+v; want failed with the go extractor's error and no rows", d)
+	}
+	if got := f.statusDerivation(); got != "failed" {
+		t.Errorf("status derivation = %q; want failed", got)
+	}
+}
+
+// TestDerivesTestOnlyChange records that a change to Go test files alone makes rvw derive: the
+// server selects files by language, and the extractor decides what a package is.
+func TestDerivesTestOnlyChange(t *testing.T) {
+	t.Parallel()
+	r := newTestRepo(t)
+	r.write("p/p_test.go", "package p\n")
+	r.commit("base")
+	r.write("p/p_test.go", "package p\n\nfunc helper() {}\n")
+	r.commit("head")
+	ex := extractFunc(func(context.Context, iface.Request) ([]iface.Extracted, []iface.NotDerived, error) {
+		return nil, nil, nil
+	})
+	f := newFixture(t, r, fixtureOptions{extractors: goOnly(ex)})
+	f.serveRun()
+	var sess struct {
+		Derives bool `json:"derives"`
+	}
+	resp := f.do(http.MethodGet, "/api/session", "")
+	f.mustStatus(resp, http.StatusOK, "session")
+	decode(t, resp.body, &sess)
+	if !sess.Derives {
+		t.Error("session derives = false; want true for a change to p/p_test.go")
 	}
 }
 
