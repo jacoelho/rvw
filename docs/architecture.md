@@ -345,7 +345,10 @@ Designed for at least 1,000 changed files of 10,000 lines each and up to 4,096 c
 - The Interface changes view (`iface.ts`) renders the rows of `GET /api/interface/derived` (the session's agent
   entries alone while derivation runs) in a virtual list and reads quotes from `GET /api/interface/quotes` and
   `GET /api/interface/derived/quotes` only for mounted rows, in batches of at most the quote ID limit. The server derives
-  each line's changed mark from the patch (`source.FileFacts.ChangedLines`); the page only draws it.
+  each line's changed mark from the patch (`source.FileFacts.ChangedLines`); the page only draws it. Its panel's list
+  of names is a second virtual list over the same rows, so it stays bounded at 500 entries plus derived rows.
+- The sidebar's views (`rail.ts`) show one panel at a time, Diagrams, Interface changes or Files (REQ-NAV-020, Q-67).
+  `main.ts` owns which view is chosen and chooses it wherever the sheet changes what it shows; the rail only draws it.
 - `web/src/favicon.svg` is the product mark: the favicon, and inlined by the build as the page's
   brand so the end page shows it after the server has gone. `favicon.png` is the same mark
   rasterised at 32px for Safari before 26; re-render it when the SVG changes.

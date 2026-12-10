@@ -74,7 +74,7 @@ func TestBrowserDerivedInterface(t *testing.T) {
 	p.waitURL()
 	pg := openPage(t, p)
 	pg.ready()
-	pg.click("the entry", `document.querySelector(".interface-item")`, 0)
+	pg.click("the entry", ifaceEntry, 0)
 	pg.waitTrue("the view shown", ifaceShown)
 	deadline := time.Now().Add(90 * time.Second)
 	for !pg.bool(deriveDone) {
@@ -108,7 +108,7 @@ func TestBrowserDerivedInterface(t *testing.T) {
 	pg.click("Refresh in the notice", button(".changed-banner", "Refresh"), 0)
 	pg.waitTrue("the reloaded page", `window.rvwBeforeReload === undefined && document.readyState === "complete" && document.querySelector(".tree-row") !== null`)
 	pg.ready()
-	pg.click("the entry", `document.querySelector(".interface-item")`, 0)
+	pg.click("the entry", ifaceEntry, 0)
 	pg.waitTrue("the view shown", ifaceShown)
 	deadline = time.Now().Add(90 * time.Second)
 	for !pg.bool(deriveDone) {
@@ -151,7 +151,7 @@ func TestBrowserDerivedInterfaceNoGo(t *testing.T) {
 	p.waitURL()
 	pg := openPage(t, p)
 	pg.ready()
-	pg.click("the entry", `document.querySelector(".interface-item")`, 0)
+	pg.click("the entry", ifaceEntry, 0)
 	pg.waitTrue("not derived", `document.querySelector(".interface-not-derived li") !== null`)
 	const notDerived = `JSON.stringify([...document.querySelectorAll(".interface-not-derived li")].map((l) => l.querySelector("code").textContent + " " + l.querySelector("span").textContent))`
 	if got := pg.text(notDerived); got != `["p the go command is not on PATH","q the go command is not on PATH"]` {

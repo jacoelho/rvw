@@ -11,6 +11,8 @@ export type InterfaceApi = Pick<Api, "interfaceQuotes" | "derived" | "derivedQuo
 export interface InterfaceHost {
   /** Shows file at line on side. */
   open(file: number, side: Side, line: number): void;
+  /** Shows the view at row k, chosen in the panel's index. */
+  choose(k: number): void;
   failed(err: unknown): void;
 }
 
@@ -23,32 +25,6 @@ type QuoteOwner = "agent" | "derived";
 const STATUSES: readonly InterfaceStatus[] = ["added", "removed", "modified"];
 const IMPACTS: readonly Impact[] = ["breaking", "additive", "compatible"];
 
-/**
- * The sidebar entry that opens the view; mark shows whether the view is open, rows sets its count.
- * Without derivation the list is the agent's alone and says so (REQ-NAV-017).
- */
-export function interfaceEntry(choose: () => void, agentOnly: boolean): { el: HTMLElement; mark: (open: boolean) => void; rows: (n: number | null) => void } {
-  const nav = h("nav", "diagram-list interface-list");
-  nav.setAttribute("aria-label", "Interface changes");
-  const b = h("button", "diagram-item interface-item");
-  const n = h("span", "interface-item-count");
-  if (agentOnly) b.append(agentMark("Agent's list"));
-  b.append(h("span", "diagram-item-title", "Interface changes"), n);
-  const whose = agentOnly ? ", the agent's list" : "";
-  b.title = "What changed for the code's callers";
-  b.addEventListener("click", choose);
-  nav.append(b);
-  const mark = (open: boolean): void => {
-    if (open) b.setAttribute("aria-current", "true");
-    else b.removeAttribute("aria-current");
-  };
-  const rows = (k: number | null): void => {
-    n.textContent = k === null ? "…" : count(k);
-    b.setAttribute("aria-label", k === null ? "Interface changes, being derived" : `Interface changes${whose}, ${count(k)}`);
-  };
-  return { el: nav, mark, rows };
-}
-
 /** The agent's entries as rows, for a change rvw does not derive or while it derives. */
 function agentRows(changes: readonly InterfaceChange[]): InterfaceRow[] {
   return changes.map((_, j) => ({ derived: null, index: -1, agent: [j], disagrees: [] }));
@@ -58,6 +34,11 @@ export class InterfaceView {
   readonly el: HTMLElement;
   private readonly headEl: HTMLElement;
   private readonly list: VirtualList;
+  /** The Interface changes panel: each row by name, in the view's order. */
+  readonly index: HTMLElement;
+  private readonly indexList: VirtualList;
+  /** The key of the row chosen last in the index, marked there. */
+  private chosen = "";
   private readonly quotes = new Map<string, QuoteState>();
   private readonly wanted: Record<QuoteOwner, Set<number>> = { agent: new Set(), derived: new Set() };
   /** The mounted code blocks of each quote key, filled in place when its quotes arrive. */
@@ -84,7 +65,12 @@ export class InterfaceView {
     listEl.setAttribute("role", "list");
     this.el.append(this.headEl, listEl);
     this.list = new VirtualList(listEl, 0, 140);
+    this.index = h("div", "interface-index");
+    this.index.setAttribute("role", "list");
+    this.index.setAttribute("aria-label", "Interface changes by name");
+    this.indexList = new VirtualList(this.index, 28);
     this.rows = agentRows(state.interfaceChanges);
+    this.drawIndex();
     this.counted(state.derives ? null : this.rows.length);
     this.drawHead();
     if (state.derives && state.derivation !== "running") void this.load();
@@ -105,6 +91,38 @@ export class InterfaceView {
     this.el.hidden = true;
   }
 
+  /** Shows the view with row k at its top and focused. */
+  reveal(k: number): void {
+    this.show();
+    this.chosen = rowKey(this.rows[k]!);
+    this.indexList.refresh();
+    this.list.scrollToIndex(k, "start");
+    requestAnimationFrame(() => this.list.element(k)?.focus());
+  }
+
+  private drawIndex(): void {
+    const rows = this.rows;
+    this.indexList.setSource({
+      count: () => rows.length,
+      variable: () => false,
+      key: (k) => rowKey(rows[k]!),
+      id: (k) => rowKey(rows[k]!),
+      render: (k) => {
+        const r = rows[k]!;
+        const name = r.derived?.name ?? this.state.interfaceChanges[r.agent[0]!]!.name;
+        const status = this.status(r);
+        const b = h("button", "interface-index-item");
+        b.setAttribute("role", "listitem");
+        b.setAttribute("aria-label", `${name}, ${status}`);
+        b.title = r.derived ? `${name} in ${r.derived.package}` : name;
+        if (rowKey(r) === this.chosen) b.setAttribute("aria-current", "true");
+        b.append(h("code", "", name), h("span", `interface-index-status status-${status}`, status));
+        b.addEventListener("click", () => this.host.choose(k));
+        return b;
+      },
+    });
+  }
+
   /** Reads the derivation again once it has ended; the status poll calls it when it does. */
   derivationChanged(): void {
     if (this.state.derivation !== "running") void this.load();
@@ -119,6 +137,7 @@ export class InterfaceView {
         for (const k of [...this.quotes.keys()]) if (k.startsWith("d")) this.quotes.delete(k);
         this.counted(d.state === "running" ? null : this.rows.length);
         this.drawHead();
+        this.drawIndex();
         if (this.drawn) this.drawRows();
       } catch (err) {
         this.host.failed(err);

@@ -12,8 +12,9 @@ import { clock, State, targetLabel } from "./state";
 import { ReviewStrip } from "./strip";
 import { FileTree } from "./tree";
 import type { FileOrder } from "./arrangement";
-import { diagramList, DiagramView } from "./diagram";
-import { interfaceEntry, InterfaceView } from "./iface";
+import { diagramList, DiagramView, flowIcon } from "./diagram";
+import { InterfaceView } from "./iface";
+import { FILES_ICON, INTERFACE_ICON, pathIcon, Rail, type RailEntry, type SidebarView } from "./rail";
 
 const TOKEN_KEY = "rvw.token";
 /** Each rvw session has its own port, so this key's choice lasts one session (REQ-NAV-012). */
@@ -101,7 +102,8 @@ class Page {
   private markDiagram: (k: number) => void = () => {};
   /** The agent's interface changes over the file view; null when the session has none (REQ-NAV-017). */
   private readonly iface: InterfaceView | null = null;
-  private markIface: (open: boolean) => void = () => {};
+  /** The sidebar's views; null when the files are the only one. */
+  private readonly rail: Rail | null = null;
 
   constructor(
     private readonly api: Api,
@@ -177,25 +179,24 @@ class Page {
     const sidebarHead = h("div", "sidebar-head");
     sidebarHead.append(this.filter);
     const fileOrder: FileOrder = sessionStorage.getItem(ORDER_KEY) === "tree" ? "tree" : "agent";
-    sidebar.append(sidebarHead);
-    if (state.diagrams.length > 0) {
-      const list = diagramList(state.diagrams, (k) => this.run(this.showDiagram(k)));
-      this.markDiagram = list.mark;
-      sidebar.append(list.el);
-    }
-    const ifaceEntry = state.interfaceChanges.length > 0 || state.derives ? interfaceEntry(() => this.run(this.showInterface()), !state.derives) : null;
-    if (ifaceEntry) {
-      this.markIface = ifaceEntry.mark;
-      sidebar.append(ifaceEntry.el);
-    }
-    // The Files heading separates the file list from what sits above it, and carries the order switch.
-    if (state.diagrams.length > 0 || ifaceEntry || state.steps.length > 0) {
+    const filesPanel = h("div", "panel");
+    filesPanel.append(sidebarHead);
+    const hasIface = state.interfaceChanges.length > 0 || state.derives;
+    const railed = state.diagrams.length > 0 || hasIface;
+    // The Files heading carries the order switch, and names the panel beside the other views.
+    if (railed || state.steps.length > 0) {
       const filesHead = h("div", "sidebar-group-head");
       filesHead.append(h("span", "", "Files"));
       if (state.steps.length > 0) filesHead.append(this.orderSwitch(fileOrder));
-      sidebar.append(filesHead);
+      filesPanel.append(filesHead);
     }
-    sidebar.append(treeEl);
+    filesPanel.append(treeEl);
+    const entries: RailEntry[] = [];
+    if (state.diagrams.length > 0) {
+      const list = diagramList(state.diagrams, (k) => this.run(this.showDiagram(k)));
+      this.markDiagram = list.mark;
+      entries.push({ view: "diagrams", label: "Diagrams", icon: flowIcon(), panel: panel([h("span", "", "Diagrams")], list.el) });
+    }
 
     const content = h("main", "content");
     const fileHeader = h("div", "file-header");
@@ -208,19 +209,34 @@ class Page {
       });
       content.append(this.diagrams.el);
     }
-    if (ifaceEntry) {
+    const agentOnly = !state.derives;
+    const ifacePanel = panel(agentOnly ? [agentMark("Agent's list"), h("span", "", "Interface changes")] : [h("span", "", "Interface changes")]);
+    if (hasIface) entries.push({ view: "interface", label: "Interface changes", icon: pathIcon(INTERFACE_ICON), panel: ifacePanel });
+    entries.push({ view: "files", label: "Files", icon: pathIcon(FILES_ICON), panel: filesPanel });
+    if (railed) {
+      this.rail = new Rail(entries, (v) => this.chooseView(v));
+      sidebar.append(this.rail.el, ...entries.map((e) => e.panel));
+      if (state.diagrams.length > 0) this.rail.count("diagrams", count(state.diagrams.length), `Diagrams, ${count(state.diagrams.length)}`);
+      this.rail.count("files", count(state.files.length), `Files, ${count(state.files.length)}`);
+      this.rail.show("files");
+    } else {
+      sidebar.append(filesPanel);
+    }
+    if (hasIface) {
+      const whose = agentOnly ? ", the agent's list" : "";
       this.iface = new InterfaceView(
         state,
         api,
         {
           open: (file, side, line) => this.run(this.goTo({ file, side, line })),
+          choose: (k) => this.run(this.showInterface(k)),
           failed: (err) => this.failed(err),
         },
-        ifaceEntry.rows,
+        (n) => this.rail?.count("interface", n === null ? "…" : count(n), n === null ? "Interface changes, being derived" : `Interface changes${whose}, ${count(n)}`),
       );
       content.append(this.iface.el);
+      ifacePanel.append(this.iface.index);
     }
-
     const body = h("div", "body");
     body.append(sidebar, content);
     // The overlay closes on a press outside it, and when the window widens past the breakpoint, so
@@ -379,11 +395,12 @@ class Page {
   }
 
   /** Shows the interface changes over the file view once the open comment is left. */
-  private async showInterface(): Promise<void> {
+  private async showInterface(row?: number): Promise<void> {
     if (this.inactive || !this.iface || !(await this.fileView.leaveEditor())) return;
     this.closeOverlay();
-    this.iface.show();
-    this.markIface(true);
+    if (row === undefined) this.iface.show();
+    else this.iface.reveal(row);
+    this.rail?.show("interface");
     app.classList.add("overlay-open");
     this.iface.el.focus();
     this.showFiles(false);
@@ -397,9 +414,9 @@ class Page {
   private openDiagram(k: number): void {
     if (!this.diagrams) return;
     this.iface?.hide();
-    this.markIface(false);
     this.diagrams.show(k);
     this.markDiagram(k);
+    this.rail?.show("diagrams");
     app.classList.add("overlay-open");
     this.diagrams.el.focus();
   }
@@ -408,8 +425,15 @@ class Page {
     this.diagrams?.hide();
     this.markDiagram(-1);
     this.iface?.hide();
-    this.markIface(false);
+    this.rail?.show("files");
     app.classList.remove("overlay-open");
+  }
+
+  /** Shows a sidebar view: its panel, and on the sheet what it lists. */
+  private chooseView(v: SidebarView): void {
+    if (v === "diagrams") this.run(this.showDiagram(this.diagrams?.last ?? 0));
+    else if (v === "interface") this.run(this.showInterface());
+    else if (this.overlaid) this.backToFile();
   }
 
   /** Back from a diagram or the interface changes to the file shown last, or to the first file when none was. */
@@ -443,7 +467,9 @@ class Page {
     this.filesButton.setAttribute("aria-expanded", String(open));
     if (open) {
       if (this.fileView.file >= 0) this.tree.select(this.fileView.file);
-      this.filter.focus();
+      // The filter is in the Files panel; over another view, its tab takes focus.
+      if (this.overlaid && this.rail) this.rail.current?.focus();
+      else this.filter.focus();
     } else if (this.sidebar.contains(document.activeElement) && this.filesButton.offsetParent !== null) {
       // Above the breakpoint the button is hidden and the sidebar stays in view, so focus stays put.
       this.filesButton.focus();
@@ -698,7 +724,8 @@ class Page {
         if (!this.fileView.scrollSideways(e.key === "ArrowRight" ? 1 : -1)) return;
         break;
       case "/":
-        // Below the breakpoint the filter is in the folded file list.
+        // The filter is in the Files panel, and below the breakpoint in the folded sidebar.
+        if (this.overlaid) this.backToFile();
         if (this.filter.offsetParent === null) this.showFiles(true);
         this.filter.focus();
         this.filter.select();
@@ -999,4 +1026,14 @@ function renameNotice(d: RenameDetection): string | null {
     case "limit_exceeded":
       return "Only exact renames were detected: too many files changed for Git's rename detection, so renamed files that were also edited show as a delete and an add.";
   }
+}
+
+/** A sidebar panel: a heading naming the view, over its list. */
+function panel(head: readonly Node[], body?: HTMLElement): HTMLElement {
+  const el = h("div", "panel");
+  const title = h("div", "sidebar-group-head panel-title");
+  title.append(...head);
+  el.append(title);
+  if (body) el.append(body);
+  return el;
 }

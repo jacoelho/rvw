@@ -138,7 +138,7 @@ func TestBrowserWithoutStepsOrDiagramsHasNoOrderSwitchOrDiagramList(t *testing.T
 	p.waitURL()
 	pg := openPage(t, p)
 	pg.ready()
-	if !pg.bool(`document.querySelector(".order-switch, .tree-step, .tree-other, .diagram-list:not(.interface-list), .diagram-view:not(.interface-view)") === null`) {
+	if !pg.bool(`document.querySelector(".order-switch, .tree-step, .tree-other, .rail-item[data-view=diagrams], .diagram-list, .diagram-view:not(.interface-view)") === null`) {
 		pg.fatalf("a review without steps or diagrams shows the order switch, a step row or a diagram")
 	}
 	pg.noPageErrors()

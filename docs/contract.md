@@ -115,6 +115,12 @@ list (Q-64's exclusions of derived interface changes and of classifying them by 
 **REQ-PERF-003, which is accepted: derivation
 reads changed packages' module trees without a file request**.
 
+Contract revision: 19, 2026-12-10, against workspace `main` at 8050366. Proposed, not accepted: the sidebar shows one
+view at a time, chosen from a rail of tabs, Diagrams, Interface changes and Files, and the Interface changes panel lists
+each row by name (Q-67). New: REQ-NAV-020 and AC-NAV-008. **It changes REQ-NAV-014 and AC-NAV-006, which revision 16
+accepted, and REQ-NAV-017 and AC-NAV-007, which revision 17 accepted**: diagrams and the Interface changes entry are no
+longer listed above the file list, but in views of their own beside it.
+
 ## Intent and boundary
 
 A coding agent finishes a change and needs a human decision before it continues. The agent runs one `rvw` command.
@@ -914,9 +920,9 @@ Basis: Proposed (Q-61). One order per page, so the keys move through files as th
 
 #### REQ-NAV-014 — Diagram view
 
-Status: accepted
-Statement: While the session has diagrams, the review UI shall list each diagram by title above the file list in both the tree and Agent order, labelled as drawn by the agent, open on the first diagram, show a selected diagram with its title and note in the place of the file view, and let the human reach each diagram and return to the file last shown from the keyboard as well as the pointer.
-Basis: Accepted (Q-63). A diagram is the change's overview, so the page opens on it; listing diagrams above both orders keeps them reachable whichever order the human chose (REQ-NAV-012). The agent's mark tells the human that the picture is the agent's account of the change, not a fact rvw checked.
+Status: proposed
+Statement: While the session has diagrams, the review UI shall list each diagram by title in the Diagrams view of the sidebar (REQ-NAV-020), labelled as drawn by the agent, open on the first diagram, show a selected diagram with its title and note in the place of the file view, and let the human reach each diagram and return to the file last shown from the keyboard as well as the pointer.
+Basis: Accepted (Q-63); revision 19 proposes moving the list into its own view (Q-67). A diagram is the change's overview, so the page opens on it; a view of their own keeps diagrams reachable whichever order the human chose (REQ-NAV-012). The agent's mark tells the human that the picture is the agent's account of the change, not a fact rvw checked.
 
 #### REQ-NAV-015 — Diagram drawing
 
@@ -932,15 +938,21 @@ Basis: Accepted (Q-63). The diagram is a map into the review, not a picture besi
 
 #### REQ-NAV-017 — Interface changes view
 
-Status: accepted
-Statement: While the session has interface changes, the review UI shall list an Interface changes entry, labelled as the agent's list, after the diagrams above the file list in both orders, and show it, when selected, in the place of the file view: first the number of entries of each status in words, then the number of entries and of each impact, labelled as the agent's; then one row per interface change in seed order with its name, its status as a word, each range's lines quoted from the snapshot with the patch's removed and added marks, its impact and note labelled as the agent's, and a control per range that shows that file at that range; rows are rendered as REQ-PERF-001 requires, and a row's quotes are read only when the row is shown. The human shall reach the entry, each row and each range's control from the keyboard as well as the pointer.
-Basis: Accepted (Q-64). One list answers what changed for the code's callers before the human reads the files. Counts and quotes come from the snapshot and carry no agent label; the name, note, impact and the list's completeness are the agent's claims and say so. Status is a word and a line mark, never colour alone.
+Status: proposed
+Statement: While the session has interface changes, the review UI shall offer an Interface changes view in the sidebar (REQ-NAV-020), labelled as the agent's list, whose panel lists each row below by name and status in the rows' order, a name showing its row when activated, and show the view, when chosen, in the place of the file view: first the number of entries of each status in words, then the number of entries and of each impact, labelled as the agent's; then one row per interface change in seed order with its name, its status as a word, each range's lines quoted from the snapshot with the patch's removed and added marks, its impact and note labelled as the agent's, and a control per range that shows that file at that range; rows are rendered as REQ-PERF-001 requires, and a row's quotes are read only when the row is shown. The human shall reach the view's tab, each name, each row and each range's control from the keyboard as well as the pointer.
+Basis: Accepted (Q-64); revision 19 proposes the view's tab and the list of names in place of an entry above the file list (Q-67). One list answers what changed for the code's callers before the human reads the files. Counts and quotes come from the snapshot and carry no agent label; the name, note, impact and the list's completeness are the agent's claims and say so. Status is a word and a line mark, never colour alone.
 
 #### REQ-NAV-018 — Diagram change marks
 
 Status: accepted
 Statement: When a diagram node or edge has a `change`, the review UI shall draw it in that change's style, a removed element dashed, include the change's word in the element's accessible name, and show under the diagram a legend of the styles that diagram uses, labelled as the agent's.
 Basis: Accepted (Q-64). A diagram of a change reads faster when its new and removed parts stand out. A node is a concept, not a file, so the mark is the agent's claim; the node's files and their statuses remain the facts rvw shows.
+
+#### REQ-NAV-020 — Sidebar views
+
+Status: proposed
+Statement: While the session has diagrams or interface changes, the review UI shall show in the sidebar a column of tabs, one per view in the order Diagrams, Interface changes and Files, each with its icon and count and named on hover and to assistive technology, beside the chosen view's panel alone; the chosen view is the one listing what the place of the file view shows: Diagrams for a diagram, Interface changes for that view, Files for a file; choosing Diagrams shows the diagram shown last, Interface changes its view, and Files the file shown last, or the first file when none was; the Files panel holds the file filter, the order choice (REQ-NAV-012) and the file list; and the human shall reach each tab from the keyboard as well as the pointer.
+Basis: Proposed (Q-67). Above the file list, the diagrams and the Interface changes entry did not read as places the human could go, and they pushed the files down. One view per panel gives each list the sidebar's height, and a tab that follows what the sheet shows keeps the two from disagreeing. Without diagrams or interface changes the sidebar holds the files alone, as before.
 
 ### Syntax highlighting
 
@@ -1367,14 +1379,20 @@ Verification: Browser test in `cmd/rvw`.
 ### AC-NAV-006 — Diagrams
 
 Covers: REQ-NAV-014, REQ-NAV-015, REQ-NAV-016, REQ-SES-017
-Expected: With a seed of two diagrams, the first with a cycle, a node with no file, a node naming one file, a node naming three files, and a label, note and edge label holding markup, the page opens on the first diagram, labelled as the agent's, and lists both diagrams above the file list in Agent order and in the tree; the markup renders as text and the page holds no element the seed's markup names; every node and edge is drawn with its label, and the cycle's closing edge is drawn; activating the one-file node shows its file, the three-file node lists its files in shown order and each opens its file, and the no-file node does nothing; the keyboard reaches each diagram, its nodes, and the file last shown; a diagram of 60 nodes and 150 edges draws within one second and scrolls; without diagrams no diagram list shows.
+Expected: With a seed of two diagrams, the first with a cycle, a node with no file, a node naming one file, a node naming three files, and a label, note and edge label holding markup, the page opens on the first diagram, labelled as the agent's, with the Diagrams view chosen, and lists both diagrams in it; the markup renders as text and the page holds no element the seed's markup names; every node and edge is drawn with its label, and the cycle's closing edge is drawn; activating the one-file node shows its file, the three-file node lists its files in shown order and each opens its file, and the no-file node does nothing; the keyboard reaches each diagram, its nodes, and the file last shown; a diagram of 60 nodes and 150 edges draws within one second and scrolls; without diagrams no Diagrams view or diagram list shows.
 Verification: Browser test in `cmd/rvw`; flowchart-text unit tests with `node --test` in `web/test`.
 
 ### AC-NAV-007 — Interface changes and diagram marks
 
 Covers: REQ-NAV-017, REQ-NAV-018
-Expected: With a seed of three interface changes, one with a new range alone, one with an old range alone and one with both, the first `additive` and the last `breaking`, the Interface changes entry is listed after the diagrams in both orders and labelled as the agent's; its view reads "1 added, 1 removed, 1 modified", then 3 listed, 1 breaking and 1 additive labelled as the agent's; each row shows its name, status word, quoted lines with `-` and `+` marks and its impact; activating a range's control shows its file at that range; the keyboard reaches the entry, each row and each control. With 500 entries, only the shown rows are in the page and the view opens within one second. A diagram whose nodes are marked added, removed and modified and whose edges are marked added and removed draws each in its style, the removed ones dashed, names each mark in the element's accessible name, and shows a legend of the three node styles and two edge styles; a diagram without marks shows no legend.
+Expected: With a seed of three interface changes, one with a new range alone, one with an old range alone and one with both, the first `additive` and the last `breaking`, the Interface changes tab follows Diagrams and precedes Files, its panel is labelled as the agent's and lists the three names, and activating a name shows and focuses its row; its view reads "1 added, 1 removed, 1 modified", then 3 listed, 1 breaking and 1 additive labelled as the agent's; each row shows its name, status word, quoted lines with `-` and `+` marks and its impact; activating a range's control shows its file at that range; the keyboard reaches the tab, each name, each row and each control. With 500 entries, only the shown rows are in the page and the view opens within one second. A diagram whose nodes are marked added, removed and modified and whose edges are marked added and removed draws each in its style, the removed ones dashed, names each mark in the element's accessible name, and shows a legend of the three node styles and two edge styles; a diagram without marks shows no legend.
 Verification: Browser test in `cmd/rvw`; Go tests for the changed-line rule in `internal/source` and `internal/review`.
+
+### AC-NAV-008 — Sidebar views
+
+Covers: REQ-NAV-020
+Expected: With two diagrams and interface changes, the sidebar shows the tabs Diagrams, Interface changes and Files in that order, Diagrams chosen with its panel alone shown; showing a file chooses Files and shows the filter, order choice and file list; choosing Diagrams shows the diagram shown last; choosing Interface changes shows its view; Esc back to the file chooses Files; with neither diagrams nor interface changes no Diagrams tab shows.
+Verification: Browser test in `cmd/rvw`.
 
 ### AC-API-001 — Derived Go interface changes
 

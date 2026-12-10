@@ -1793,3 +1793,26 @@ Rejected:
 - **Moving the generated and vendored rules out of `internal/source`.** They are Git facts the contract defines, and
   `source` must stay a leaf.
 - **A byte budget shared by all extractors.** There is one extractor; the per-extractor limit is recorded above.
+
+## Q-67 — Sidebar views
+
+Proposed for contract revision 19, not accepted. Dogfooding revision 18, the owner found that the Interface changes
+entry did not read as something to click, and that the diagrams and the entry above the file list made it unclear
+where each part started. Of three mocks (sections with the files folding open, tabs at the top of the sidebar, and an
+icon rail beside a panel), the owner chose the rail.
+
+Decision: while the session has diagrams or interface changes, the sidebar shows a rail of tabs, Diagrams, Interface
+changes and Files, each with its icon and count, beside the chosen view's panel alone (REQ-NAV-020). The chosen tab
+follows what the sheet shows, so the tab and the sheet never disagree: showing a file chooses Files, a diagram
+Diagrams. The Files panel keeps the filter in the band level with the sheet's header, and the order switch under it.
+The Interface changes panel lists every row by name and status, and activating a name shows and focuses its row; it is
+a second virtual list over the view's rows, so it adds no fetch and stays bounded. Without diagrams or interface
+changes there is no rail, and the sidebar holds the files as before.
+
+The chosen tab and every chosen row take one neutral fill, a step above the hover fill; no accent tint or edge bar
+marks chrome.
+
+Rejected: folding sections in one column, because the diagrams and the entry stayed above the files and pushed them
+down, the problem the owner raised; tabs across the top of the sidebar, because three labels and counts do not fit a
+narrow sidebar without truncation, which the rail's icons avoid; and a rail independent of the sheet, because the
+human could then read one view's list beside another view's content.

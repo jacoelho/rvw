@@ -9,6 +9,7 @@ import (
 
 const (
 	diagramShown = `(document.querySelector(".diagram-view:not([hidden]) .diagram-title")?.textContent ?? "")`
+	railChosen   = `(document.querySelector('.rail-item[aria-selected="true"]')?.dataset.view ?? "")`
 	diagramItems = `JSON.stringify([...document.querySelectorAll(".diagram-item")].map((b) => (b.getAttribute("aria-current") === "true" ? "*" : "") + b.textContent))`
 	nodeAt       = `[...document.querySelectorAll(".diagram-view:not([hidden]) g.pele-node")].find((g) => g.querySelector(".pele-label").textContent.startsWith(%s))`
 )
@@ -48,8 +49,8 @@ func TestBrowserDiagrams(t *testing.T) {
 	if got := pg.text(diagramItems); got != `["*Flow","Second"]` {
 		pg.fatalf("diagram list = %s", got)
 	}
-	if !pg.bool(`document.querySelector(".diagram-list").compareDocumentPosition(document.querySelector(".tree")) === Node.DOCUMENT_POSITION_FOLLOWING`) {
-		pg.fatalf("the diagram list is not above the file list")
+	if !pg.bool(`JSON.stringify([...document.querySelectorAll(".rail-item")].map((b) => b.dataset.view + ":" + b.getAttribute("aria-selected"))) === '["diagrams:true","files:false"]'`) {
+		pg.fatalf("the Diagrams tab is not first and chosen, before Files")
 	}
 	if !pg.bool(`document.querySelector(".diagram-view .step-agent") !== null && document.querySelector(".diagram-note").textContent === "<i>how</i>"`) {
 		pg.fatalf("the diagram lacks the agent's mark or its note as text")
@@ -77,6 +78,9 @@ func TestBrowserDiagrams(t *testing.T) {
 
 	pg.click("the one-file node", nodeExpr("One"), 0)
 	pg.waitTrue("its file shown", shownPath+` === "a.txt" && `+fileLoaded+` && `+diagramShown+` === ""`)
+	if !pg.bool(railChosen + ` === "files" && document.querySelector(".filter").getClientRects().length > 0 && document.querySelector(".diagram-list").getClientRects().length === 0`) {
+		pg.fatalf("a shown file does not choose Files alone")
+	}
 	if got := pg.text(diagramItems); got != `["Flow","Second"]` {
 		pg.fatalf("diagram list over a file = %s", got)
 	}
@@ -86,7 +90,9 @@ func TestBrowserDiagrams(t *testing.T) {
 	pg.typeKey("d")
 	pg.waitTrue("d to the next diagram", diagramShown+` === "Second"`)
 	pg.press("Escape", "Escape", 27, 0)
-	pg.waitTrue("Esc back to the file shown last", diagramShown+` === "" && `+shownPath+` === "a.txt"`)
+	pg.waitTrue("Esc back to the file shown last", diagramShown+` === "" && `+shownPath+` === "a.txt" && `+railChosen+` === "files"`)
+	pg.click("the Diagrams tab", `document.querySelector('.rail-item[data-view="diagrams"]')`, 0)
+	pg.waitTrue("the tab opens the diagram shown last", diagramShown+` === "Second"`)
 	pg.click("the first diagram in the list", `document.querySelector(".diagram-item")`, 0)
 	pg.waitTrue("the list opens a diagram", diagramShown+` === "Flow"`)
 

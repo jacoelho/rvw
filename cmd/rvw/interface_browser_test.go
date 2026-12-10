@@ -11,6 +11,7 @@ import (
 
 const (
 	ifaceShown  = `(document.querySelector(".interface-view:not([hidden])") !== null)`
+	ifaceEntry  = `document.querySelector('.rail-item[data-view="interface"]')`
 	ifaceRowAt  = `document.querySelectorAll(".interface-view .interface-row")[%d]`
 	ifaceQuoted = `JSON.stringify([...%s.querySelectorAll(".interface-line")].map((l) => l.querySelector(".interface-mark").textContent + "|" + l.querySelector(".interface-text").textContent))`
 )
@@ -70,11 +71,11 @@ func TestBrowserInterfaceChanges(t *testing.T) {
 		pg.fatalf("a diagram without marks shows a legend")
 	}
 
-	const entry = `document.querySelector(".interface-item")`
-	const entryFollows = `document.querySelector(".diagram-list:not(.interface-list)").compareDocumentPosition(document.querySelector(".interface-list")) === Node.DOCUMENT_POSITION_FOLLOWING && document.querySelector(".interface-list").compareDocumentPosition(document.querySelector(".tree")) === Node.DOCUMENT_POSITION_FOLLOWING`
-	if !pg.bool(entryFollows + ` && ` + entry + `.querySelector(".agent-mark") !== null && ` + entry + `.getAttribute("aria-label").includes("agent's")`) {
-		pg.fatalf("the entry is not after the diagrams, above the files, labelled as the agent's")
+	const entryFollows = `JSON.stringify([...document.querySelectorAll(".rail-item")].map((b) => b.dataset.view)) === '["diagrams","interface","files"]'`
+	if !pg.bool(entryFollows + ` && document.querySelector("#panel-interface .panel-title .agent-mark") !== null && ` + ifaceEntry + `.getAttribute("aria-label").includes("agent's")`) {
+		pg.fatalf("the entry is not after the diagrams, before the files, labelled as the agent's")
 	}
+	const entry = ifaceEntry
 	pg.click("the entry", entry, 0)
 	pg.waitTrue("the view shown", ifaceShown+` && document.querySelectorAll(".interface-row").length === 3`)
 	if got := pg.text(`document.querySelector(".interface-counts").textContent`); got != "1 added, 1 removed, 1 modified" {
@@ -97,6 +98,12 @@ func TestBrowserInterfaceChanges(t *testing.T) {
 	if !pg.bool(entryFollows) {
 		pg.fatalf("the entry moved")
 	}
+	const indexed = `JSON.stringify([...document.querySelectorAll(".interface-index-item")].map((b) => b.getAttribute("aria-label")))`
+	if got := pg.text(indexed); got != `["New(), added","Gone(), removed","A(x), modified"]` {
+		pg.fatalf("index = %s", got)
+	}
+	pg.click("A(x) in the index", `document.querySelectorAll(".interface-index-item")[2]`, 0)
+	pg.waitTrue("A(x) focused and marked", `document.activeElement === `+ifaceRow(2)+` && document.querySelectorAll(".interface-index-item")[2].getAttribute("aria-current") === "true"`)
 	if !pg.bool(entry + `.tabIndex >= 0 && [...document.querySelectorAll(".interface-row")].every((r) => r.tabIndex === 0 && [...r.querySelectorAll(".interface-open")].every((b) => b.tabIndex >= 0))`) {
 		pg.fatalf("the entry, a row or a control is not reachable from the keyboard")
 	}
@@ -136,7 +143,7 @@ func TestBrowserInterfaceChangesBounded(t *testing.T) {
 	pg.ready()
 
 	started := time.Now()
-	pg.click("the entry", `document.querySelector(".interface-item")`, 0)
+	pg.click("the entry", ifaceEntry, 0)
 	pg.waitTrue("the first rows", ifaceShown+` && document.querySelector(".interface-row .interface-name")?.textContent === "F0()"`)
 	if d := time.Since(started); d > time.Second {
 		pg.fatalf("the view opened in %v; want within 1s", d)

@@ -99,7 +99,7 @@
   :root {
     --frame: #0c0d0f;
     --frame-hover: #16181b;
-    --frame-active: #1f2226;
+    --frame-active: #2a2d32;
     --seg-on: #2e3238;
     --sheet: #141518;
     --raised: #1a1c1f;
@@ -406,12 +406,133 @@ kbd {
 /* Sidebar and file tree: on the frame. */
 
 .sidebar {
-  width: clamp(220px, 22vw, 320px);
-  min-width: 180px;
+  width: clamp(260px, 25vw, 368px);
+  min-width: 220px;
   display: flex;
-  flex-direction: column;
   resize: horizontal;
   overflow: hidden;
+}
+
+/* The sidebar's views (REQ-NAV-020): a rail of icon tabs, each with its count, beside the chosen
+   view's panel. The chosen tab takes the neutral pill every chosen row takes. */
+.rail {
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  width: 48px;
+  padding: 4px 0;
+  border-right: 1px solid var(--border);
+}
+
+.rail-item {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  width: 38px;
+  height: 44px;
+  padding: 0;
+  border: none;
+  border-radius: var(--radius-control);
+  background: none;
+  color: var(--muted);
+  font: inherit;
+  cursor: pointer;
+}
+
+.rail-item:hover {
+  background: var(--frame-hover);
+  color: var(--fg);
+}
+
+.rail-item[aria-selected="true"] {
+  background: var(--frame-active);
+  color: var(--fg);
+}
+
+.rail-icon {
+  width: 20px;
+  height: 20px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.rail-count {
+  font-size: 11px;
+  line-height: 12px;
+  font-variant-numeric: tabular-nums;
+}
+
+.panel {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.panel[hidden] {
+  display: none;
+}
+
+/* A panel's title fills the band the Files panel's filter fills, level with the sheet's header. */
+.sidebar-group-head.panel-title {
+  height: calc(var(--subbar-h) + 1px);
+  justify-content: flex-start;
+  color: var(--fg);
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.interface-index {
+  flex: 1;
+  overflow: auto;
+  padding-bottom: 8px;
+}
+
+.interface-index .interface-index-item {
+  left: 8px;
+  right: 4px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 28px;
+  padding: 0 8px;
+  border: none;
+  border-radius: var(--radius-control);
+  background: none;
+  color: var(--fg);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.interface-index-item:hover {
+  background: var(--frame-hover);
+}
+
+.interface-index-item[aria-current="true"] {
+  background: var(--frame-active);
+}
+
+.interface-index-item code {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 12.5px;
+}
+
+.interface-index-status {
+  flex: none;
+  margin-left: auto;
+  color: var(--muted);
+  font-size: 12px;
 }
 
 /* The filter box spans the sheet's header band edge to edge: its top on the sheet's top border,
@@ -477,20 +598,13 @@ kbd {
   background: var(--frame-hover);
 }
 
-/* What the sheet shows, one treatment for a file, a diagram and the interface changes: the accent's
-   tint and a bar on the row's leading edge, so the mark survives a dark frame where a grey step
-   does not. */
+/* What the sheet shows, one treatment for a file, a diagram and the interface changes: a neutral
+   pill, a full step above the hover fill so it reads on the dark frame. The accent stays off
+   chrome. */
 .tree-row.selected,
-.diagram-item[aria-current="true"] {
-  background: var(--accent-soft);
-  box-shadow: inset 2px 0 0 var(--accent);
-}
-
-/* While a diagram or the interface changes show, the file shown last keeps its weight but not the
-   mark of what the sheet shows. */
-.overlay-open .tree-row.selected:not(:hover) {
-  background: none;
-  box-shadow: none;
+.diagram-item[aria-current="true"],
+.diagram-item[aria-current="true"]:hover {
+  background: var(--frame-active);
 }
 
 .tree-row.selected .tree-name {
@@ -2095,14 +2209,11 @@ kbd {
 }
 
 .diagram-list {
-  flex: none;
+  flex: 1;
+  overflow: auto;
   display: flex;
   flex-direction: column;
   padding: 0 4px 4px 8px;
-}
-
-.diagram-list .sidebar-group-head {
-  padding-left: 8px;
 }
 
 /* A diagram row is set like a step heading: its icon in the status column, its title on the file
@@ -2150,7 +2261,6 @@ kbd {
 }
 
 .diagram-item[aria-current="true"] {
-  background: var(--accent-soft);
   font-weight: 500;
 }
 
@@ -2277,12 +2387,6 @@ kbd {
   fill: var(--negative);
   stroke: none;
   stroke-dasharray: none;
-}
-
-.interface-item-count {
-  margin-left: auto;
-  color: var(--muted);
-  font-variant-numeric: tabular-nums;
 }
 
 .interface-head {

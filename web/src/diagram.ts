@@ -262,7 +262,7 @@ function legendSwatch(kind: SwatchKind): SVGSVGElement {
   return svg;
 }
 
-function flowIcon(): SVGSVGElement {
+export function flowIcon(): SVGSVGElement {
   const svg = document.createElementNS(SVG_NS, "svg");
   svg.setAttribute("class", "diagram-icon");
   svg.setAttribute("viewBox", "0 0 16 16");
@@ -282,11 +282,10 @@ function flowIcon(): SVGSVGElement {
   return svg;
 }
 
-/** The sidebar list of diagrams, above the file list in either order (REQ-NAV-014). */
+/** The Diagrams panel's list (REQ-NAV-014). */
 export function diagramList(diagrams: readonly Diagram[], choose: (k: number) => void): { el: HTMLElement; mark: (k: number) => void } {
   const nav = h("nav", "diagram-list");
   nav.setAttribute("aria-label", "Diagrams");
-  nav.append(h("div", "sidebar-group-head", "Diagrams"));
   const buttons = diagrams.map((d, k) => {
     const b = h("button", "diagram-item");
     b.append(flowIcon(), h("span", "diagram-item-title", d.title));
