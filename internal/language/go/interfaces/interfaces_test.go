@@ -136,8 +136,8 @@ func TestExtractGo(t *testing.T) {
 	if !reflect.DeepEqual(g, want) {
 		t.Errorf("changes =\n%+v\nwant\n%+v", g, want)
 	}
-	if len(not) != 1 || not[0].Package != "example.com/m/b" || !strings.Contains(not[0].Reason, "b.go:3") || !strings.Contains(not[0].Reason, "undefined") {
-		t.Errorf("not derived = %+v; want example.com/m/b with its type error", not)
+	if len(not) != 1 || not[0].Package != "b" || !strings.Contains(not[0].Reason, "b.go:3") || !strings.Contains(not[0].Reason, "undefined") {
+		t.Errorf("not derived = %+v; want b with its type error", not)
 	}
 }
 
@@ -188,6 +188,21 @@ func TestExtractGoNotDerived(t *testing.T) {
 				t.Errorf("not derived = %+v; want one naming %q", not, tc.reason)
 			}
 		})
+	}
+}
+
+// TestExtractGoOneSideNotDerived covers REQ-API-006: a package whose old side exceeds the limit is
+// derived for neither side, so its new side's declarations are not listed as added.
+func TestExtractGoOneSideNotDerived(t *testing.T) {
+	needGo(t)
+	old := memTree{"go.mod": goMod, "p/p.go": "package p\n\nfunc F() {}\n\n// " + strings.Repeat("x", 200) + "\n"}
+	nw := memTree{"go.mod": goMod, "p/p.go": "package p\n\nfunc F(int) {}\n"}
+	got, not := extract(t, interfaces.Extractor{}, 100, old, nw)
+	if len(got) != 0 {
+		t.Errorf("changes = %+v; want none", rows(got))
+	}
+	if len(not) != 1 || not[0].Package != "p" || !strings.Contains(not[0].Reason, "exceed 100 bytes") {
+		t.Errorf("not derived = %+v; want p over the limit", not)
 	}
 }
 

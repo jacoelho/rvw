@@ -87,8 +87,9 @@ func TestBrowserDerivedInterface(t *testing.T) {
 	if got := pg.text(derivedRows); got != want {
 		pg.fatalf("rows = %s\nwant %s", got, want)
 	}
-	if got := pg.text(notDerivedRow); !strings.Contains(got, "example.com/m/q") || !strings.Contains(got, "undefined") {
-		pg.fatalf("not derived = %q; want example.com/m/q with its type error", got)
+	// The row is the package's directory, q, followed by its type error at q/q.go.
+	if got := pg.text(notDerivedRow); !strings.HasPrefix(got, "qq/q.go:") || !strings.Contains(got, "undefined") {
+		pg.fatalf("not derived = %q; want q with its type error", got)
 	}
 	if !pg.bool(ifaceRow(0) + `.querySelector(".interface-untouched") !== null`) {
 		pg.fatalf("Emb's range in the unchanged emb.go is not shown as a location")

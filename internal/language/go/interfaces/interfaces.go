@@ -77,7 +77,7 @@ func (x Extractor) Extract(ctx context.Context, req iface.Request) (_ []iface.Ex
 		return nil, nil, err
 	}
 	defer func() { err = errors.Join(err, os.RemoveAll(tmp)) }()
-	failed := map[string]string{} // package directory or import path → reason
+	failed := map[string]string{} // package directory → reason
 	sides := [2]*side{{tree: req.Old, dir: filepath.Join(tmp, "old")}, {tree: req.New, dir: filepath.Join(tmp, "new")}}
 	_, lookErr := exec.LookPath("go")
 	for _, s := range sides {
@@ -226,15 +226,19 @@ func (s *side) load(ctx context.Context, dirs []string, failed map[string]string
 			continue
 		}
 		for _, p := range pkgs {
-			d := s.relDir(p)
 			if p.Name == "main" {
 				continue
 			}
+			d, err := s.relDir(p)
+			if err != nil {
+				return err
+			}
+			s.dirOf[p.PkgPath] = d
 			if len(p.Errors) > 0 {
-				failed[p.PkgPath] = loadError(p.Errors[0])
+				failed[d] = loadError(p.Errors[0])
 				continue
 			}
-			s.pkgs[p.PkgPath], s.dirOf[p.PkgPath] = p, d
+			s.pkgs[p.PkgPath] = p
 		}
 	}
 	return nil
@@ -252,16 +256,14 @@ func pattern(root, d string) string {
 	return "./" + rel
 }
 
-// relDir is p's directory from the tree's root, slash-separated.
-func (s *side) relDir(p *packages.Package) string {
-	if len(p.GoFiles) == 0 {
-		return ""
+// relDir is p's directory from the tree's root, slash-separated. go list reports the directory
+// of every package a directory pattern matches, so p.Dir lies within s.dir.
+func (s *side) relDir(p *packages.Package) (string, error) {
+	rel, err := filepath.Rel(s.dir, p.Dir)
+	if err != nil || rel == ".." || strings.HasPrefix(rel, "../") {
+		return "", fmt.Errorf("go list placed package %s at %q, outside %s", p.PkgPath, p.Dir, s.dir)
 	}
-	rel, err := filepath.Rel(s.dir, filepath.Dir(p.GoFiles[0]))
-	if err != nil {
-		return ""
-	}
-	return filepath.ToSlash(rel)
+	return filepath.ToSlash(rel), nil
 }
 
 // noGo names each library package directory of s as not derived because there is no go command.
@@ -311,7 +313,8 @@ func loadError(e packages.Error) string {
 	return e.Error()
 }
 
-// compare lists each package's changes, or why it is not derived.
+// compare lists each package's changes, or why it is not derived. A package whose directory on
+// either side failed is not derived on either.
 func compare(old, nw *side, failed map[string]string) ([]iface.Extracted, []iface.NotDerived, error) {
 	paths := map[string]bool{}
 	for p := range old.pkgs {
@@ -328,7 +331,7 @@ func compare(old, nw *side, failed map[string]string) ([]iface.Extracted, []ifac
 			}
 		}
 	}) {
-		if _, bad := failed[p]; bad {
+		if failedOn(old, p, failed) || failedOn(nw, p, failed) {
 			continue
 		}
 		o, n := old.pkgs[p], nw.pkgs[p]
@@ -346,6 +349,16 @@ func compare(old, nw *side, failed map[string]string) ([]iface.Extracted, []ifac
 		not = append(not, iface.NotDerived{Package: k, Reason: failed[k]})
 	}
 	return out, not, nil
+}
+
+// failedOn reports whether import path p's directory on s failed.
+func failedOn(s *side, p string, failed map[string]string) bool {
+	d, ok := s.dirOf[p]
+	if !ok {
+		return false
+	}
+	_, bad := failed[d]
+	return bad
 }
 
 // typesOf is p's types, or an empty package standing in for a package absent on p's side.
