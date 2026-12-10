@@ -415,15 +415,16 @@ kbd {
 }
 
 /* The sidebar's views (REQ-NAV-020): a rail of icon tabs, each with its count, beside the chosen
-   view's panel. The chosen tab takes the neutral pill every chosen row takes. */
+   view's panel. The chosen tab takes the neutral pill every chosen row takes. The rail is centred
+   on the brand mark (16px inset, 28px wide), and its first tab fills the panels' title band. */
 .rail {
   flex: none;
   display: flex;
   flex-direction: column;
   align-items: center;
   gap: 4px;
-  width: 48px;
-  padding: 4px 0;
+  width: 60px;
+  padding: 0 0 4px;
   border-right: 1px solid var(--border);
 }
 
@@ -434,7 +435,7 @@ kbd {
   justify-content: center;
   gap: 2px;
   width: 38px;
-  height: 44px;
+  height: calc(var(--subbar-h) + 1px);
   padding: 0;
   border: none;
   border-radius: var(--radius-control);
