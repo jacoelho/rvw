@@ -132,7 +132,7 @@ type derivationJSON struct {
 // getDerived returns the rows of the Interface changes view (REQ-NAV-019): while derivation runs,
 // the agent's entries alone.
 func (s *Server) getDerived(w http.ResponseWriter, _ *http.Request, g *generation) {
-	v := g.derived.view()
+	v := g.reads.derived.view()
 	agent := s.cfg.Session.InterfaceChanges()
 	out := derivationJSON{State: v.state.String(), Error: v.err, Rows: []interfaceRowJSON{}, NotDerived: []notDerivedJSON{}}
 	for _, row := range iface.Join(v.derived, agent) {
@@ -164,7 +164,7 @@ func (s *Server) getDerivedQuotes(w http.ResponseWriter, r *http.Request, g *gen
 		http.Error(w, fmt.Sprintf("give 1 to %d d parameters", maxQuoteIDs), http.StatusBadRequest)
 		return
 	}
-	derived := g.derived.view().derived
+	derived := g.reads.derived.view().derived
 	asked := make([]iface.Derived, 0, len(params))
 	for _, p := range params {
 		k, err := strconv.Atoi(p)

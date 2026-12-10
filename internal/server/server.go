@@ -147,7 +147,7 @@ func New(cfg Config) *Server {
 		slots: make(chan struct{}, fileSlots), presence: newPresence(grace),
 		statusInterval: min(maxStatusInterval, grace/2), checkInterval: check,
 	}
-	s.gen.Store(&generation{id: 1, snap: snap, prior: round.NewPrior(snap, cfg.Ledger), facts: newContentFacts(snap), derived: newDerivation(snap, cfg.Extractors)})
+	s.gen.Store(&generation{id: 1, snap: snap, prior: round.NewPrior(snap, cfg.Ledger), reads: s.newReads(snap)})
 	return s
 }
 

@@ -299,7 +299,7 @@ func (s *Server) getSession(w http.ResponseWriter, r *http.Request, g *generatio
 	for _, c := range s.cfg.Session.InterfaceChanges() {
 		out.Interface = append(out.Interface, toInterfaceJSON(c))
 	}
-	out.Derives = g.derived.eligible()
+	out.Derives = g.reads.derived.eligible()
 	s.writeJSON(w, out)
 }
 
@@ -987,13 +987,13 @@ func (s *Server) getStatus(w http.ResponseWriter, r *http.Request) {
 	if wsKnown {
 		marks = wsMarksHeld
 	}
-	v := g.facts.since(since, marks)
+	v := g.reads.facts.since(since, marks)
 	out := statusJSON{
 		Generation: g.id, Changed: g.changed.Load(), Counts: make([]countJSON, len(v.counts)),
 		Next: v.next, CountsDone: v.countDone, CountsError: v.countErr,
 		Generated: v.generated, GeneratedDone: v.genDone, GeneratedError: v.genErr,
 		Whitespace: v.ws, WhitespaceDone: v.wsDone, WhitespaceError: v.wsErr,
-		Derivation: g.derived.view().state.String(),
+		Derivation: g.reads.derived.view().state.String(),
 	}
 	for k, fc := range v.counts {
 		out.Counts[k] = countJSON{I: fc.i, Added: fc.c.Added, Deleted: fc.c.Deleted, Binary: fc.c.Binary}
