@@ -339,11 +339,11 @@ func (r *repo) objectID(rev, path string) string {
 }
 
 // mode returns the tree entry mode of path at rev.
-func (r *repo) mode(rev, path string) string {
+func (r *repo) mode(rev, path string) source.FileMode {
 	r.t.Helper()
 	out := r.gitIn(r.dir, nil, "ls-tree", "-z", rev, "--", path)
 	mode, _, _ := strings.Cut(string(out), " ")
-	return mode
+	return source.FileMode(mode)
 }
 
 // checkHunks verifies a text diff against the two blobs: each hunk's context and deleted lines

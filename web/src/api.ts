@@ -1,6 +1,11 @@
 // The rvw JSON API (internal/server): the UI's types for its replies, and the one client that
 // calls it. Every call carries the session token as a bearer token.
 
+type HttpMethod = "GET" | "POST" | "PUT" | "DELETE";
+const FILE_MODES = ["000000", "100644", "100755", "120000", "160000"] as const;
+type FileMode = typeof FILE_MODES[number];
+export type HighlightClass = "" | "k" | "s" | "c" | "m" | "f" | "t" | "o";
+
 export type Side = "old" | "new";
 export type Author = "human" | "agent";
 
@@ -57,8 +62,8 @@ export interface ChangedFile {
   readonly newPath: string | undefined;
   /** The old path when the file was renamed, else undefined. */
   readonly renamedFrom: string | undefined;
-  readonly oldMode: string | undefined;
-  readonly newMode: string | undefined;
+  readonly oldMode: FileMode | undefined;
+  readonly newMode: FileMode | undefined;
   readonly commentable: boolean;
   /** The outermost vendored directory holding the file. */
   readonly vendoredDir: string | undefined;
@@ -181,45 +186,81 @@ export interface InterfaceChange {
 }
 
 /** How far rvw's interface derivation is (REQ-NAV-019). */
-export type DeriveState = "running" | "done" | "failed";
+export type DeriveState = "running" | "none" | "excluded" | "complete" | "partial" | "unavailable" | "failed";
+export type Verdict = "breaking" | "compatible";
+type FindingFilter = "all" | "breaking";
+export type ReportFilter = FindingFilter | "agent";
+export type ScopeFilter = "unchecked" | "excluded";
+const SCOPE_KINDS = ["directory", "package", "summary"] as const;
+type ScopeKind = typeof SCOPE_KINDS[number];
+export type DetailQuery =
+  | { readonly filter: ScopeFilter }
+  | { readonly filter: "matches"; readonly row: number };
+type ReportQuery =
+  | { readonly filter: FindingFilter; readonly package?: string }
+  | { readonly filter: "agent" };
+type ListQuery = ReportQuery | DetailQuery;
+export type PageFilter = ListQuery["filter"];
+export type PageQuery = ListQuery & { readonly offset: number; readonly limit: number };
 
-/** An interface change rvw derived from the code (Definitions: Derived interface change). */
-export interface DerivedChange {
+interface Finding {
+  readonly index: number;
   readonly package: string;
+  readonly verdict: Verdict;
+  readonly messages: readonly string[];
+}
+
+export interface DerivedChange extends Finding {
+  readonly kind: "derived";
   readonly name: string;
   readonly status: InterfaceStatus;
-  readonly impact: Impact;
-  /** Go's descriptions of what changed. */
-  readonly messages: readonly string[];
+  readonly matches: number;
   readonly old: InterfaceRange | null;
   readonly new: InterfaceRange | null;
+  readonly oldCause: InterfaceRange | null;
+  readonly newCause: InterfaceRange | null;
 }
 
-/**
- * A row of the Interface changes view: a derived change, at index `index` of the derivation, with
- * the agent entries on it, or, with derived null, one agent entry no derived change matches.
- */
-export interface InterfaceRow {
-  readonly derived: DerivedChange | null;
+interface Diagnostic extends Finding {
+  readonly kind: "diagnostic";
+}
+
+interface AgentEntry {
+  readonly kind: "agent";
   readonly index: number;
-  /** Indexes into the session's interface changes. */
-  readonly agent: readonly number[];
-  /** The agent entries on this row whose impact differs from the derived one. */
-  readonly disagrees: readonly number[];
+  readonly matches: number;
 }
 
-/** A package rvw did not derive, and why (REQ-API-006). */
-export interface NotDerived {
-  readonly package: string;
-  readonly reason: string;
+export interface Association {
+  readonly kind: "match";
+  readonly index: number;
+  readonly matches: number;
+  readonly different: boolean;
 }
+
+export type InterfaceRow = DerivedChange | Diagnostic | AgentEntry;
+export type PageRow = InterfaceRow | Association
+  | { readonly kind: "unchecked"; readonly index: number; readonly scope: ScopeKind; readonly subject: string; readonly reason: string }
+  | { readonly kind: "excluded"; readonly index: number; readonly reason: string };
 
 export interface Derivation {
   readonly state: DeriveState;
-  /** Why the derivation failed; "" unless it did. */
   readonly error: string;
-  readonly rows: readonly InterfaceRow[];
-  readonly notDerived: readonly NotDerived[];
+  readonly scope: string;
+  readonly compared: number;
+  readonly unchecked: number;
+  readonly excluded: number;
+  readonly symbols: number;
+  readonly breakingSymbols: number;
+  readonly diagnostics: number;
+  readonly breaking: number;
+  readonly all: number;
+  readonly agent: number;
+  readonly filter: PageFilter;
+  readonly offset: number;
+  readonly total: number;
+  readonly next: number | null;
+  readonly rows: readonly PageRow[];
 }
 
 /** The code of an interface change's ranges; a side without a range is null. */
@@ -340,7 +381,7 @@ export type FinishReply = { readonly delivered: true; readonly markdown: string 
 // them out directly.
 
 export interface Span {
-  c?: string;
+  c?: HighlightClass;
   t: string;
 }
 
@@ -408,8 +449,31 @@ export type FileDiff = TextDiff | OtherDiff;
 /** Which changes a file is shown as: since, the interdiff from the reviewed version (REQ-RND-010); all, the snapshot's. */
 export type Scope = "since" | "all";
 
+type SymbolSpan = readonly [number, number];
+
+interface SymbolSite {
+  readonly header: SymbolSpan;
+  readonly body: SymbolSpan | undefined;
+  readonly doc: SymbolSpan | undefined;
+  readonly first: number | undefined;
+}
+
+export interface ChangedSymbol {
+  readonly name: string;
+  readonly old: SymbolSite | undefined;
+  readonly new: SymbolSite | undefined;
+  readonly header: boolean;
+  readonly body: boolean;
+  readonly doc: boolean;
+}
+
+export type SymbolOutline =
+  | { readonly kind: "unavailable"; readonly reason: string }
+  | { readonly kind: "compared"; readonly entries: readonly ChangedSymbol[]; readonly omitted: number };
+
 /** What a file request served: the diff, and the round facts that go with it. */
 export interface FileReply {
+  readonly symbols: SymbolOutline | undefined;
   readonly diff: FileDiff;
   readonly scope: Scope;
   /** Why an interdiff was asked for and not served: "missing" (REQ-RND-012) or another server reason. */
@@ -441,11 +505,11 @@ export interface Quote {
 }
 
 export class HttpError extends Error {
-  constructor(
-    readonly status: number,
-    message: string,
-  ) {
+  readonly status: number;
+
+  constructor(status: number, message: string) {
     super(message);
+    this.status = status;
   }
 }
 
@@ -490,7 +554,11 @@ export class Api {
    */
   private page = crypto.randomUUID();
 
-  constructor(private readonly token: string) {}
+  private readonly token: string;
+
+  constructor(token: string) {
+    this.token = token;
+  }
 
   /** Takes a new page id, for a page restored from the back/forward cache after its close notice. */
   renewPage(): void {
@@ -519,8 +587,8 @@ export class Api {
   }
 
   /** Unchanged lines from..to of a gap; since asks for a gap of the interdiff. */
-  async context(i: number, from: number, to: number, since: boolean): Promise<ContextLines> {
-    return toContextLines(await this.json("GET", `/api/file/context?i=${i}&from=${from}&to=${to}${since ? "&scope=since" : ""}`));
+  async context(i: number, from: number, to: number, since: boolean, signal?: AbortSignal): Promise<ContextLines> {
+    return toContextLines(await this.json("GET", `/api/file/context?i=${i}&from=${from}&to=${to}${since ? "&scope=since" : ""}`, undefined, signal));
   }
 
   /**
@@ -582,20 +650,22 @@ export class Api {
   }
 
   /** The quotes of the interface changes at indexes, in that order, at most QuoteLimits.maxIds of them. */
-  async interfaceQuotes(indexes: readonly number[]): Promise<InterfaceQuote[]> {
+  async interfaceQuotes(indexes: readonly number[], signal: AbortSignal): Promise<InterfaceQuote[]> {
     const query = indexes.map((i) => `i=${i}`).join("&");
-    return toInterfaceQuotes(await this.json("GET", `/api/interface/quotes?${query}`));
+    return toInterfaceQuotes(await this.json("GET", `/api/interface/quotes?${query}`, undefined, signal), indexes.length);
   }
 
-  /** The rows of the Interface changes view, joined from rvw's derivation and the agent's list (REQ-NAV-019). */
-  async derived(files: number, agent: number): Promise<Derivation> {
-    return toDerivation(await this.json("GET", "/api/interface/derived"), files, agent);
+  async derived(query: PageQuery, files: readonly ChangedFile[], agent: number, signal: AbortSignal): Promise<Derivation> {
+    const params = new URLSearchParams({ filter: query.filter, offset: String(query.offset), limit: String(query.limit) });
+    if ("package" in query && query.package) params.set("package", query.package);
+    if (query.filter === "matches") params.set("row", String(query.row));
+    return toDerivation(await this.json("GET", `/api/interface/derived?${params}`, undefined, signal), query, files, agent);
   }
 
   /** The quotes of the derived changes at indexes, in that order, at most QuoteLimits.maxIds of them. */
-  async derivedQuotes(indexes: readonly number[]): Promise<InterfaceQuote[]> {
+  async derivedQuotes(indexes: readonly number[], signal: AbortSignal): Promise<InterfaceQuote[]> {
     const query = indexes.map((i) => `d=${i}`).join("&");
-    return toInterfaceQuotes(await this.json("GET", `/api/interface/derived/quotes?${query}`));
+    return toInterfaceQuotes(await this.json("GET", `/api/interface/derived/quotes?${query}`, undefined, signal), indexes.length);
   }
 
   async resultMarkdown(): Promise<Blob> {
@@ -641,12 +711,12 @@ export class Api {
     }).catch(() => undefined);
   }
 
-  private async json(method: string, path: string, body?: unknown, signal?: AbortSignal): Promise<unknown> {
+  private async json(method: HttpMethod, path: string, body?: unknown, signal?: AbortSignal): Promise<unknown> {
     const res = await this.send(method, path, body, signal);
     return res.json();
   }
 
-  private async send(method: string, path: string, body?: unknown, signal?: AbortSignal, extra?: Record<string, string>): Promise<Response> {
+  private async send(method: HttpMethod, path: string, body?: unknown, signal?: AbortSignal, extra?: Record<string, string>): Promise<Response> {
     const headers: Record<string, string> = { ...extra, Authorization: `Bearer ${this.token}`, "Rvw-Page": this.page };
     if (this.generation > 0) headers["Rvw-Generation"] = String(this.generation);
     const init: RequestInit = { method, headers, cache: "no-store" };
@@ -817,8 +887,8 @@ function toFile(v: unknown): ChangedFile {
     oldPath,
     newPath,
     renamedFrom: oldPath !== undefined && newPath !== undefined && oldPath !== newPath ? oldPath : undefined,
-    oldMode: optStr(o["old_mode"], "old_mode"),
-    newMode: optStr(o["new_mode"], "new_mode"),
+    oldMode: o["old_mode"] === undefined ? undefined : oneOf(o["old_mode"], FILE_MODES, "old_mode"),
+    newMode: o["new_mode"] === undefined ? undefined : oneOf(o["new_mode"], FILE_MODES, "new_mode"),
     commentable: bool(o["commentable"], "commentable"),
     vendoredDir: optStr(o["vendored_dir"], "vendored_dir"),
     round: toRound(o["round"]),
@@ -875,57 +945,114 @@ function toInterfaceRange(r: unknown, what: string, files: number, derived: bool
   return { file, path, start, end, changed };
 }
 
-function toInterfaceQuotes(v: unknown): InterfaceQuote[] {
-  return arr(v, "interface quotes").map((q) => {
+function toInterfaceQuotes(v: unknown, expected: number): InterfaceQuote[] {
+  const rows = arr(v, "interface quotes");
+  if (rows.length !== expected) throw new BadReply("interface quote count");
+  return rows.map((q) => {
     const o = obj(q, "interface quote");
     return { old: o["old"] === undefined ? null : toQuote(o["old"]), new: o["new"] === undefined ? null : toQuote(o["new"]) };
   });
 }
 
-const DERIVE_STATES: readonly DeriveState[] = ["running", "done", "failed"];
+const DERIVE_STATES: readonly DeriveState[] = ["running", "none", "excluded", "complete", "partial", "unavailable", "failed"];
 
-function toDerivation(v: unknown, files: number, agent: number): Derivation {
+function quantity(v: unknown, label: string, max = Number.MAX_SAFE_INTEGER): number {
+  const n = num(v, label);
+  if (n < 0 || n > max) throw new BadReply(label);
+  return n;
+}
+
+function toDerivation(v: unknown, query: PageQuery, files: readonly ChangedFile[], agent: number): Derivation {
   const o = obj(v, "derivation");
-  const agentIndex = (j: unknown): number => {
-    const n = num(j, "agent entry index");
-    if (!Number.isInteger(n) || n < 0 || n >= agent) throw new BadReply(`agent entry index ${n}`);
-    return n;
-  };
-  let index = 0;
-  const rows = arr(o["rows"], "interface rows").map((r): InterfaceRow => {
-    const ro = obj(r, "interface row");
-    const agentRows = arr(ro["agent"], "row agent entries").map(agentIndex);
-    const disagrees = ro["disagrees"] === undefined ? [] : arr(ro["disagrees"], "row disagreements").map(agentIndex);
-    if (ro["derived"] === undefined) {
-      if (agentRows.length !== 1 || disagrees.length > 0) throw new BadReply("an agent row names one entry");
-      return { derived: null, index: -1, agent: agentRows, disagrees };
+  const state = oneOf(o["state"], DERIVE_STATES, "derivation state");
+  const compared = quantity(o["compared"], "compared");
+  const unchecked = quantity(o["unchecked"], "unchecked");
+  const excluded = quantity(o["excluded"], "excluded");
+  const symbols = quantity(o["symbols"], "symbols");
+  const diagnostics = quantity(o["diagnostics"], "diagnostics");
+  const breakingSymbols = quantity(o["breaking_symbols"], "breaking symbols", symbols);
+  const breaking = quantity(o["breaking"], "breaking", breakingSymbols + diagnostics);
+  const all = quantity(o["all"], "all rows", symbols + diagnostics + agent);
+  const error = optStr(o["error"], "derivation error") ?? "";
+  if (agent !== o["agent"] || breaking < breakingSymbols || all < symbols + diagnostics || (state === "failed" && !error) ||
+      (state === "complete" && (!compared || unchecked)) || (state === "partial" && (!compared || !unchecked)) ||
+      (state === "unavailable" && (compared || !unchecked)) || (state === "excluded" && (!excluded || unchecked)) ||
+      ((state === "complete" || state === "partial") !== (compared > 0)) ||
+      (!compared && (symbols || diagnostics || all !== agent))) throw new BadReply("inconsistent derivation summary");
+
+  const selectedPackage = "package" in query ? query.package : undefined;
+  const { filter, offset } = query;
+  const size = { all, breaking, agent, unchecked, excluded, matches: agent }[filter];
+  const total = quantity(o["total"], "page total", size);
+  if (!selectedPackage && filter !== "matches" && total !== size) throw new BadReply("page total");
+  const raw = arr(o["rows"], "page rows");
+  const end = offset + raw.length;
+  const next = end === total ? null : end;
+  if (filter !== o["filter"] || offset !== o["offset"] || end > total || next !== o["next"] ||
+      (next !== null && next === offset) || raw.length > query.limit) throw new BadReply("interface page bounds");
+
+  const ids = new Set<string>();
+  const rows = raw.map((r, pos): PageRow => {
+    const row = obj(r, "interface row");
+    const kind = oneOf(row["kind"], ["agent", "match", "derived", "diagnostic", "unchecked", "excluded"] as const, "row kind");
+    const limit = { agent, match: agent, derived: symbols, diagnostic: diagnostics, unchecked, excluded }[kind];
+    const index = quantity(row["index"], "row index", limit - 1);
+    const id = kind + index;
+    if (ids.has(id)) throw new BadReply("duplicate interface row");
+    ids.add(id);
+    switch (kind) {
+      case "unchecked":
+      case "excluded": {
+        if (filter !== kind) throw new BadReply("scope filter");
+        const reason = str(row["reason"], "scope reason");
+        if (!reason.trim()) throw new BadReply("empty scope reason");
+        if (kind === "excluded") return { kind, index, reason };
+        const scope = oneOf(row["scope"], SCOPE_KINDS, "unchecked scope");
+        const subject = str(row["subject"], "unchecked subject");
+        if (!subject) throw new BadReply("empty unchecked subject");
+        return { kind, index, reason, scope, subject };
+      }
+      case "match":
+      case "agent": {
+        const matches = quantity(row["matches"], "matching symbols", symbols);
+        if (kind === "match") {
+          if (filter !== "matches" || !matches) throw new BadReply("agent overlap");
+          return { kind, index, matches, different: bool(row["different"], "different impact") };
+        }
+        if (!(filter === "agent" && index === offset + pos) && !(filter === "all" && !selectedPackage && matches === 0)) throw new BadReply("agent order or overlap");
+        return { kind, index, matches };
+      }
+      case "derived":
+      case "diagnostic": {
+        const verdict = oneOf(row["verdict"], ["breaking", "compatible"] as const, "verdict");
+        const pkg = str(row["package"], "package");
+        if (!pkg) throw new BadReply("empty package");
+        if ((filter !== "all" && !(filter === "breaking" && verdict === "breaking")) ||
+            (selectedPackage && selectedPackage !== pkg)) throw new BadReply("finding filter");
+        const messages = arr(row["messages"], "messages").map((x) => str(x, "reason"));
+        if (kind === "diagnostic") return { kind, index, package: pkg, verdict, messages };
+        const range = (side: Side, cause = false): InterfaceRange | null => {
+          const key = cause ? side + "_cause" : side;
+          const result = toInterfaceRange(row[key], key, files.length, true);
+          if (result && result.file !== null && files[result.file]![side === "old" ? "oldPath" : "newPath"] !== result.path) {
+            throw new BadReply(key + " file path");
+          }
+          return result;
+        };
+        const old = range("old");
+        const nw = range("new");
+        const status = oneOf(row["status"], STATUSES, "status");
+        if ((!old && !nw) || status !== (old ? (nw ? "modified" : "removed") : "added")) throw new BadReply("declaration ranges");
+        return {
+          kind, index, package: pkg, verdict, messages, status, name: str(row["name"], "symbol"),
+          matches: quantity(row["matches"], "agent matches", agent), old, new: nw, oldCause: range("old", true), newCause: range("new", true),
+        };
+      }
     }
-    const d = obj(ro["derived"], "derived change");
-    const old = toInterfaceRange(d["old"], "derived old range", files, true);
-    const nw = toInterfaceRange(d["new"], "derived new range", files, true);
-    return {
-      derived: {
-        package: str(d["package"], "derived package"),
-        name: str(d["name"], "derived name"),
-        status: oneOf(d["status"], STATUSES, "derived status"),
-        impact: oneOf(d["impact"], IMPACTS, "derived impact"),
-        messages: arr(d["messages"], "derived messages").map((m) => str(m, "derived message")),
-        old,
-        new: nw,
-      },
-      index: index++,
-      agent: agentRows,
-      disagrees,
-    };
   });
   return {
-    state: oneOf(o["state"], DERIVE_STATES, "derivation state"),
-    error: optStr(o["error"], "derivation error") ?? "",
-    rows,
-    notDerived: arr(o["not_derived"], "not derived").map((n) => {
-      const no = obj(n, "package not derived");
-      return { package: str(no["package"], "package"), reason: str(no["reason"], "reason") };
-    }),
+    state, error, scope: str(o["scope"], "analysis scope"), compared, unchecked, excluded,
+    symbols, diagnostics, breakingSymbols, breaking, all, agent, filter, offset, total, next, rows,
   };
 }
 
@@ -1121,14 +1248,62 @@ function toRanges(v: unknown): (readonly [number, number])[] {
   });
 }
 
+function toSymbolSite(value: unknown, side: SideInfo): SymbolSite | undefined {
+  if (value === undefined) return undefined;
+  if (!side.present) throw new BadReply("symbol on absent side");
+  const site = obj(value, "symbol site");
+  const span = (v: unknown): SymbolSpan => {
+    const [a, b, ...rest] = arr(v, "symbol span");
+    const start = num(a, "symbol start");
+    const end = num(b, "symbol end");
+    if (rest.length || start < 1 || end < start || end > side.lines) throw new BadReply("symbol span");
+    return [start, end];
+  };
+  const header = span(site["header"]);
+  const body = site["body"] === undefined ? undefined : span(site["body"]);
+  const doc = site["doc"] === undefined ? undefined : span(site["doc"]);
+  const first = site["first"] === undefined ? undefined : num(site["first"], "changed body line");
+  if (first !== undefined && (!body || first < body[0] || first > body[1])) throw new BadReply("changed body line outside body");
+  if ((doc && doc[1] > header[0]) || (body && body[0] < header[1])) throw new BadReply("out of order symbol spans");
+  return { header, body, doc, first };
+}
+
+function toSymbols(value: unknown, diff: FileDiff, scope: Scope): SymbolOutline | undefined {
+  if (value === undefined) return undefined;
+  const o = obj(value, "changed symbols");
+  const rows = arr(o["entries"], "changed symbols");
+  const omitted = num(o["omitted"], "omitted symbols");
+  const reason = optStr(o["unavailable"], "symbols unavailable");
+  if (reason !== undefined) {
+    if (!reason || rows.length || omitted !== 0) throw new BadReply("symbols unavailable");
+    return { kind: "unavailable", reason };
+  }
+  if (scope !== "all" || diff.kind !== "text" || diff.large || rows.length > 500 || omitted < 0) throw new BadReply("changed symbols");
+  const entries = rows.map((v): ChangedSymbol => {
+    const r = obj(v, "changed symbol");
+    const name = str(r["name"], "symbol name");
+    const old = toSymbolSite(r["old"], diff.old);
+    const head = toSymbolSite(r["new"], diff.new);
+    const header = bool(r["header"], "header change");
+    const body = bool(r["body"], "body change");
+    const doc = bool(r["doc"], "documentation change");
+    if (!name || (!old && !head) || Boolean(old && head) !== (header || body || doc)) throw new BadReply("changed symbol");
+    if ((body && !old?.body && !head?.body) || (doc && !old?.doc && !head?.doc)) throw new BadReply("missing symbol span");
+    return { name, old, new: head, header, body, doc };
+  });
+  return { kind: "compared", entries, omitted };
+}
+
 function toFileReply(v: unknown): FileReply {
   const o = obj(v, "file reply");
   const diff = toFileDiff(o);
   const wsOnly = o["ws_only"] === undefined ? undefined : arr(o["ws_only"], "ws_only").map((b) => bool(b, "ws_only"));
   if (wsOnly && (diff.kind !== "text" || wsOnly.length !== diff.hunks.length)) throw new BadReply("ws_only does not match the hunks");
+  const scope = o["scope"] === undefined ? "all" : oneOf(o["scope"], ["all", "since"] as const, "scope");
   return {
     diff,
-    scope: o["scope"] === undefined ? "all" : oneOf(o["scope"], ["all", "since"] as const, "scope"),
+    scope,
+    symbols: toSymbols(o["symbols"], diff, scope),
     sinceUnavailable: optStr(o["since_unavailable"], "since_unavailable"),
     wsOnly,
     sinceAdded: toRanges(o["since_added"]),

@@ -10,6 +10,7 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/jacoelho/rvw/internal/highlight"
@@ -21,14 +22,14 @@ import (
 )
 
 type fileJSON struct { //nolint:govet // fieldalignment: field order is the JSON member order.
-	Status      string    `json:"status"`
-	OldPath     string    `json:"old_path,omitzero"`
-	NewPath     string    `json:"new_path,omitzero"`
-	OldMode     string    `json:"old_mode,omitzero"`
-	NewMode     string    `json:"new_mode,omitzero"`
-	VendoredDir string    `json:"vendored_dir,omitzero"`
-	Commentable bool      `json:"commentable"`
-	Round       roundJSON `json:"round,omitzero"`
+	Status      string          `json:"status"`
+	OldPath     string          `json:"old_path,omitzero"`
+	NewPath     string          `json:"new_path,omitzero"`
+	OldMode     source.FileMode `json:"old_mode,omitzero"`
+	NewMode     source.FileMode `json:"new_mode,omitzero"`
+	VendoredDir string          `json:"vendored_dir,omitzero"`
+	Commentable bool            `json:"commentable"`
+	Round       roundJSON       `json:"round,omitzero"`
 }
 
 // commentJSON is a comment as the UI shows it. File is the changed-file index, null for a review
@@ -301,6 +302,7 @@ func (s *Server) getSession(w http.ResponseWriter, r *http.Request, g *generatio
 	}
 	out.Derives = g.reads.derived.eligible()
 	s.writeJSON(w, out)
+	s.facts.sessionServed()
 }
 
 type sideJSON struct {
@@ -323,6 +325,7 @@ type fileDiffJSON struct { //nolint:govet // fieldalignment: field order is the 
 	// WsOnly has one entry per hunk; present only when asked for and computed.
 	WsOnly     []bool             `json:"ws_only,omitzero"`
 	SinceAdded [][2]int           `json:"since_added,omitzero"`
+	Symbols    *symbolsJSON       `json:"symbols,omitzero"`
 	Earlier    []placementOutJSON `json:"earlier"`
 }
 
@@ -361,11 +364,21 @@ func (s *Server) getFile(w http.ResponseWriter, r *http.Request, g *generation) 
 		New:   sideJSON{facts.New.Present, facts.New.Lines, facts.New.Size},
 		Scope: scope, SinceUnavailable: unavailable,
 	}
+	f := g.snap.File(i)
+	var outline sync.WaitGroup
+	if g.snap.VendoredDir(i) == "" && (language.Of(f.OldPath) == language.Go || language.Of(f.NewPath) == language.Go) {
+		outline.Go(func() { out.Symbols = changedSymbols(ctx, f, scope, d) })
+	}
 	var oldSpans, newSpans [][]highlight.Span
 	if facts.Kind == source.KindText && !facts.Large {
 		oldSpans, newSpans, out.Highlighted = highlightSides(ctx, s.highlighter(g, i), d)
 	}
 	out.Hunks, out.GapAfter = buildHunks(d, oldSpans, newSpans)
+	outline.Wait()
+	if err = ctx.Err(); err != nil {
+		s.fail(w, r, err)
+		return
+	}
 	if ws && facts.Kind == source.KindText {
 		// Whitespace hiding degrades to showing every hunk, so a failure is logged, not fatal.
 		if out.WsOnly, err = g.snap.WhitespaceOnly(ctx, d); err != nil {
@@ -953,8 +966,8 @@ type statusJSON struct { //nolint:govet // fieldalignment: field order is the JS
 	Whitespace      []int  `json:"whitespace,omitzero"`
 	WhitespaceDone  bool   `json:"whitespace_done,omitzero"`
 	WhitespaceError string `json:"whitespace_error,omitzero"`
-	// Derivation is how far the interface derivation is: running, done or failed (REQ-NAV-019).
-	Derivation string `json:"derivation"`
+	// Derivation reports API comparison coverage (REQ-NAV-019).
+	Derivation iface.State `json:"derivation"`
 }
 
 // getStatus reports the current generation's line counts found since index `since` and whether
@@ -993,7 +1006,7 @@ func (s *Server) getStatus(w http.ResponseWriter, r *http.Request) {
 		Next: v.next, CountsDone: v.countDone, CountsError: v.countErr,
 		Generated: v.generated, GeneratedDone: v.genDone, GeneratedError: v.genErr,
 		Whitespace: v.ws, WhitespaceDone: v.wsDone, WhitespaceError: v.wsErr,
-		Derivation: g.reads.derived.view().state.String(),
+		Derivation: g.reads.derived.report.Load().State,
 	}
 	for k, fc := range v.counts {
 		out.Counts[k] = countJSON{I: fc.i, Added: fc.c.Added, Deleted: fc.c.Deleted, Binary: fc.c.Binary}

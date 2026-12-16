@@ -193,7 +193,7 @@ func (x *jsScanner) literal(i int, prev string, dot bool) (int, bool) {
 func (x *jsScanner) word(i, e int, prev string, dot bool) {
 	s, w := x.s, x.s[i:e]
 	call := nextIs(s, e, '(')
-	class := ""
+	class := ClassPlain
 	x.expr = false
 	switch {
 	case dot:

@@ -1,7 +1,7 @@
 // Renders one line of code as text nodes: highlight spans and word-diff ranges become classed
 // <span>s. Code is only ever set as text.
 
-import type { Range, Span } from "./api";
+import type { HighlightClass, Range, Span } from "./api";
 
 export function renderCode(el: HTMLElement, text: string, spans: Span[] | undefined, changed: Range[] | undefined): void {
   const segs = segments(text, spans);
@@ -34,7 +34,7 @@ export function renderCode(el: HTMLElement, text: string, spans: Span[] | undefi
 }
 
 /** Highlight spans when they reproduce text exactly; otherwise the plain text. */
-function segments(text: string, spans: Span[] | undefined): [string, string][] {
+function segments(text: string, spans: Span[] | undefined): [HighlightClass, string][] {
   if (spans?.length) {
     let joined = "";
     for (const s of spans) joined += s.t;
@@ -43,7 +43,7 @@ function segments(text: string, spans: Span[] | undefined): [string, string][] {
   return [["", text]];
 }
 
-function piece(cls: string, text: string, changed: boolean): Node {
+function piece(cls: HighlightClass, text: string, changed: boolean): Node {
   if (!cls && !changed) return document.createTextNode(text);
   const span = document.createElement("span");
   if (cls) span.className = `hl-${cls}`;

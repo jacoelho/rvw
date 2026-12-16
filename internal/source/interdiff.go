@@ -8,7 +8,10 @@ import (
 )
 
 // Blob is one side of a file version: its Git mode and blob ID. The zero Blob is an absent side.
-type Blob struct{ Mode, ID string }
+type Blob struct {
+	Mode FileMode
+	ID   string
+}
 
 // Side is one side of a file's diff: its old version or its new one.
 type Side string
@@ -34,17 +37,12 @@ func (f ChangedFile) SideBlob(side Side) Blob {
 // Submodule reports whether b is a gitlink, whose ID names a commit.
 func (b Blob) Submodule() bool { return b.Mode == modeSubmodule }
 
-// modeSymlink is a symbolic link's mode.
-const modeSymlink = "120000"
-
 // Validate reports whether b names a present side as the changed-file list does: a regular,
 // executable, symlink or gitlink mode and a full hexadecimal SHA-1 or SHA-256 object ID. It is the
 // check for a side read from outside git, such as a stored reviewed version, before it reaches a
 // git command.
 func (b Blob) Validate() error {
-	switch b.Mode {
-	case modeRegular, modeExecutable, modeSymlink, modeSubmodule:
-	default:
+	if !b.Mode.blob() && !b.Submodule() {
 		return fmt.Errorf("invalid file mode %q", b.Mode)
 	}
 	if !ValidObjectID(b.ID) {
@@ -56,7 +54,7 @@ func (b Blob) Validate() error {
 // ValidObjectID reports whether id is a full lowercase hexadecimal SHA-1 or SHA-256 object ID other
 // than the zero ID.
 func ValidObjectID(id string) bool {
-	if len(id) != 40 && len(id) != 64 {
+	if !fullIDLength(id) {
 		return false
 	}
 	for _, c := range []byte(id) {
@@ -66,10 +64,6 @@ func ValidObjectID(id string) bool {
 	}
 	return !isZeroID(id)
 }
-
-// symlink reports whether mode is a symbolic link's; regular and executable files compare as one
-// kind, so a diff between them is a mode change and not a type change.
-func symlink(mode string) bool { return mode == modeSymlink }
 
 // ErrNotText reports two versions that git does not compare as text: one is binary, a gitlink or
 // over a large-file limit, or one is a symlink and the other a file.
@@ -84,7 +78,7 @@ type textSides struct {
 // comparableKinds reports whether a and b are of kinds git compares as text: neither a gitlink, and
 // both or neither symlinks.
 func comparableKinds(a, b Blob) bool {
-	return !a.Submodule() && !b.Submodule() && symlink(a.Mode) == symlink(b.Mode)
+	return a.Mode.regular() && b.Mode.regular() || a.Mode == modeSymlink && b.Mode == modeSymlink
 }
 
 // readTextSides reads a then b for a text comparison. It fails with ErrNotText when

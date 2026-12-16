@@ -96,7 +96,7 @@ export class State {
     this.diagrams = s.diagrams;
     this.interfaceChanges = s.interfaceChanges;
     this.derives = s.derives;
-    this.deriveState = s.derives ? "running" : "done";
+    this.deriveState = s.derives ? "running" : "none";
     for (const c of s.comments) this.commentById.set(c.id, c);
     const commented = new Set<number>();
     for (const c of s.comments) if (c.file !== null) commented.add(c.file);
@@ -318,7 +318,7 @@ export class State {
       for (const i of s.whitespace) this.whitespaceFiles.add(i);
       this.notify("whitespace");
     }
-    if (s.derivation !== this.deriveState) {
+    if (this.deriveState === "running" && s.derivation !== "running") {
       this.deriveState = s.derivation;
       this.notify("derivation");
     }

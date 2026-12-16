@@ -530,6 +530,12 @@ kbd {
   font-size: 12.5px;
 }
 
+.interface-index-breaking {
+  color: var(--warning);
+  font-size: 12px;
+  font-weight: 600;
+}
+
 .interface-index-status {
   flex: none;
   margin-left: auto;
@@ -1289,6 +1295,7 @@ kbd {
 /* Dialogs float, so they alone carry a shadow. */
 
 .finish,
+.symbols,
 .palette {
   border: 1px solid var(--border);
   border-radius: var(--radius-sheet);
@@ -1299,6 +1306,7 @@ kbd {
 }
 
 .finish::backdrop,
+.symbols::backdrop,
 .palette::backdrop {
   background: var(--backdrop);
 }
@@ -1618,6 +1626,128 @@ kbd {
   cursor: default;
 }
 
+
+.symbols {
+  padding: 0;
+  width: min(720px, 95vw);
+  max-height: 80vh;
+}
+
+.symbols[open] {
+  display: flex;
+}
+
+.symbols-title,
+.symbol-label,
+.symbol-links,
+.symbol-side,
+.symbols-help {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.symbols-title {
+  padding: 12px 16px 4px;
+  font-size: 15px;
+}
+
+.symbols-count,
+.symbol-label span {
+  padding: 2px 7px;
+  background: var(--raised);
+  border-radius: var(--radius-control);
+  color: var(--muted);
+  font-size: 12px;
+  white-space: nowrap;
+}
+
+.symbols-info {
+  margin: 0 16px 12px;
+  overflow-wrap: anywhere;
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.symbols > .btn {
+  align-self: flex-start;
+  margin: 0 16px 16px;
+}
+
+.symbols-list {
+  overflow: auto;
+  border-top: 1px solid var(--rule);
+}
+
+.symbol {
+  padding: 10px 16px;
+  border-bottom: 1px solid var(--rule);
+}
+
+.symbol:focus-within {
+  background: var(--sheet-hover);
+}
+
+.symbol-label {
+  justify-content: space-between;
+}
+
+.symbol-label code {
+  min-width: 0;
+  font: 600 13px/20px var(--mono);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.symbol-links {
+  overflow-x: auto;
+  flex-wrap: wrap;
+  gap: 4px 16px;
+  padding: 4px 0;
+}
+
+.symbol-side {
+  flex: none;
+  gap: 4px;
+  white-space: nowrap;
+  font-size: 12px;
+}
+
+.symbol-side + .symbol-side {
+  padding-left: 16px;
+  border-left: 1px solid var(--control);
+}
+
+.symbol-side button {
+  padding: 4px 6px;
+  border-radius: 4px;
+}
+
+.symbol-side button:focus-visible {
+  outline-offset: -2px;
+}
+
+.symbols-help {
+  flex-wrap: wrap;
+  gap: 6px;
+  padding: 10px 16px;
+  color: var(--muted);
+  background: var(--raised);
+  font-size: 12px;
+}
+
+.symbols-help kbd {
+  border: 1px solid var(--control);
+  padding: 3px 5px;
+  border-radius: 4px;
+  color: var(--fg);
+  background: var(--sheet);
+}
+
+.symbols-help kbd:nth-child(n+3) {
+  margin-left: 8px;
+}
 
 /* Search palette */
 
@@ -1997,6 +2127,24 @@ kbd {
   color: var(--muted);
 }
 
+@media (min-width: 901px) and (max-width: 1340px) {
+  .top {
+    gap: 8px;
+  }
+
+  .top-progress {
+    margin-left: 0;
+  }
+
+  .strip-canvas {
+    width: clamp(72px, 45vw - 400px, 200px);
+  }
+
+  .search-btn {
+    width: auto;
+  }
+}
+
 /* Narrow windows: the tree folds away behind the Files button and opens over the sheet; the
    sheet becomes the window's width. The spacer becomes a line break, so the bar keeps its actions
    on one line and the progress and the view toggles drop to a second. */
@@ -2079,7 +2227,7 @@ kbd {
     display: none;
   }
 
-  .fh-actions .btn {
+  .fh-actions .btn:not(.fh-symbols) {
     display: none;
   }
 
@@ -2392,9 +2540,85 @@ kbd {
 }
 
 .interface-head {
+  max-height: 45%;
+  overflow: auto;
+  overflow-wrap: anywhere;
+}
+
+.interface-summary {
   display: flex;
-  flex-direction: column;
-  gap: 2px;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 16px;
+}
+
+.interface-title {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 12px;
+  width: 100%;
+}
+
+.interface-state {
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.interface-scope {
+  margin-left: auto;
+}
+
+.interface-scope[open] {
+  width: 100%;
+}
+
+.interface-scope summary {
+  width: fit-content;
+  color: var(--link);
+  cursor: pointer;
+}
+
+.interface-scope p {
+  margin: 4px 0;
+}
+
+.interface-breaking {
+  color: var(--warning);
+}
+
+.interface-notice:not(:empty) {
+  margin-top: 6px;
+  color: var(--muted);
+}
+
+.interface-relationship {
+  margin: 0;
+}
+
+.interface-scope,
+.interface-relationship {
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.interface-controls:not(:empty) {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 8px;
+  margin-top: 10px;
+  font-size: 12px;
+}
+
+.interface-controls .btn {
+  font-size: 12px;
+}
+
+.interface-clear {
+  max-width: 40%;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .interface-counts {
@@ -2404,8 +2628,9 @@ kbd {
 
 .interface-claims {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 6px;
+  gap: 4px 8px;
   margin: 0;
   color: var(--muted);
   font-variant-numeric: tabular-nums;
@@ -2421,7 +2646,8 @@ kbd {
 /* Each change is a card: a head band naming it over a body with its description and code, with
    space between cards so where one change ends is never a matter of reading a hairline. */
 .interface-row {
-  padding: 6px 16px;
+  padding: 7px 16px;
+  overflow-wrap: anywhere;
 }
 
 .interface-row:focus {
@@ -2431,7 +2657,7 @@ kbd {
 .interface-card {
   overflow: hidden;
   border: 1px solid var(--border);
-  border-radius: var(--radius-control);
+  border-radius: var(--radius-card);
   background: var(--sheet);
 }
 
@@ -2442,6 +2668,7 @@ kbd {
 
 .interface-row-head {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 8px;
   min-width: 0;
@@ -2451,7 +2678,17 @@ kbd {
 }
 
 .interface-body {
-  padding: 2px 12px 12px;
+  padding: 4px 12px 12px;
+}
+
+.interface-comparison:has(> :nth-child(2)) {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 360px), 1fr));
+  column-gap: 12px;
+}
+
+.interface-range {
+  min-width: 0;
 }
 
 .interface-name {
@@ -2500,13 +2737,14 @@ kbd {
 
 .interface-range-head {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 8px;
   margin: 8px 0 4px;
 }
 
 .interface-side {
-  width: 40px;
+  min-width: 40px;
   color: var(--muted);
   font-size: 12px;
 }
@@ -2525,8 +2763,9 @@ kbd {
 }
 
 .interface-code {
+  box-sizing: content-box;
   min-height: calc(var(--lines) * var(--row));
-  overflow: hidden;
+  overflow-x: auto;
   border: 1px solid var(--rule);
   border-radius: 4px;
   background: var(--sheet);
@@ -2540,6 +2779,8 @@ kbd {
 
 .interface-line {
   display: flex;
+  width: max-content;
+  min-width: 100%;
   height: var(--row);
   line-height: var(--row);
   white-space: pre;
@@ -2563,9 +2804,7 @@ kbd {
 }
 
 .interface-text {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
+  padding-right: 8px;
 }
 
 .interface-cut {
@@ -2582,15 +2821,37 @@ kbd {
 }
 
 .interface-not-derived {
-  margin: 2px 0 0;
   color: var(--muted);
+  font-size: 12px;
+}
+
+.interface-not-derived[open] {
+  width: 100%;
+}
+
+.interface-unchecked {
+  padding: 5px 8px;
+  border: 1px solid var(--notice-border);
+  border-radius: var(--radius-control);
+  background: var(--notice-bg);
+  color: var(--notice-ink);
+}
+
+.interface-unchecked summary {
+  font-weight: 600;
 }
 
 .interface-not-derived summary {
   cursor: pointer;
 }
 
-.interface-not-derived ul {
+.interface-page {
+  margin: 0 6px;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.interface-details {
   margin: 4px 0 0;
   padding: 0;
   list-style: none;
@@ -2603,13 +2864,31 @@ kbd {
 }
 
 .interface-not-derived code {
-  flex: none;
+  max-width: 50%;
   font: 12px/1.6 var(--mono);
+}
+
+.interface-overlap,
+.interface-package {
+  background: none;
+  border: none;
+  padding: 0;
+  cursor: pointer;
+  color: var(--link);
+  font-size: 12px;
+}
+
+.interface-overlap:hover,
+.interface-package:hover {
+  text-decoration: underline;
 }
 
 .interface-package {
   min-width: 0;
   margin-left: auto;
+  padding: 1px 6px;
+  border: 1px solid var(--control);
+  border-radius: var(--radius-control);
   overflow: hidden;
   color: var(--muted);
   font: 12px/1.6 var(--mono);
@@ -2617,10 +2896,17 @@ kbd {
   white-space: nowrap;
 }
 
-.interface-unlisted,
-.interface-disagrees {
-  flex: none;
-  color: var(--warning);
+.interface-different,
+.badge.rvw.interface-impact.impact-breaking {
+  background: var(--notice-bg);
+  color: var(--notice-ink);
+  box-shadow: inset 0 0 0 1px var(--notice-border);
+  font-weight: 600;
+}
+
+.interface-different {
+  padding: 2px 6px;
+  border-radius: 4px;
   font-size: 12px;
 }
 
@@ -2633,6 +2919,7 @@ kbd {
 
 .interface-agent {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 8px;
   min-width: 0;
@@ -2645,10 +2932,8 @@ kbd {
 
 .interface-agent-note {
   min-width: 0;
-  overflow: hidden;
   color: var(--muted);
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  white-space: pre-wrap;
 }
 
 .interface-where {

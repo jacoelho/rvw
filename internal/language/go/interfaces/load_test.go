@@ -1,0 +1,256 @@
+package interfaces_test
+
+import (
+	"bytes"
+	"encoding/gob"
+	"fmt"
+	"strings"
+	"testing"
+
+	"github.com/jacoelho/rvw/internal/iface"
+	"github.com/jacoelho/rvw/internal/language/go/interfaces"
+)
+
+func TestIgnoredGenerator(t *testing.T) {
+	needGo(t)
+	old, nw := pair(goMod)
+	old["p/generate.go"] = "//go:build ignore\n\npackage main\n"
+	nw["p/generate.go"] = "//go:build ignore\n\npackage !\n"
+	got, not := extract(t, interfaces.Extractor{}, iface.MaxTreeBytes, old, nw)
+	if len(not) != 0 || len(got) != 1 || got[0].Name != "F" || got[0].Status != iface.Modified {
+		t.Fatalf("ignored generator blocked the comparison: %+v, %+v", got, not)
+	}
+}
+
+func TestOfflineVendor(t *testing.T) {
+	needGo(t)
+	t.Setenv("GOMODCACHE", t.TempDir())
+	t.Setenv("GOFLAGS", "-mod=mod")
+	old, nw := pair(goMod + "require example.invalid/dep v1.0.0\n")
+	for _, side := range []memTree{old, nw} {
+		side["vendor/modules.txt"] = "# example.invalid/dep v1.0.0\n## explicit; go 1.22\nexample.invalid/dep\n"
+		side["vendor/example.invalid/dep/dep.go"] = "package dep\n"
+	}
+	got, not := extract(t, interfaces.Extractor{}, iface.MaxTreeBytes, old, nw)
+	if len(not) != 0 || len(got) != 1 || got[0].Name != "F" || got[0].Status != iface.Modified {
+		t.Fatalf("expected F with an empty module cache and vendored dependency: %+v, %+v", got, not)
+	}
+}
+
+func TestSiblingReplacement(t *testing.T) {
+	needGo(t)
+	const mod = goMod + "require example.invalid/shared v1.0.0\nreplace example.invalid/shared => ../shared\n"
+	makeSide := func(arg string) memTree {
+		return memTree{
+			"app/go.mod":    mod,
+			"app/api.go":    "package app\nimport \"example.invalid/shared\"\nfunc F(" + arg + ") {}\n",
+			"shared/go.mod": "module example.invalid/shared\n\ngo 1.22\n",
+			"shared/t.go":   "package shared\ntype T int\n",
+		}
+	}
+	old, nw := makeSide("shared.T"), makeSide("*shared.T")
+	got, not := extract(t, interfaces.Extractor{}, iface.MaxTreeBytes, old, nw)
+	if len(not) != 0 || len(got) != 1 || got[0].Name != "F" || got[0].Status != iface.Modified {
+		t.Fatalf("expected F via unchanged sibling module: %+v, %+v", got, not)
+	}
+	limit := int64(len(nw["app/go.mod"]) + len(nw["app/api.go"]))
+	got, not = extract(t, interfaces.Extractor{}, limit, old, nw)
+	if len(got) != 0 || len(not) != 1 || !strings.Contains(not[0].Reason, "../shared") || !strings.Contains(not[0].Reason, "exceed") {
+		t.Fatalf("expected sibling module charged to the same side budget: %+v, %+v", got, not)
+	}
+}
+
+func TestActivePackageIsolation(t *testing.T) {
+	needGo(t)
+	old, nw := pair(goMod)
+	old["broken/b.go"] = "package broken\n"
+	nw["broken/b.go"] = "package !\n"
+	old["cmd/main.go"] = "package main\nfunc main() {}\n"
+	nw["cmd/main.go"] = "package main\nfunc main() { missing() }\n"
+	got, out := run(t, interfaces.Extractor{}, iface.MaxTreeBytes, old, nw, changed(old, nw))
+	if len(got) != 1 || got[0].Name != "F" || len(out.Unchecked) != 1 || out.Unchecked[0].Subject != "broken" || len(out.Excluded) != 1 {
+		t.Fatalf("expected F, one malformed package and one excluded command, got %+v and %+v", got, out)
+	}
+}
+
+func TestBrokenCommandDoesNotSuppressDeletion(t *testing.T) {
+	needGo(t)
+	old := memTree{"go.mod": goMod, "lost/lost.go": "package lost\nfunc X() {}\n", "cmd/main.go": "package main\nfunc main() {}\n"}
+	nw := memTree{"go.mod": goMod, "cmd/main.go": "package main\nfunc main() { missing() }\n"}
+	got, out := run(t, interfaces.Extractor{}, iface.MaxTreeBytes, old, nw, changed(old, nw))
+	if len(got) != 1 || got[0].Name != "X" || got[0].Status != iface.Removed || len(out.Unchecked) != 0 || len(out.Excluded) != 1 {
+		t.Fatalf("expected X removed, command excluded, got %+v and %+v", got, out)
+	}
+}
+
+func TestMixedOrMalformedPackageIsNotAConfirmedCommand(t *testing.T) {
+	needGo(t)
+	for _, other := range []string{"package other", "package !"} {
+		head := memTree{"go.mod": goMod, "p/main.go": "package main\nfunc main() {}\n", "p/x.go": other}
+		got, out := run(t, interfaces.Extractor{}, iface.MaxTreeBytes, memTree{}, head, changed(memTree{}, head))
+		if len(got) != 0 || len(out.Unchecked) != 1 || len(out.Excluded) != 0 {
+			t.Fatalf("expected a package error for %q, got %+v and %+v", other, got, out)
+		}
+	}
+}
+
+func TestBadImportDirectoryIsolation(t *testing.T) {
+	needGo(t)
+	old, nw := pair(goMod)
+	nw["bad dir/main.go"] = "package main\nfunc main(){}\n"
+	nw["bad/b.go"] = "package bad\nfunc Added(){}\n"
+	got, not := extract(t, interfaces.Extractor{}, iface.MaxTreeBytes, old, nw)
+	if len(got) != 2 || got[0].Name != "Added" || got[1].Name != "F" || len(not) != 1 || not[0].Subject != "bad dir" || !strings.Contains(not[0].Reason, "bad dir") {
+		t.Fatalf("expected Added and F, and the bad path alone unchecked, got %+v and %+v", got, not)
+	}
+}
+
+func TestKnownFailedIdentity(t *testing.T) {
+	needGo(t)
+	old := memTree{"go.mod": goMod, "lost/lost.go": "package lost\nfunc X(){}\n", "other/other.go": "package other\nfunc O(){}\n"}
+	nw := memTree{"go.mod": goMod, "other/other.go": "package other\nfunc O(){ undefined() }\n"}
+	for _, sides := range [][2]memTree{{old, nw}, {nw, old}} {
+		got, not := extract(t, interfaces.Extractor{}, iface.MaxTreeBytes, sides[0], sides[1])
+		if len(got) != 1 || got[0].Name != "X" || len(not) != 1 || not[0].Subject != "other" || !strings.Contains(not[0].Reason, "undefined") {
+			t.Fatalf("expected unrelated X and failed other, got %+v and %+v", got, not)
+		}
+	}
+}
+
+func TestMovedFailedIdentity(t *testing.T) {
+	needGo(t)
+	old := memTree{"a/go.mod": goMod, "a/api.go": "package api\nfunc X(){}\n", "a/lost/lost.go": "package lost\nfunc Y(){}\n"}
+	nw := memTree{"b/go.mod": goMod, "b/api.go": "package api\nfunc X(){ undefined() }\n"}
+	for i := range 2 {
+		if i == 1 {
+			nw["c/go.mod"] = goMod
+			nw["c/api.go"] = "package api\nfunc X(){}\n"
+		}
+		got, not := extract(t, interfaces.Extractor{}, iface.MaxTreeBytes, old, nw)
+		if len(got) != 1 || got[0].Name != "Y" || len(not) != 2+i {
+			t.Fatalf("expected only Y removed alongside unresolved move, got %+v and %+v", got, not)
+		}
+	}
+}
+
+func TestReplacementManifestLimit(t *testing.T) {
+	needGo(t)
+	oversize := "module example.invalid/shared\n\n//" + strings.Repeat("a", 16<<20)
+	for _, p := range []string{"../shared", "./shared"} {
+		old := memTree{}
+		nw := memTree{"app/go.mod": goMod + "require example.invalid/shared v1.0.0\nreplace example.invalid/shared => " + p + "\n",
+			"app/p.go": "package p\nimport _ \"example.invalid/shared\"\nfunc F(){}\n"}
+		root := "shared/"
+		if p == "./shared" {
+			root = "app/shared/"
+		}
+		nw[root+"go.mod"] = oversize
+		nw[root+"t.go"] = "package shared"
+		got, out := run(t, interfaces.Extractor{}, iface.MaxTreeBytes, old, nw, []iface.File{{NewPath: "app/p.go"}})
+		if len(got) != 0 || len(out.Unchecked) != 1 || !strings.Contains(out.Unchecked[0].Reason, p) || !strings.Contains(out.Unchecked[0].Reason, "16 MiB") {
+			t.Fatalf("expected oversize %q failure, got %+v and %+v", p, got, out)
+		}
+	}
+}
+
+func TestUnknownIdentitySuppressesDeletion(t *testing.T) {
+	needGo(t)
+	old := memTree{"a/go.mod": goMod, "a/api.go": "package api\nfunc X(){}\n"}
+	nw := memTree{"b/api.go": "package api\nfunc X(){}\n"}
+	got, not := extract(t, interfaces.Extractor{}, iface.MaxTreeBytes, old, nw)
+	if len(got) != 0 || len(not) != 2 {
+		t.Fatalf("cannot prove removal without module identity on new side, got %+v and %+v", got, not)
+	}
+}
+
+func TestReusedDirectoryWithUnrelatedFailure(t *testing.T) {
+	needGo(t)
+	base := memTree{"a/go.mod": goMod, "a/p.go": "package p\nfunc X(){}\n"}
+	failure := memTree{"a/go.mod": "module example.com/other\n\ngo 1.22\n", "a/p.go": "package p\nfunc Other(){missing()}\n"}
+	move := memTree{"a/go.mod": failure["a/go.mod"], "a/p.go": failure["a/p.go"], "b/go.mod": goMod, "b/p.go": "package p\nfunc X(i int){}\n"}
+	for _, tc := range []struct {
+		old, nw memTree
+		want    iface.Status
+	}{
+		{base, move, iface.Modified},
+		{move, base, iface.Modified},
+		{base, failure, iface.Removed},
+		{failure, base, iface.Added},
+	} {
+		got, not := extract(t, interfaces.Extractor{}, iface.MaxTreeBytes, tc.old, tc.nw)
+		if len(got) != 1 || got[0].Name != "X" || got[0].Status != tc.want || got[0].Package != "example.com/m" || len(not) != 1 || not[0].Subject != "a" || !strings.Contains(not[0].Reason, "missing") {
+			t.Errorf("want X %s and only a unchecked, got %+v and %+v", tc.want, got, not)
+		}
+	}
+}
+
+func TestManifestIdentityOnLoadFailure(t *testing.T) {
+	needGo(t)
+	old := memTree{"a/go.mod": goMod, "a/p.go": "package p\nfunc X(){}\n"}
+	for _, tc := range []struct {
+		mod, dir, reason string
+	}{
+		{"module example.com/other\n\ngo 1.75\n", "b", "1.75"},
+		{"module other\n\ngo 1.22\nreplace example.com/dep => ../../outside\n", "b", "escapes"},
+		{"module example.com/other\n\ngo 1.22\n", "b/bad@name", "bad@name"},
+	} {
+		nw := memTree{"b/go.mod": tc.mod, tc.dir + "/p.go": "package p\nfunc Other(){}\n"}
+		got, not := extract(t, interfaces.Extractor{}, iface.MaxTreeBytes, old, nw)
+		if len(got) != 1 || got[0].Name != "X" || got[0].Status != iface.Removed || len(not) != 1 || not[0].Subject != tc.dir || !strings.Contains(not[0].Reason, tc.reason) {
+			t.Errorf("want X removed and %s failure, got %+v and %+v", tc.dir, got, not)
+		}
+	}
+}
+
+func metadataFixture(mod string) (memTree, []string) {
+	tree := memTree{"a/go.mod": mod}
+	var dirs []string
+	for i := range 64 {
+		d := fmt.Sprintf("a/p%02d", i)
+		dirs = append(dirs, d)
+		tree[d+"/p.go"] = "package p\nfunc X(){}"
+	}
+	return tree, dirs
+}
+
+func TestWorkerRequestSharesModuleMetadata(t *testing.T) {
+	for _, mod := range []string{
+		"module example.com/" + strings.Repeat("x", 64<<10) + "\n\ngo 1.22\n",
+		goMod + "replace example.com/other => ../../" + strings.Repeat("x", 64<<10) + "\n",
+	} {
+		side, dirs := metadataFixture(mod)
+		in, err := interfaces.PrepareInput(t.Context(), t.TempDir(), iface.Request{Old: memTree{}, New: side, Dirs: dirs, Limit: iface.MaxTreeBytes})
+		if err != nil {
+			t.Fatal(err)
+		}
+		var buf bytes.Buffer
+		if err := gob.NewEncoder(&buf).Encode(in); err != nil {
+			t.Fatal(err)
+		}
+		if n := buf.Len(); n < 64<<10 || n > 72<<10 {
+			t.Fatalf("%d bytes to pass one 64 KiB module to 64 candidates", n)
+		}
+		t.Logf("%d bytes for %d candidates", buf.Len(), len(dirs))
+	}
+}
+
+func TestWorkerSkipsOverBudgetModule(t *testing.T) {
+	needGo(t)
+	for _, mod := range []string{
+		"module example.com/" + strings.Repeat("x", 256<<10) + "\n\ngo 1.22\n",
+		goMod + "replace example.com/other => ../../" + strings.Repeat("x", 256<<10) + "\n",
+	} {
+		nw, dirs := metadataFixture(mod)
+		nw["z/go.mod"] = goMod
+		nw["z/p.go"] = "package p\nfunc Good(){}"
+		got, not := extract(t, interfaces.Extractor{}, iface.MaxTreeBytes, memTree{}, nw)
+		if len(got) != 1 || got[0].Name != "Good" || len(not) != len(dirs) {
+			t.Fatalf("expected only Good and %d unchecked directories, got %d and %d", len(dirs), len(got), len(not))
+		}
+		for i, n := range not {
+			if n.Subject != dirs[i] || !strings.Contains(n.Reason, "16 MiB") {
+				t.Fatalf("expected metadata limit for %s, got %.128s", dirs[i], n.Reason)
+			}
+		}
+	}
+}

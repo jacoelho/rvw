@@ -41,7 +41,7 @@ func (s *Snapshot) GoGenerated(ctx context.Context) ([]bool, error) {
 		if path == "" {
 			tree, path, mode = s.baseTree, f.OldPath, f.OldMode
 		}
-		if !strings.HasSuffix(path, ".go") || (mode != "100644" && mode != "100755") {
+		if !strings.HasSuffix(path, ".go") || !mode.regular() {
 			continue
 		}
 		paths[tree] = append(paths[tree], path)

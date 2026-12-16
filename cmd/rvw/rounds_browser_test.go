@@ -241,7 +241,7 @@ func TestBrowserHideWhitespaceAndDirectoryMarks(t *testing.T) {
 	viewed := func() []int { return p.roundSession().Viewed }
 	waitViewed := func(what string, want []int) {
 		pg.t.Helper()
-		pg.waitTrue(what, fmt.Sprintf(`(%s)?.checked === %v`, dirDCheck, len(want) == 3))
+		pg.waitTrue(what, fmt.Sprintf(`%s.includes("%d viewed") && (%s)?.checked === %v`, totals, len(want), dirDCheck, len(want) == 3))
 		if got := viewed(); !slices.Equal(got, want) {
 			pg.fatalf("%s: the session's viewed files are %v, want %v", what, got, want)
 		}

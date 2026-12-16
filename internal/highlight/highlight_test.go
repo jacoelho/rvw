@@ -158,12 +158,12 @@ func TestLinesCoverText(t *testing.T) {
 	}
 }
 
-// classes returns the class of each byte of text, from lines; LF bytes have class "\n".
-func classes(lines [][]highlight.Span) []string {
-	var out []string
+// classes returns the class of each byte of text, including a placeholder for each LF.
+func classes(lines [][]highlight.Span) []highlight.Class {
+	var out []highlight.Class
 	for i, line := range lines {
 		if i > 0 {
-			out = append(out, "\n")
+			out = append(out, highlight.ClassPlain)
 		}
 		for _, s := range line {
 			for range len(s.Text) {
@@ -177,7 +177,7 @@ func classes(lines [][]highlight.Span) []string {
 // want is one expectation: the n-th (from 0) occurrence of text in the source has class.
 type want struct {
 	text  string
-	class string
+	class highlight.Class
 	n     int
 }
 
@@ -198,10 +198,10 @@ func expect(t *testing.T, name, src string, wants []want) {
 			off = from + j
 			from = off + 1
 		}
-		got := map[string]bool{}
+		got := map[highlight.Class]bool{}
 		for b := off; b < off+len(w.text); b++ {
-			if c := byByte[b]; c != "\n" {
-				got[c] = true
+			if src[b] != '\n' {
+				got[byByte[b]] = true
 			}
 		}
 		if len(got) != 1 || !got[w.class] {
@@ -210,7 +210,7 @@ func expect(t *testing.T, name, src string, wants []want) {
 	}
 }
 
-func keys(m map[string]bool) []string {
+func keys(m map[highlight.Class]bool) []string {
 	var ks []string
 	for k := range m {
 		ks = append(ks, fmt.Sprintf("%q", k))
@@ -226,7 +226,7 @@ const (
 	f = highlight.ClassFunction
 	y = highlight.ClassType
 	o = highlight.ClassOperator
-	p = "" // plain
+	p = highlight.ClassPlain
 )
 
 // TestClasses checks the class of chosen tokens in each language against the language's
@@ -569,7 +569,7 @@ func TestLinesSpanCap(t *testing.T) {
 	if got := first[1]; got.Class != highlight.ClassOperator || got.Text != "+" {
 		t.Errorf("span 2 = %+v, want the classed operator +", got)
 	}
-	if last := first[len(first)-1]; last.Class != "" || len(last.Text) < len(long)/2 {
+	if last := first[len(first)-1]; last.Class != highlight.ClassPlain || len(last.Text) < len(long)/2 {
 		t.Errorf("last span = class %q, %d bytes; want the plain rest of the line", last.Class, len(last.Text))
 	}
 	if got := lines[1]; len(got) < 4 || got[0] != (highlight.Span{Class: highlight.ClassKeyword, Text: "func"}) {
@@ -590,7 +590,7 @@ func TestLinesKeep(t *testing.T) {
 			// Growing one line's spans must leave the next line's alone.
 			for i := range len(full) - 1 {
 				next := fmt.Sprint(full[i+1])
-				_ = append(full[i], highlight.Span{Class: "x", Text: "x"})
+				_ = append(full[i], highlight.Span{Class: highlight.ClassKeyword, Text: "x"})
 				if got := fmt.Sprint(full[i+1]); got != next {
 					t.Fatalf("appending to line %d changed line %d to %s", i+1, i+2, got)
 				}

@@ -127,6 +127,11 @@ which revision 18 accepted**: a package is eligible through a changed file's old
 derivation only when it serves a new snapshot, and a module whose files cannot be written is a reason a package is not
 derived.
 
+**Proposed revision 21 against 708e246** (Q-69). Revision 20 remains the latest accepted revision.
+The amendments below describe the candidate build. They replace only the named clauses for this
+proposal. Earlier acceptance and proposal statuses, including the separate clauses in REQ-PERF-003,
+are unchanged. REQ-CMT-018, REQ-SES-018/019 and REQ-NAV-020 continue to apply.
+
 ## Intent and boundary
 
 A coding agent finishes a change and needs a human decision before it continues. The agent runs one `rvw` command.
@@ -248,10 +253,10 @@ two and INV-PLAT-005 clears the environment.
 - **Interface change**: a name, an optional note and impact, and a line range on the old side, the new side or both,
   covering lines the change removes or adds, from the seed (REQ-CMT-018). Its status is Added when it has a new range
   alone, Removed when it has an old range alone, and Modified when it has both.
-- **Derived interface change**: an exported Go object (a package-level name, a method or a field) whose type differs
-  between the two sides of the snapshot, or that exists on one side alone, found by type-checking the changed packages
-  (REQ-API-004): a package path, a name, a status, an impact, Go's description of the change, and the declaration's lines
-  on each side it exists on.
+- **Derived interface change** (proposed revision 21): a compatibility finding attributed uniquely to
+  an affected Go declaration, with import path, symbol, status, verdict, reasons and declaration
+  ranges. A package diagnostic has reasons and a verdict but no uniquely established declaration.
+  A syntax edit describes physical source changes independently of compatibility.
 - **Review ledger**: what the human has reviewed in one worktree, kept across sessions: per file key, the reviewed
   version; the earlier comments; and the Hide whitespace setting of the last recorded round.
 - **Reviewed version**: for one file key, the file version whose viewed mark was set when a review result carrying it
@@ -948,6 +953,11 @@ Status: accepted
 Statement: While the session has interface changes, the review UI shall offer an Interface changes view in the sidebar (REQ-NAV-020), labelled as the agent's list, whose panel lists each row below by name and status in the rows' order, a name showing its row when activated, and show the view, when chosen, in the place of the file view: first the number of entries of each status in words, then the number of entries and of each impact, labelled as the agent's; then one row per interface change in seed order with its name, its status as a word, each range's lines quoted from the snapshot with the patch's removed and added marks, its impact and note labelled as the agent's, and a control per range that shows that file at that range; rows are rendered as REQ-PERF-001 requires, and a row's quotes are read only when the row is shown. The human shall reach the view's tab, each name, each row and each range's control from the keyboard as well as the pointer.
 Basis: Accepted (Q-64, Q-67). One list answers what changed for the code's callers before the human reads the files. Counts and quotes come from the snapshot and carry no agent label; the name, note, impact and the list's completeness are the agent's claims and say so. Status is a word and a line mark, never colour alone.
 
+**Proposed revision 21 amendment.** Keep the seed order and claims in Agent, including during analysis or failure.
+Count each entry once. Retain the initial landing view. Name agent-authored diagrams, steps and
+notes as such. Neither reading a finding nor navigating its evidence marks a file viewed, resolves
+comments or changes the delivered review.
+
 #### REQ-NAV-018 — Diagram change marks
 
 Status: accepted
@@ -960,13 +970,38 @@ Status: accepted
 Statement: While the session has diagrams or interface changes, the review UI shall show in the sidebar a column of tabs, one per view in the order Diagrams, Interface changes and Files, each with its icon and count and named on hover and to assistive technology, beside the chosen view's panel alone; the chosen view is the one listing what the place of the file view shows: Diagrams for a diagram, Interface changes for that view, Files for a file; choosing Diagrams shows the diagram shown last, Interface changes its view, and Files the file shown last, or the first file when none was; the Files panel holds the file filter, the order choice (REQ-NAV-012) and the file list; and the human shall reach each tab from the keyboard as well as the pointer.
 Basis: Accepted (Q-67). Above the file list, the diagrams and the Interface changes entry did not read as places the human could go, and they pushed the files down. One view per panel gives each list the sidebar's height, and a tab that follows what the sheet shows keeps the two from disagreeing. Without diagrams or interface changes the sidebar holds the files alone, as before.
 
-### Syntax highlighting
-
 #### REQ-NAV-019 — Derived rows in the Interface changes view
 
 Status: accepted
 Statement: While the session has eligible packages (REQ-API-001), the Interface changes view (REQ-NAV-017) shall list each derived change as one row showing its impact and Go's description labelled as rvw's, with the agent entries whose range overlaps one of its ranges on the same file and side; mark a derived row with no such entry as not in the agent's list, and an agent entry that claims an impact as disagreeing when exactly one of that impact and the derived one is `breaking`; list each agent entry that overlaps no derived change as REQ-NAV-017 does; count statuses over derived rows plus those agent entries; show while derivation runs that it is running; and name each package not derived with its reason.
 Basis: Accepted (Q-65). The entry's presence follows the changed-file list, so it does not appear partway through the session. An agent entry may name a flag or a route that no Go object matches, so unmatched entries stay; joining by name would hide them. Go's compatibility rules tell a breaking change from one that is not and nothing finer, so the agent's `additive` and `compatible` both agree with a derived `additive`.
+
+**Proposed revision 21 amendment.** Replace the join and counts. All lists symbols by package and name, then
+package diagnostics, then unattached entries in seed order. Breaking includes every breaking symbol
+and diagnostic. Count symbols, diagnostics and agent entries separately. Filter the index and
+details together by package or impact with stable rail totals, previous and next breaking navigation
+and unchecked work above every filter. Show overlapping agent range with match count, no overlapping
+range or declaration outside changed files. Match only intersecting lines in the same changed file
+and side of the affected declaration. Different impact requires an explicit claim and exactly one
+breaking assessment. Infer no omission or agreement. Use generation, kind and original index for
+paged details, associations and lazy quotes. Keep focus on publication. Offer source jumps at
+available ranges, location text otherwise, disclose quote cuts and restore filter, focus and scroll
+on return. Discard stale deliveries. Offer manual retry of a failed read.
+
+#### REQ-NAV-021 — Changed symbols
+
+Status: proposed (revision 21)
+Statement: Offer Changed symbols for regular non-vendored Go text in All, including tests, commands
+and build-constrained files. In Since offer Show all first. Distinguish header, body and attached
+documentation byte changes, including formatting, independently of build selection. Pair by package
+and name or receiver base and method within this Git file pair. Keep shared initialisers grouped and
+ambiguous edits unpaired. Subtract identical copies of ambiguous declarations in the same package
+by count before reporting unmatched locations. Offer physical signature and first changed body locations and return
+to the list. Reject partial syntax or unsupported pairs with a reason. Preserve real single-sided
+files. Never infer compatibility, coverage or test status.
+Basis: Proposed (Q-69). This uses the existing file read and adds no repository search.
+
+### Syntax highlighting
 
 #### REQ-HL-001 — Highlighted languages
 
@@ -988,11 +1023,31 @@ Status: accepted
 Statement: After the review UI is served, the rvw command shall derive interface changes for each Go package directory that holds a changed file whose old or new path ends in `.go` and not `_test.go`, that is not in a vendored directory (REQ-NAV-004), and whose package is not `main` on a side where it exists.
 Basis: Accepted (Q-65); the old path, accepted in revision 20 (Q-68). Type information can change through a file the change does not touch only via a changed package, so the changed packages are the ones to compare. Test files and `main` packages export nothing another package imports. A file moved or renamed out of a package changes the package it left, which its displayed path does not name.
 
+**Proposed revision 21 amendment.** Use one sorted set of directories for scheduling, analysis and timeouts,
+from each exact non-test Go path on either side of non-vendored changes. No manifest-only selection.
+After the first session response write attempt, determine package kind. A changed refresh queues
+the replacement immediately once that attempt has happened. A confirmed command excludes
+the pair. Compare successfully loaded libraries by unique import path across candidate directories,
+including moves. Duplicate identities leave all involved directories unchecked. Compare against
+an empty package only on proven absence of that identity, including an established path change.
+Suppress unmatched findings where an unresolved candidate could supply the other side. A failed
+load with a known import path blocks only that identity. A directory reused for a different
+library can still supply one side of a comparison.
+
 #### REQ-API-002 — Trees to type-check
 
 Status: accepted
 Statement: For each side, the rvw command shall write the files of each Go module root holding an eligible package, read from that side's snapshot tree through `git ls-tree` and object reads, into a new directory that only the current user can read, outside the repository, and remove it when derivation ends, is cancelled, or the session exits.
 Basis: Accepted (Q-65). `uncommitted` has a snapshot tree too (Definitions), so every source works. `git archive` is not used: `export-ignore` and `export-subst` attributes drop or rewrite files. The worktree is never type-checked: it may differ from the head tree, and the toolchain must not write in the repository.
+
+**Proposed revision 21 amendment.** Materialise overlapping module roots once per side, load each selected
+module at most once per side and retain no tool or syntax data after comparison. Include in-tree
+local replacements under the same byte limit. Reject escapes, a replacement that would require
+rewriting a previously copied subdirectory, and manifests over 16 MiB before loading.
+Allow 16 MiB per side for import paths and module preparation errors counted across candidate
+directories. In module-root order, report a module that would exceed the remaining allowance
+as unchecked and continue with the remaining allowance.
+Attribute source only inside that side.
 
 #### REQ-API-003 — Offline toolchain
 
@@ -1000,11 +1055,29 @@ Status: accepted
 Statement: The rvw command shall type-check the eligible packages by running the `go` executable found on `PATH` in each side's module root with `GOPROXY=off`, `GOTOOLCHAIN=local`, `GOFLAGS=-mod=readonly`, `GOWORK=off` and `CGO_ENABLED=0`, using the user's module and build caches, and with no other change to the environment.
 Basis: Accepted (Q-65). These settings forbid module downloads, switching to a toolchain the module names, workspace files that point outside the tree, and cgo, so the toolchain opens no network connection (INV-PLAT-003), runs no repository code, and writes only to its caches. A module missing from the cache is a load error, not a download.
 
+**Proposed revision 21 amendment.** Replace the restriction on further environment changes. Also enforce
+`GOPACKAGESDRIVER=off`, `GONOPROXY=none`, `GOSUMDB=off` and `GO111MODULE=on`. For modules with a
+`vendor` directory, use `GOFLAGS=-buildvcs=false` so Go selects vendoring according to the
+module version and metadata. Direct Go telemetry to a private directory with mode off.
+Show effective Go version, GOOS/GOARCH, cgo and workspace settings when available. Name exclusions
+including tests, commands, vendored files, build selection and changes confined to manifests.
+
 #### REQ-API-004 — Comparison and impact
 
 Status: accepted
 Statement: For each eligible package present on either side, the rvw command shall list a derived interface change for each exported object on the new side alone (Added), on the old side alone (Removed), or on both with a different type (Modified); its impact shall be `breaking` when Go's compatibility rules (`golang.org/x/exp/apidiff`) report an incompatible change for the object, and `additive` otherwise; its ranges shall be the object's declaration lines on each side, whether or not they hold changed lines.
 Basis: Accepted (Q-65). A type can change through an embedded or aliased type declared in another file, so a derived change is anchored to the declaration it affects rather than to changed lines; REQ-CMT-018's changed-line rule stays a rule for the agent's entries.
+
+**Proposed revision 21 amendment.** Replace the comparison and impact rule. Group apidiff reasons by
+verified package name binding or owning named type and member within an import path. Any incompatible
+reason makes the verdict breaking, otherwise use compatible by apidiff. Keep unlocated diagnostics
+separate with their verdict and text. Added, removed and modified describe declaration presence.
+Describe changes of kind, type, receiver, field, constraint, alias or constant value separately from
+the verdict. A renamed parameter alone proves no break. Quote the original declaration through the
+signature for a function. Keep the affected site separate from any cause. Link a promoted method
+cause only when method sets and selection paths establish it. Match each reason to its direction,
+verdict and selected signatures. Leave a change unlocated when several distinct hosts match the same reason.
+Explain unresolved causes without a link.
 
 #### REQ-API-005 — Bounds of derivation
 
@@ -1012,11 +1085,30 @@ Status: accepted
 Statement: The rvw command shall run one derivation at a time, stop it and its child processes 120 seconds after it starts, write at most 2 GiB of files per side, retain only derived changes, keep at most 5,000 of them, and stop a derivation that is running when a refresh serves a new snapshot (REQ-SES-019) or the session ends.
 Basis: Accepted (Q-65); stopping on a new snapshot alone, accepted in revision 20 (Q-68). A refresh that finds nothing new keeps the same snapshot, so its derivation would give the same result. Measured on this repository: loading two changed packages takes 0.14 s with a warm build cache and 3.8 s with an empty one; a repository with many dependencies and an empty cache takes minutes, so the budget bounds the wait and the view says when it ran out.
 
+**Proposed revision 21 amendment.** Start the clock with analysis. Reject late results, cancel superseded work,
+retain only the latest waiting generation and join children and clean scratch before the next run.
+On a forced second signal, exit without waiting for cleanup. The private snapshot process monitors
+the review's lifetime and remains responsible for stopping analysis and removing the temporary trees.
+Count partial writes. Consume packages by import path, retaining complete packages only. Stop at
+the first aggregate overflow and identify the omitted scope. Include diagnostics within the 5,000
+changes and 16 MiB encoded report limits. Pages hold at most 100 rows and 256 KiB, with 4 KiB
+reserved in each budget for summary and truncation information. Skip a package containing a row too
+large for a fresh page, report why and continue. Every nonterminal page advances.
+
 #### REQ-API-006 — Packages not derived
 
 Status: accepted
 Statement: If `go` is not on `PATH`, the files of a side's module root holding an eligible package cannot be written (REQ-API-002), a side of an eligible package does not load or type-check, or a limit of REQ-API-005 is reached, then the rvw command shall derive nothing for that package and report it as not derived with the write error, the toolchain's first error or the limit.
 Basis: Accepted (Q-65); the write error, accepted in revision 20 (Q-68). On a case-insensitive volume, two tree paths that differ only in case cannot both be written, and dropping one would type-check a different package. Deriving from one side alone would list every object of the other side as Added or Removed. The toolchain's error names what to fix, such as a module missing from the cache.
+
+**Proposed revision 21 amendment.** Report no candidates, running, all excluded with reasons, complete (at
+least one comparison and no unchecked work), partial (both), unavailable (only unchecked work,
+possibly alongside exclusions) or failed (infrastructure). Include side, path and first actionable
+reason for missing module context with source, malformed clauses, unreadable input, ambiguous identity
+and load failures. Use the first nonblank diagnostic and say when the tool returned no diagnostic
+text. Distinguish directories, package import paths and truncation notices in unchecked results.
+Keep independent successes. On cancellation discard provisional findings. On timeout discard all unpublished findings and
+report the candidate directories as unchecked. Never infer deletion from failure.
 
 ### Performance
 
@@ -1026,11 +1118,19 @@ Status: accepted
 Statement: The review UI shall keep the number of diff rows, file tree rows and Finish-dialog comment rows in the document at most the visible rows plus 50 overscan rows per scrolling region.
 Basis: Proposed. AGENTS.md requires presentation work proportional to the viewport. While lines are not wrapped, diff and file tree rows have a fixed height (Q-11); Finish-dialog comment rows and wrapped diff rows (REQ-DIFF-013, Q-51) vary with their text and use measured heights.
 
+**Proposed revision 21 amendment.** Apply the same bound to interface indexes, details, diagnostics,
+expanded associations and Changed symbols. Keep one page and one quote batch in flight per view.
+Evict detached rows and quotes.
+
 #### REQ-PERF-002 — Large-file limit
 
 Status: accepted
 Statement: The rvw command shall treat a changed file as large when either side exceeds 1 MiB or 20,000 lines.
 Basis: Provisional value pending the measurement in Q-12.
+
+**Proposed revision 21 amendment.** Apply both limits before outline parsing. Use only the current file
+request's bytes and slot. Retain at most 500 entries and 256 KiB in source order, with visible
+truncation. Check cancellation between sides and discard syntax before replying.
 
 #### REQ-PERF-003 — Lazy file content
 
@@ -1394,6 +1494,8 @@ Covers: REQ-NAV-017, REQ-NAV-018
 Expected: With a seed of three interface changes, one with a new range alone, one with an old range alone and one with both, the first `additive` and the last `breaking`, the Interface changes tab follows Diagrams and precedes Files, its panel is labelled as the agent's and lists the three names, and activating a name shows and focuses its row; its view reads "1 added, 1 removed, 1 modified", then 3 listed, 1 breaking and 1 additive labelled as the agent's; each row shows its name, status word, quoted lines with `-` and `+` marks and its impact; activating a range's control shows its file at that range; the keyboard reaches the tab, each name, each row and each control. With 500 entries, only the shown rows are in the page and the view opens within one second. A diagram whose nodes are marked added, removed and modified and whose edges are marked added and removed draws each in its style, the removed ones dashed, names each mark in the element's accessible name, and shows a legend of the three node styles and two edge styles; a diagram without marks shows no legend.
 Verification: Browser test in `cmd/rvw`; Go tests for the changed-line rule in `internal/source` and `internal/review`.
 
+**Proposed revision 21 amendment.** A broad entry spanning two affected declarations yields two links and one entry. Opening the second filtered row reaches its original lines on either side. Returning restores the selection. Unchanged declarations have location text only.
+
 ### AC-NAV-008 — Sidebar views
 
 Covers: REQ-NAV-020
@@ -1405,6 +1507,8 @@ Verification: Browser test in `cmd/rvw`.
 Covers: REQ-API-001 to REQ-API-006, REQ-SES-019, REQ-NAV-019
 Expected: With a change that adds a parameter to an exported function, removes an exported method, adds an exported type, adds a method to a struct embedded from an unchanged file of the same package, edits only a function body, edits a `_test.go` file and a `main` package, and breaks the new side of a second package so it does not type-check, and a seed listing the edited function as `additive`, the added type as `compatible` and a CLI flag: the view lists the function Modified and breaking with the agent's entry on it marked as disagreeing, the method Removed and breaking, the type Added and additive with the agent's entry on it not marked as disagreeing, the embedding type Modified and additive at its declaration, each not in the agent's list where it is not, the flag as an agent entry, nothing for the body edit, the test file or the `main` package, and names the second package as not derived with the type error; with `go` absent from `PATH`, every package is named as not derived; after a refresh that reverts the parameter edit the function row is gone; no network connection is opened, no temporary directory remains, and the repository's index, worktree, configuration and refs are unchanged.
 Verification: Go tests of the Go extractor over fixture modules, one with a `toolchain` line, a `go.work` and cgo files; a browser test in `cmd/rvw` that also checks the repository's state and the temporary directory after the session.
+
+**Proposed revision 21 amendment.** Replace additive derived labels with compatible by apidiff and disagreement and omission labels with the range and impact descriptions in REQ-NAV-019. A malformed sole source is unchecked, deletion is a removal and missing Go is unavailable. A test-only change schedules nothing. The main and test body edits remain navigable through Files. Finish with an edited comment also works on failure.
 
 ### AC-HL-001 — Highlighting
 

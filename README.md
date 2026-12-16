@@ -44,7 +44,8 @@ Options:
 | `-h`, `--help` | show help |
 
 `rvw` listens on a random port of `127.0.0.1`, prints the review URL on stderr and opens it in
-your default browser. If the browser cannot be opened, paste the URL yourself.
+your default browser. If the browser doesn't open, copy the URL from stderr into your browser
+while `rvw` is running. Keep the URL private.
 
 ### In the browser
 
@@ -73,13 +74,19 @@ your default browser. If the browser cannot be opened, paste the URL yourself.
   [pele](https://github.com/obsidianmd/pele) renderer, and the Diagrams tab lists them; clicking a
   node opens the files it names. Parts the agent marks added, removed or modified are drawn in their
   own styles, with a legend.
-- When the seed lists interface changes, or the change touches Go packages, an **Interface changes**
-  tab lists them by name; the page shows counts by status, then each change's name, status, quoted
-  lines with `-` and `+` marks, and the agent's impact and note; each range opens its file at those
-  lines. For Go, rvw derives the exported API changes itself with `go/packages` and apidiff, offline
-  and in the background, and marks each one breaking or additive; it shows which agent entries
-  disagree with that impact, which derived changes the agent did not list, and which packages it
-  could not load and why.
+- **Interface changes** lists exported API findings for changed Go libraries and any agent
+  entries. Choose **Breaking** to isolate incompatible changes or **Agent** for the original
+  seed. Select a package to narrow the results. Open either declaration at its source lines.
+  An unchanged file has a location only. A linked cause can explain a change elsewhere.
+  Overlaps show where a claim lands. They cannot establish that it is correct or complete.
+- The offline comparison uses the local Go toolchain and apidiff. It reports breaking or
+  compatible findings, unlocated diagnostics and unchecked work separately. Tests, commands,
+  vendored code and manifest-only changes do not select libraries. Missing Go or missing
+  dependencies can leave libraries unchecked. Files, comments and Finish remain available.
+- In **Files**, open **Changed symbols** for Go header, body and documentation edits, including
+  commands and tests. This reads the displayed file pair and works without Go. Formatting
+  counts. Build selection, test coverage and compatibility are separate questions. In Since,
+  choose **Show all** first.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/diagram-dark.png">
@@ -183,7 +190,7 @@ With `--json`, one JSON document with the source, tree IDs, summary and comments
 ## Agent skill
 
 [`skills/rvw-human-review`](skills/rvw-human-review/SKILL.md) tells an agent when to ask for
-review, how to run `rvw` in the background, and how to act on the result. In Claude Code, invoke it
+review, how to capture each job privately, and how to act on a complete result. In Claude Code, invoke it
 with `/rvw-human-review` and ask for review steps and diagrams in the same prompt:
 
 <picture>
@@ -205,9 +212,17 @@ with `/rvw-human-review` and ask for review steps and diagrams in the same promp
 ```sh
 make check   # format, lint, web build freshness, tests, race tests, vet, build
 make web     # rebuild web/dist after changing web/src (needs Node.js)
+make web-check  # type-check and compare the in-memory build with web/dist
+make design  # refresh DESIGN.md after changing theme or spacing tokens
 ```
 
-`web/dist` is committed and embedded.
+`make web-check` leaves the worktree and index alone. It checks the files on disk, so
+you can run it before staging. Commit the rebuilt `web/dist` alongside source changes.
+
+[DESIGN.md](DESIGN.md) describes the UI using the [Google DESIGN.md format](https://github.com/google-labs-code/design.md).
+Edit the visual tokens in `web/src/app.css` and the component mappings in `web/scripts/design.mjs`.
+Run `make design` to update the generated front matter above typography. Edit the typography
+and prose directly. `make lint` checks for drift.
 
 Documentation:
 

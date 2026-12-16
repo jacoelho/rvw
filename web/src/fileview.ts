@@ -3,6 +3,7 @@
 // module only lays them out as virtual rows.
 
 import type { Api, ChangedFile, Comment, CommentSite, EarlierComment, EarlierPlacement, FileDiff, FileReply, Gap, Placement, TextDiff, Line as WireLine, Range, Side, Span } from "./api";
+import { symbolDialog, type SymbolDialog } from "./symbols";
 import { renderCode } from "./code";
 import { h } from "./dom";
 import { fileIcon } from "./fileicon";
@@ -31,8 +32,14 @@ export type Step = 1 | -1;
 
 /** How revealLine ended; see revealLine. */
 export type Reveal = "shown" | "absent" | "hidden" | "superseded";
-/** How a show ended: refused leaves the earlier file and its scope untouched; superseded and failed do not. */
-export type Load = "shown" | "refused" | "superseded" | "failed";
+/**
+ * How a show ended: refused leaves the earlier file and its scope untouched; superseded and failed do
+ * not. moved: the file is shown, and a jump made within it while it loaded took precedence over the
+ * load's own target.
+ */
+export type Load = "shown" | "moved" | "refused" | "superseded" | "failed";
+
+export const isShown = (load: Load): boolean => load === "shown" || load === "moved";
 
 /** What an editor opens on: a saved comment, or the placement of a new one. */
 type EditorSubject = Comment | Placement;
@@ -144,6 +151,7 @@ export class FileView {
   readonly list: VirtualList;
   private readonly header: HTMLElement;
   private index = -1;
+  private symbols: SymbolDialog | null = null;
   /** The loaded file's reply: its diff, scope, whitespace-only hunks and earlier comment placements. */
   private reply: FileReply | null = null;
   private spans: HunkSpan[] = [];
@@ -152,6 +160,7 @@ export class FileView {
   /** Earlier comment placements of the loaded file, by earlier comment ID. */
   private placements = new Map<string, EarlierPlacement>();
   private loading: AbortController | null = null;
+  private navigation: AbortController | null = null;
   private chosenLayout: Layout;
   private rows: DRow[] = [];
   /** Expanded context lines keyed by new-side line number. */
@@ -388,6 +397,21 @@ export class FileView {
     return "shown";
   }
 
+  stopNavigation(): void {
+    this.navigation?.abort();
+    this.navigation = null;
+    this.loading?.abort();
+    this.loading = null;
+    this.symbols?.close();
+    this.symbols = null;
+  }
+
+  private beginNavigation(): AbortSignal {
+    this.navigation?.abort();
+    this.navigation = new AbortController();
+    return this.navigation.signal;
+  }
+
   /**
    * Loads and shows file i. A pending editor is discarded only after it was saved or is empty; the
    * call is refused, changing nothing, while the editor cannot be left; it is superseded by a later
@@ -396,7 +420,7 @@ export class FileView {
   async show(i: number): Promise<Load> {
     if (!(await this.leaveEditor())) return "refused";
     this.drag.cancel();
-    this.loading?.abort();
+    this.stopNavigation();
     const ctl = new AbortController();
     this.loading = ctl;
     this.index = i;
@@ -422,7 +446,8 @@ export class FileView {
       this.rebuild();
       this.list.scrollToIndex(0, "start");
       await this.revealTargets(i, d, ctl.signal);
-      return ctl.signal.aborted ? "superseded" : "shown";
+      if (ctl.signal.aborted) return "superseded";
+      return this.navigation ? "moved" : "shown";
     } catch (err) {
       if (ctl.signal.aborted) return "superseded";
       this.rows = [{ k: "note", text: `Could not load this file: ${err instanceof Error ? err.message : err}`, cls: "error" }];
@@ -436,15 +461,15 @@ export class FileView {
    * Shows line on side of the loaded file, centred and selected, expanding the context that holds
    * it. A deleted file has only its old side, so a new-side request means the old side. "absent":
    * the side does not exist or has fewer lines; "hidden": the line is in no hunk and no expandable
-   * gap (a large or non-text file, or a line past the end); "superseded": another file or load
-   * replaced this one meanwhile, and nothing was changed.
+   * gap (a large or non-text file, or a line past the end); "superseded": a later navigation
+   * took precedence.
    */
   async revealLine(side: Side, line: number): Promise<Reveal> {
     const d = this.diff;
     const i = this.index;
-    const ctl = this.loading;
     const f = this.state.files[i];
-    if (!d || !f) return "superseded";
+    if (!d || !f || !this.loading) return "superseded";
+    const signal = this.beginNavigation();
     if (side === "new" && f.newPath === undefined) side = "old";
     // The interdiff's old side is the reviewed version, not the snapshot's old side.
     if (side === "old" && this.interdiff) {
@@ -465,10 +490,15 @@ export class FileView {
       const ranges = gapRanges(d, [{ side, start: line, end: line }]);
       if (ranges.length === 0) return "hidden";
       const fetched: WireLine[] = [];
-      for (const [a, b] of ranges) {
-        const res = await this.api.context(i, a, b, this.interdiff);
-        if (this.loading !== ctl || this.index !== i) return "superseded";
-        fetched.push(...res.lines);
+      try {
+        for (const [a, b] of ranges) {
+          const res = await this.api.context(i, a, b, this.interdiff, signal);
+          if (signal.aborted) return "superseded";
+          fetched.push(...res.lines);
+        }
+      } catch (err) {
+        if (signal.aborted) return "superseded";
+        throw err;
       }
       for (const l of fetched) if (l.new !== undefined) this.expanded.set(l.new, l);
       this.rebuild();
@@ -554,6 +584,7 @@ export class FileView {
       n = this.rows.findIndex((r) => r.k === "comment" && r.c.id === c.id);
       if (n < 0) return;
     }
+    this.beginNavigation();
     this.commentAt = c.id;
     this.list.scrollToIndex(n, align);
   }
@@ -657,6 +688,7 @@ export class FileView {
     if (retarget && this.refusesRetarget(prev)) return;
     if (prev && !retarget && !(await this.leaveEditor())) return;
     if (prev && retarget) this.list.forget(prev.key);
+    this.beginNavigation();
     this.selection = sel;
     const ed = "id" in on ? CommentEditor.edit(this.state, this.hooks.failed, on) : CommentEditor.create(this.state, this.hooks.failed, on, retarget ? prev : null);
     this.editor = ed;
@@ -683,6 +715,7 @@ export class FileView {
     const start = dir === 1 ? first + 1 : first - 1;
     for (let n = start; n >= 0 && n < this.rows.length; n += dir) {
       if (match(this.rows[n]!)) {
+        this.beginNavigation();
         this.list.scrollToIndex(n, "start");
         return true;
       }
@@ -701,6 +734,21 @@ export class FileView {
     return f?.commentable ? f : null;
   }
 
+  private openSymbols(): void {
+    const reply = this.reply;
+    const ctl = this.loading;
+    if (!reply?.symbols || !ctl) return;
+    const showAll = async (): Promise<void> => {
+      if (ctl === this.loading && await this.hooks.showAll()) this.openSymbols();
+    };
+    const jump = async (side: Side, line: number): Promise<void> => {
+      if (ctl !== this.loading || !(await this.leaveEditor()) || ctl !== this.loading) return;
+      await this.revealLine(side, line);
+    };
+    this.symbols ??= symbolDialog(reply.symbols, (side, line) => this.run(jump(side, line)), this.interdiff ? () => this.run(showAll()) : undefined);
+    this.symbols.open();
+  }
+
   private renderHeader(): void {
     const f = this.state.files[this.index];
     this.header.replaceChildren();
@@ -714,6 +762,12 @@ export class FileView {
     const round = this.roundLabel(f, this.index);
     if (round) title.append(h("span", "fh-round", round));
     const actions = h("div", "fh-actions");
+    if (this.loading && this.reply?.symbols) {
+      const symbols = h("button", "btn fh-symbols", "Changed symbols");
+      symbols.setAttribute("aria-haspopup", "dialog");
+      symbols.addEventListener("click", () => this.openSymbols());
+      actions.append(symbols);
+    }
     if (f.commentable) {
       const fc = h("button", "btn", "Comment on file");
       fc.addEventListener("click", () => this.commentOnFile());
@@ -1056,9 +1110,7 @@ export class FileView {
 
   private renderUnified(l: Line): HTMLElement {
     const row = h("div", `d-row d-line op${opClass(l.op)}`);
-    const side: Side = l.op === "-" ? "old" : "new";
-    const n = side === "old" ? l.old : l.new;
-    if (this.isSelected(side, n)) row.classList.add("sel");
+    if (this.isSelected("old", l.old) || this.isSelected("new", l.new)) row.classList.add("sel");
     if (l.op !== "-" && this.addedSince(l.new)) row.classList.add("since");
     row.append(
       this.lineNumber(l.op === "+" ? null : l.old, "old"),

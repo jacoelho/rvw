@@ -5,7 +5,7 @@ import { Api, type MovedComment, type Scope, HttpError, isGone, type RenameDetec
 import { agentMark, count, h } from "./dom";
 import mark from "./favicon.svg";
 import { mountIcons } from "./fileicon";
-import { FileView, type Step } from "./fileview";
+import { FileView, isShown, type Step } from "./fileview";
 import { FinishDialog } from "./finish";
 import { type GoTarget, Palette } from "./palette";
 import { clock, State, targetLabel } from "./state";
@@ -13,7 +13,7 @@ import { ReviewStrip } from "./strip";
 import { FileTree } from "./tree";
 import type { FileOrder } from "./arrangement";
 import { diagramList, DiagramView, flowIcon } from "./diagram";
-import { InterfaceView } from "./iface";
+import { type InterfaceKey, InterfaceView } from "./iface";
 import { FILES_ICON, INTERFACE_ICON, pathIcon, Rail, type RailEntry, type SidebarView } from "./rail";
 
 const TOKEN_KEY = "rvw.token";
@@ -373,18 +373,22 @@ class Page {
     };
   }
 
-  /** Shows file i; true once it is shown. Unless fromTab, the folded sidebar then closes. */
+  /**
+   * Shows file i; true once it is shown and no jump made within it while it loaded took precedence.
+   * Once it is shown, unless fromTab, the folded sidebar closes.
+   */
   private async select(i: number, auto = false, fromTab = false): Promise<boolean> {
     this.autoSelected = auto;
     this.tree.select(i, false);
-    const shown = (await this.fileView.show(i)) === "shown";
+    const load = await this.fileView.show(i);
+    const shown = isShown(load);
     if (shown && !auto) this.closeOverlay();
     // show is refused while the editor cannot be left; the tree follows the shown file, and expands
     // directories only for a file actually shown.
     this.tree.select(this.fileView.file);
     this.strip.show(this.fileView.file);
     if (shown && !auto && !fromTab) this.showFiles(false);
-    return shown;
+    return load === "shown";
   }
 
   /**
@@ -398,15 +402,16 @@ class Page {
   }
 
   /** Shows the interface changes over the file view once the open comment is left. */
-  private async showInterface(row?: string, fromTab = false): Promise<void> {
+  private async showInterface(row?: InterfaceKey, fromTab = false): Promise<void> {
     if (this.inactive || !this.iface || !(await this.fileView.leaveEditor())) return;
-    this.closeOverlay();
+    if (!this.iface.shown) this.closeOverlay();
     if (row === undefined) this.iface.show();
     else this.iface.reveal(row);
     this.rail?.show("interface");
     app.classList.add("overlay-open");
     this.iface.el.focus();
     this.settleSidebar(fromTab);
+    if (row === undefined && !app.classList.contains("files-open")) this.iface.restore();
   }
 
   /** Folds the sidebar after an item is chosen; after a tab, keeps it and its focus on the tab. */
@@ -549,7 +554,7 @@ class Page {
       this.scope = prev;
       this.renderRound();
     }
-    return load === "shown";
+    return isShown(load);
   }
 
   /** The round strip: the scope and what changed since the last review (REQ-RND-010, REQ-RND-011). */
@@ -911,6 +916,10 @@ class Page {
   /** Sets the page's mode; both Refresh controls work only while live. */
   private setMode(mode: PageMode): void {
     this.mode = mode;
+    if (mode === "superseded" || mode === "ended") {
+      this.iface?.stop();
+      this.fileView.stopNavigation();
+    }
     const off = mode !== "live";
     this.refreshButton.disabled = off;
     const notice = this.changedBanner?.querySelector("button");

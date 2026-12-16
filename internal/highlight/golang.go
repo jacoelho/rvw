@@ -60,7 +60,7 @@ func scanGo(o *out, s string, i int) {
 
 // goWordClass classes the word w ending at e. A name after func, or before a parenthesis, is a
 // function; a name after type is a type.
-func goWordClass(w, prev, s string, e int) string {
+func goWordClass(w, prev, s string, e int) Class {
 	switch {
 	case goKeywords[w]:
 		return ClassKeyword
@@ -69,6 +69,6 @@ func goWordClass(w, prev, s string, e int) string {
 	case prev == "func" || nextIs(s, e, '('):
 		return ClassFunction
 	default:
-		return ""
+		return ClassPlain
 	}
 }

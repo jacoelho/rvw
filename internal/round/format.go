@@ -26,16 +26,16 @@ type ledgerFile struct { //nolint:govet // fieldalignment: field order is the JS
 }
 
 type reviewedFile struct { //nolint:govet // fieldalignment: field order is the JSON member order.
-	OldPath    string    `json:"old_path"`
-	NewPath    string    `json:"new_path"`
-	OldMode    string    `json:"old_mode"`
-	OldBlob    string    `json:"old_blob"`
-	NewMode    string    `json:"new_mode"`
-	NewBlob    string    `json:"new_blob"`
-	Whitespace bool      `json:"whitespace"`
-	At         time.Time `json:"at"`
-	Base       string    `json:"base"`
-	Head       string    `json:"head"`
+	OldPath    string          `json:"old_path"`
+	NewPath    string          `json:"new_path"`
+	OldMode    source.FileMode `json:"old_mode"`
+	OldBlob    string          `json:"old_blob"`
+	NewMode    source.FileMode `json:"new_mode"`
+	NewBlob    string          `json:"new_blob"`
+	Whitespace bool            `json:"whitespace"`
+	At         time.Time       `json:"at"`
+	Base       string          `json:"base"`
+	Head       string          `json:"head"`
 }
 
 type commentsFile struct {
@@ -85,14 +85,14 @@ func (f targetFile) target() (review.Target, error) {
 }
 
 type commentFile struct { //nolint:govet // fieldalignment: field order is the JSON member order.
-	ID      string     `json:"id"`
-	Author  string     `json:"author"`
-	Body    string     `json:"body"`
-	Target  targetFile `json:"target"`
-	OldPath string     `json:"old_path"`
-	NewPath string     `json:"new_path"`
-	Mode    string     `json:"mode"`
-	Blob    string     `json:"blob"`
+	ID      string          `json:"id"`
+	Author  string          `json:"author"`
+	Body    string          `json:"body"`
+	Target  targetFile      `json:"target"`
+	OldPath string          `json:"old_path"`
+	NewPath string          `json:"new_path"`
+	Mode    source.FileMode `json:"mode"`
+	Blob    string          `json:"blob"`
 }
 
 // encode returns l's persisted form, reviewed versions in file key order.

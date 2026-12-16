@@ -96,8 +96,15 @@ func (r *Repo) withObjects(ctx context.Context, fn func(*objectReader) error) er
 	return err
 }
 
+type objectCommand string
+
+const (
+	requestInfo     objectCommand = "info"
+	requestContents objectCommand = "contents"
+)
+
 // request sends one command and parses the header line.
-func (o *objectReader) request(cmd, id string) (objectInfo, error) {
+func (o *objectReader) request(cmd objectCommand, id string) (objectInfo, error) {
 	if strings.ContainsAny(id, " \n") || id == "" {
 		return objectInfo{}, fmt.Errorf("invalid object id %q", id)
 	}
@@ -127,7 +134,7 @@ func (r *Repo) objectInfo(ctx context.Context, id string) (objectInfo, error) {
 	var info objectInfo
 	err := r.withObjects(ctx, func(o *objectReader) error {
 		var err error
-		info, err = o.request("info", id)
+		info, err = o.request(requestInfo, id)
 		return err
 	})
 	return info, err
@@ -137,7 +144,7 @@ func (r *Repo) objectInfo(ctx context.Context, id string) (objectInfo, error) {
 // return an error. It returns errMissing when the object is absent.
 func (r *Repo) readBlob(ctx context.Context, id string, fn func(size int64, body io.Reader) error) error {
 	return r.withObjects(ctx, func(o *objectReader) error {
-		info, err := o.request("contents", id)
+		info, err := o.request(requestContents, id)
 		if err != nil {
 			return err
 		}

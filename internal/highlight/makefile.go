@@ -63,7 +63,7 @@ func scanMakefile(o *out, s string, i int) {
 			case "export", "unexport", "override", "private":
 				makeStatement(o, &sh, line, skipBlanks(s, we))
 			default:
-				makeExpr(o, line, we, "", 0)
+				makeExpr(o, line, we, ClassPlain, 0)
 			}
 		default:
 			makeStatement(o, &sh, line, k)
@@ -100,16 +100,16 @@ func makeStatement(o *out, sh *shScanner, s string, k int) {
 	case makeAssign:
 		makeExpr(o, s[:op], k, ClassType, 0)
 		o.tok(op, opEnd, ClassOperator)
-		makeExpr(o, s, opEnd, "", 0)
+		makeExpr(o, s, opEnd, ClassPlain, 0)
 	case makeRule:
 		makeExpr(o, s[:op], k, ClassFunction, 0)
 		o.tok(op, opEnd, ClassOperator)
-		if semi := makeExpr(o, s, opEnd, "", ';'); semi < len(s) {
+		if semi := makeExpr(o, s, opEnd, ClassPlain, ';'); semi < len(s) {
 			o.tok(semi, semi+1, ClassOperator)
 			sh.scan(s, semi+1)
 		}
 	case makeNoOp:
-		makeExpr(o, s, k, "", 0)
+		makeExpr(o, s, k, ClassPlain, 0)
 	}
 }
 
@@ -149,7 +149,7 @@ func makeOp(s string, k int) (op, end int, kind makeOpKind) {
 
 // makeExpr classes text from i with class base, references as types and a comment to the end.
 // It stops at the byte stop outside references, if stop is not 0, and returns where it stopped.
-func makeExpr(o *out, s string, i int, base string, stop byte) int {
+func makeExpr(o *out, s string, i int, base Class, stop byte) int {
 	a := i
 	for i < len(s) {
 		switch c := s[i]; {

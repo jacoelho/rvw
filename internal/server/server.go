@@ -69,12 +69,10 @@ const (
 // result to the agent; it is called at most once, after the session has ended and before the finish
 // request is answered.
 type Config struct {
-	Assets fs.FS
-	// Extractors derives the interface changes of the files of each language (REQ-API-001);
-	// a language without one derives nothing.
-	Extractors iface.Extractors
-	Session    *review.Session
-	Deliver    func(review.Result) error
+	Assets    fs.FS
+	Extractor iface.Extractor
+	Session   *review.Session
+	Deliver   func(review.Result) error
 	// Refresh moves Session to a new snapshot of the same source (REQ-SES-013) and releases what
 	// it replaced before returning; the server reads Snapshot, Unchanged and Moved. Nil refuses refreshes.
 	Refresh func(context.Context) (review.Refreshed, error)
@@ -105,9 +103,7 @@ type Server struct {
 	log      *slog.Logger // cfg.Log, or a discarding logger
 	presence *presence
 	facts    *factRuns
-	// deriveSlot holds the one derivation running (REQ-API-005).
-	deriveSlot chan struct{}
-	cfg        Config
+	cfg      Config
 	// refreshMu orders refreshes against the requests bound to a generation: they hold it shared,
 	// a refresh exclusively, so no bound request sees two snapshots (Q-57).
 	refreshMu sync.RWMutex
@@ -142,7 +138,7 @@ func New(cfg Config) *Server {
 		check = defaultCheckInterval
 	}
 	s := &Server{
-		cfg: cfg, log: logger, facts: &factRuns{}, deriveSlot: make(chan struct{}, 1),
+		cfg: cfg, log: logger, facts: &factRuns{},
 		ended: make(chan Outcome, 1),
 		slots: make(chan struct{}, fileSlots), presence: newPresence(grace),
 		statusInterval: min(maxStatusInterval, grace/2), checkInterval: check,
@@ -225,8 +221,9 @@ func (s *Server) Run(ctx context.Context, ln net.Listener) (Outcome, error) {
 // Abandon ends the session now, giving up on any delivery in progress, and returns the session's
 // outcome: Finished, DeliveryFailed, Cancelled, PageClosed when Run ended the session because the
 // page closed, or Interrupted. It is safe to call concurrently with Run and handlers, is
-// idempotent, does not stop Run, and never returns Failed.
+// idempotent and never waits for background reads or HTTP shutdown. Run owns the join.
 func (s *Server) Abandon() Outcome {
+	s.facts.cancel()
 	switch s.cfg.Session.Abandon() {
 	case review.FateDelivered:
 		return Finished

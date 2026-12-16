@@ -17,6 +17,8 @@ import (
 const (
 	LargeBytes = 1 << 20
 	LargeLines = 20_000
+	// LargeLimits states LargeBytes and LargeLines for people.
+	LargeLimits = "1 MiB or 20,000 lines"
 )
 
 // maxPatch bounds one file's patch output held in memory.

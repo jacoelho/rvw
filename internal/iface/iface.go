@@ -14,16 +14,17 @@ import (
 
 // Limits of the agent's entries (REQ-CMT-018) and of derived changes (REQ-API-005).
 const (
-	MaxEntries      = 500
-	MaxNameBytes    = 200
-	MaxDerived      = 5000
-	maxMessageBytes = 1000
+	MaxEntries           = 500
+	MaxNameBytes   int64 = 200
+	MaxDerived           = 5000
+	MaxReportBytes int64 = 16 << 20
+	MaxRowBytes    int64 = (256 << 10) - 4096
 )
 
-// Impact is what an interface change does to its callers.
+// Impact is an agent's assessment.
 type Impact string
 
-// Impacts. ImpactNone is an agent entry that claims none; a derived change is never ImpactNone.
+// Impacts. ImpactNone is an agent entry that claims none.
 const (
 	ImpactNone       Impact = ""
 	ImpactBreaking   Impact = "breaking"
@@ -116,7 +117,7 @@ func CheckName(s string) error {
 	if strings.TrimSpace(s) == "" {
 		return errors.New("blank name")
 	}
-	if len(s) > MaxNameBytes {
+	if int64(len(s)) > MaxNameBytes {
 		return fmt.Errorf("name is %d bytes; the limit is %d", len(s), MaxNameBytes)
 	}
 	if strings.ContainsFunc(s, unicode.IsControl) {

@@ -3,172 +3,177 @@ package iface_test
 import (
 	"context"
 	"errors"
-	"log/slog"
-	"os"
-	"os/exec"
-	"path/filepath"
-	"reflect"
-	"slices"
+	"fmt"
+	"strings"
 	"testing"
 
 	"github.com/jacoelho/rvw/internal/iface"
-	"github.com/jacoelho/rvw/internal/language"
 	"github.com/jacoelho/rvw/internal/source"
 )
 
-// fake is an extractor of lang that records the files it is asked about and returns its results.
-type fake struct {
-	lang  language.ID
-	asked *[]string
-	out   []iface.Extracted
-	not   []iface.NotDerived
-	err   error
+type comparison func(iface.Request) (iface.Outcome, error)
+
+func (comparison) Candidates([]iface.File) []string { return []string{"."} }
+func (c comparison) Extract(_ context.Context, req iface.Request) (iface.Outcome, error) {
+	return c(req)
 }
 
-func (f fake) Language() language.ID { return f.lang }
+type placer struct{}
 
-func (f fake) Packages(files []iface.File) []string {
-	var out []string
-	for _, x := range files {
-		out = append(out, f.lang.String()+":"+x.NewPath)
+func (placer) Marks(_ context.Context, _ source.Side, path string, lines source.LineRange) (*iface.Marks, error) {
+	switch path {
+	case "unknown":
+		return nil, errors.New("read facts: boom")
+	case "outside":
+		return nil, nil //nolint:nilnil // unchanged declaration
+	default:
+		return &iface.Marks{File: 7, Changed: []bool{lines.Start == 10}}, nil
 	}
-	return out
 }
 
-func (f fake) Extract(ctx context.Context, req iface.Request) ([]iface.Extracted, []iface.NotDerived, error) {
-	for _, x := range req.Files {
-		*f.asked = append(*f.asked, f.lang.String()+":"+x.NewPath)
-	}
-	if err := ctx.Err(); err != nil {
-		return nil, nil, err
-	}
-	return f.out, f.not, f.err
+func site(path string, start, end int) *iface.Site {
+	return &iface.Site{Path: path, Lines: source.LineRange{Start: start, End: end}}
 }
 
-type failingPlacer struct{}
-
-func (failingPlacer) Marks(context.Context, source.Side, string, source.LineRange) (*iface.Marks, error) {
-	return nil, errors.New("read facts: boom")
-}
-
-// changedSnapshot is the uncommitted change of a repository whose a.go, x.py and notes.txt change.
-func changedSnapshot(t *testing.T) *source.Snapshot {
+func derive(t *testing.T, agent []iface.Entry, run comparison) *iface.Report {
 	t.Helper()
-	dir := t.TempDir()
-	git := func(args ...string) {
-		t.Helper()
-		cmd := exec.CommandContext(t.Context(), "git", append([]string{"-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "commit.gpgsign=false"}, args...)...)
-		cmd.Dir = dir
-		if out, err := cmd.CombinedOutput(); err != nil {
-			t.Fatalf("git %v: %v\n%s", args, err, out)
+	return iface.Derive(t.Context(), run, iface.Request{Dirs: []string{"."}}, placer{}, agent)
+}
+
+func TestFailedComparisonDiscardsStagedResults(t *testing.T) {
+	for _, tc := range []struct {
+		path string
+		err  error
+		want string
+	}{
+		{"unknown", nil, "read facts: boom"}, {"f.go", errors.New("worker failed"), "worker failed"},
+	} {
+		r := derive(t, nil, func(req iface.Request) (iface.Outcome, error) {
+			req.Emit("a", []iface.Extracted{{Package: "a", Name: "A", New: site("f.go", 1, 1)}})
+			req.Emit("b", []iface.Extracted{{Package: "b", Name: "B", New: site(tc.path, 1, 1)}})
+			return iface.Outcome{}, tc.err
+		})
+		if r.State != "failed" || !strings.Contains(r.Error, tc.want) || r.All != 0 || r.Compared != 0 {
+			t.Fatalf("failure %+v", r)
 		}
 	}
-	write := func(name, data string) {
-		t.Helper()
-		if err := os.WriteFile(filepath.Join(dir, name), []byte(data), 0o600); err != nil {
-			t.Fatal(err)
+}
+
+func TestReportLimits(t *testing.T) {
+	r := derive(t, nil, func(req iface.Request) (iface.Outcome, error) {
+		req.Emit("a", []iface.Extracted{{Package: "a", Name: "Big", Messages: []string{strings.Repeat("\x01", 50000)}}})
+		req.Emit("b", []iface.Extracted{{Package: "b", Name: "Small"}})
+		if req.Emit("c", make([]iface.Extracted, iface.MaxDerived)) {
+			t.Fatal("continued beyond the remaining budget")
+		}
+		return iface.Outcome{}, nil
+	})
+	if r.State != "partial" || r.Compared != 1 || r.All != 1 || r.Symbols[0].Name != "Small" || len(r.Unchecked) != 2 || r.Unchecked[0].Subject != "a" || r.Unchecked[1].Subject != "c" {
+		t.Fatalf("budget %+v", r)
+	}
+}
+
+func TestOmittedScopeDetailsShareOneSummaryRow(t *testing.T) {
+	r := derive(t, nil, func(req iface.Request) (iface.Outcome, error) {
+		req.Emit("a", []iface.Extracted{{Package: "a", Name: "A"}})
+		return iface.Outcome{OmittedUnchecked: 3, Unchecked: []iface.NotDerived{
+			{Scope: iface.ScopeDirectory, Subject: "kept", Reason: "toolchain failed"},
+			{Scope: iface.ScopeDirectory, Subject: "huge", Reason: strings.Repeat("x", int(iface.MaxRowBytes))},
+		}}, nil
+	})
+	var summaries []string
+	for _, n := range r.Unchecked {
+		if n.Scope == iface.ScopeSummary {
+			summaries = append(summaries, n.Reason)
 		}
 	}
-	git("init", "-q")
-	write("a.go", "package m\n")
-	write("x.py", "x = 1\n")
-	write("notes.txt", "x\n")
-	git("add", "-A")
-	git("commit", "-q", "-m", "base")
-	write("a.go", "package m\n\nfunc F() {}\n")
-	write("x.py", "x = 2\n")
-	write("notes.txt", "y\n")
-	repo, err := source.Open(t.Context(), dir)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = repo.Close() })
-	snap, err := repo.Resolve(t.Context(), slog.New(slog.DiscardHandler), source.Uncommitted())
-	if err != nil {
-		t.Fatal(err)
-	}
-	return snap
-}
-
-func extractors(t *testing.T, xs ...iface.Extractor) iface.Extractors {
-	t.Helper()
-	x, err := iface.NewExtractors(xs...)
-	if err != nil {
-		t.Fatal(err)
-	}
-	return x
-}
-
-// TestDeriveByLanguage covers REQ-API-001: each extractor is asked about the changed files of its
-// language alone, in language order, and their changes and packages not derived are joined.
-func TestDeriveByLanguage(t *testing.T) {
-	t.Parallel()
-	snap := changedSnapshot(t)
-	var asked []string
-	py := fake{lang: language.Python, asked: &asked, not: []iface.NotDerived{{Package: "py", Reason: "r1"}}}
-	gx := fake{lang: language.Go, asked: &asked, out: []iface.Extracted{{Package: "m", Name: "F"}}, not: []iface.NotDerived{{Package: "m", Reason: "r2"}}}
-	e := extractors(t, py, gx).Eligible(snap)
-	if e.Empty() {
-		t.Fatal("Eligible is empty; want a.go and x.py")
-	}
-	derived, not, err := e.Derive(t.Context(), snap.Tree(source.SideOld), snap.Tree(source.SideNew), failingPlacer{})
-	if err != nil || len(derived) != 1 || derived[0].Name != "F" {
-		t.Fatalf("Derive = %+v, %+v, %v; want F", derived, not, err)
-	}
-	if want := []string{"go:a.go", "python:x.py"}; !slices.Equal(asked, want) {
-		t.Errorf("extractors asked about %q; want %q", asked, want)
-	}
-	if want := []iface.NotDerived{{Package: "m", Reason: "r2"}, {Package: "py", Reason: "r1"}}; !reflect.DeepEqual(not, want) {
-		t.Errorf("not derived = %+v; want %+v", not, want)
+	if len(summaries) != 1 || !strings.HasPrefix(summaries[0], "4 unchecked details omitted") {
+		t.Fatalf("want one summary counting 4 omitted unchecked details, got %q in %+v", summaries, r.Unchecked)
 	}
 }
 
-// TestDerivePlacementFails: a failure to place the changes fails derivation with that error,
-// unprefixed, and keeps the packages the extractors could not derive.
-func TestDerivePlacementFails(t *testing.T) {
-	t.Parallel()
-	snap := changedSnapshot(t)
-	var asked []string
-	gx := fake{lang: language.Go, asked: &asked,
-		out: []iface.Extracted{{Package: "m", Name: "F", New: &iface.Site{Path: "a.go", Lines: source.LineRange{Start: 3, End: 3}}}},
-		not: []iface.NotDerived{{Package: "m/b", Reason: "type error"}}}
-	derived, not, err := extractors(t, gx).Eligible(snap).Derive(t.Context(), snap.Tree(source.SideOld), snap.Tree(source.SideNew), failingPlacer{})
-	if err == nil || err.Error() != "read facts: boom" || derived != nil || !reflect.DeepEqual(not, gx.not) {
-		t.Errorf("Derive = %+v, %+v, %v; want no change, m/b not derived, and the placer's error", derived, not, err)
+func TestOmittedExclusionsKeepCompleteState(t *testing.T) {
+	r := derive(t, nil, func(req iface.Request) (iface.Outcome, error) {
+		req.Emit("a", []iface.Extracted{{Package: "a", Name: "A"}})
+		return iface.Outcome{Excluded: []string{strings.Repeat("x", int(iface.MaxRowBytes)+1)}}, nil
+	})
+	if r.State != iface.StateComplete || len(r.Unchecked) != 0 || len(r.Excluded) != 1 || !strings.HasPrefix(r.Excluded[0], "1 exclusion details omitted") {
+		t.Fatalf("state %q, unchecked %+v, excluded %q", r.State, r.Unchecked, r.Excluded)
 	}
 }
 
-// TestDeriveCancelled: when ctx ends, Derive returns its error and nothing else.
-func TestDeriveCancelled(t *testing.T) {
-	t.Parallel()
-	snap := changedSnapshot(t)
+func TestExtractorCannotSupplyASummaryRow(t *testing.T) {
+	r := derive(t, nil, func(iface.Request) (iface.Outcome, error) {
+		return iface.Outcome{Unchecked: []iface.NotDerived{{Scope: iface.ScopeSummary, Subject: "…", Reason: "2 scope details omitted"}}}, nil
+	})
+	if r.State != "failed" {
+		t.Fatalf("want failed for an extractor summary row, got %+v", r)
+	}
+}
+
+func TestReportBytes(t *testing.T) {
+	r := derive(t, nil, func(req iface.Request) (iface.Outcome, error) {
+		for i := range 200 {
+			pkg := fmt.Sprintf("p%03d", i)
+			if !req.Emit(pkg, []iface.Extracted{{Package: pkg, Name: "A", Messages: []string{strings.Repeat("x", 180000)}}}) {
+				break
+			}
+		}
+		return iface.Outcome{}, nil
+	})
+	if r.State != "partial" || r.Compared < 2 || r.Compared >= 100 || !strings.Contains(r.Unchecked[0].Reason, "16 MiB") {
+		t.Fatalf("compared %d, unchecked %v", r.Compared, r.Unchecked)
+	}
+	for i := range r.Compared {
+		p := mustPage(t, r, iface.Selection{Filter: "all", Limit: 100, Offset: i})
+		if len(p.Rows) != 1 || p.Rows[0].Index != i || p.Total != r.Compared {
+			t.Fatalf("page %+v", p)
+		}
+	}
+}
+
+func TestUncheckedGitBytes(t *testing.T) {
+	r := derive(t, nil, func(iface.Request) (iface.Outcome, error) {
+		return iface.Outcome{Unchecked: []iface.NotDerived{{Scope: iface.ScopeDirectory, Subject: "bad\xff", Reason: "old: cannot read bad\xff"}}}, nil
+	})
+	if len(r.Unchecked) != 1 || r.Unchecked[0].Subject != `bad\xff` || r.Unchecked[0].Reason != `old: cannot read bad\xff` {
+		t.Fatalf("want the original bytes displayed unambiguously, got %+v", r.Unchecked)
+	}
+}
+
+func TestCancelledComparisonDiscardsCompletedPackages(t *testing.T) {
 	ctx, cancel := context.WithCancel(t.Context())
-	cancel()
-	var asked []string
-	gx := fake{lang: language.Go, asked: &asked, out: []iface.Extracted{{Package: "m", Name: "F"}}}
-	derived, not, err := extractors(t, gx).Eligible(snap).Derive(ctx, snap.Tree(source.SideOld), snap.Tree(source.SideNew), failingPlacer{})
-	if !errors.Is(err, context.Canceled) || derived != nil || not != nil {
-		t.Errorf("Derive = %+v, %+v, %v; want only context.Canceled", derived, not, err)
+	defer cancel()
+	x := comparison(func(req iface.Request) (iface.Outcome, error) {
+		req.Emit("p", []iface.Extracted{{Package: "p", Name: "Published"}})
+		cancel()
+		if req.Emit("q", nil) {
+			t.Error("accepted a package after cancellation")
+		}
+		return iface.Outcome{}, nil
+	})
+	r := iface.Derive(ctx, x, iface.Request{Dirs: []string{"p", "q"}}, placer{}, []iface.Entry{{Name: "seed"}})
+	if r.State != iface.StateFailed || !strings.Contains(r.Error, context.Canceled.Error()) || r.Compared != 0 || len(r.Symbols) != 0 || r.AgentCount() != 1 {
+		t.Fatalf("cancelled comparison leaked results: %+v", r)
 	}
 }
 
-// TestNothingEligible: with no extractor of a changed file's language, nothing is eligible.
-func TestNothingEligible(t *testing.T) {
-	t.Parallel()
-	snap := changedSnapshot(t)
-	var asked []string
-	if !extractors(t, fake{lang: language.Rust, asked: &asked}).Eligible(snap).Empty() {
-		t.Error("Eligible with a Rust extractor is not empty; want empty")
+func TestInvalidExtractorScopeIsNeverPublished(t *testing.T) {
+	for _, out := range []iface.Outcome{
+		{Unchecked: []iface.NotDerived{{Scope: iface.ScopeDirectory, Subject: ".", Reason: "\n"}}},
+		{Unchecked: []iface.NotDerived{{Scope: iface.ScopePackage, Reason: "missing"}}},
+		{Excluded: []string{""}},
+	} {
+		r := derive(t, nil, func(iface.Request) (iface.Outcome, error) { return out, nil })
+		if r.State != iface.StateFailed || r.Error == "" || len(r.Unchecked)+len(r.Excluded) != 0 {
+			t.Fatalf("unexpected report for malformed scope: %+v", r)
+		}
 	}
-	if !(iface.Extractors{}).Eligible(snap).Empty() {
-		t.Error("Eligible of no extractors is not empty; want empty")
-	}
-}
-
-func TestNewExtractorsRejectsTwoOfOneLanguage(t *testing.T) {
-	t.Parallel()
-	var asked []string
-	if _, err := iface.NewExtractors(fake{lang: language.Go, asked: &asked}, fake{lang: language.Go, asked: &asked}); err == nil {
-		t.Error("NewExtractors(go, go) succeeded; want an error")
+	r := derive(t, nil, func(req iface.Request) (iface.Outcome, error) {
+		req.Emit("", []iface.Extracted{{Name: "A"}})
+		return iface.Outcome{}, nil
+	})
+	if r.State != iface.StateFailed || r.Error == "" || len(r.Symbols) != 0 {
+		t.Fatalf("unexpected report for empty package: %+v", r)
 	}
 }

@@ -20,7 +20,6 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/jacoelho/rvw/internal/iface"
 	"github.com/jacoelho/rvw/internal/language/go/interfaces"
 	"github.com/jacoelho/rvw/internal/review"
 	"github.com/jacoelho/rvw/internal/round"
@@ -48,6 +47,9 @@ const openTimeout = 10 * time.Second
 const recordTimeout = 10 * time.Second
 
 func main() {
+	if code, active := interfaces.RunWorker(); active {
+		os.Exit(code)
+	}
 	// Without this, a write to a closed stdout pipe kills the process before deliver can report
 	// the failure and keep the draft.
 	signal.Ignore(syscall.SIGPIPE)
@@ -247,10 +249,6 @@ func validate(ctx context.Context, msg *slog.Logger, cmd command, stdin io.Reade
 
 func session(ctx context.Context, msg *slog.Logger, cmd command, stdin io.Reader, stdout io.Writer, current *atomic.Pointer[live]) int {
 	fail := func(err error) int { return failed(ctx, msg, "cannot start the review", err) }
-	extractors, err := iface.NewExtractors(interfaces.Extractor{})
-	if err != nil {
-		return fail(err)
-	}
 	r, err := resolve(ctx, msg, cmd, stdin)
 	if err != nil {
 		return fail(err)
@@ -313,9 +311,9 @@ func session(ctx context.Context, msg *slog.Logger, cmd command, stdin io.Reader
 	drafts := &drafts{repo: repo, sess: sess, src: src, dir: dir, url: url, msg: msg}
 	srv := server.New(server.Config{
 		Session: sess, Ledger: ledger, Token: token, Assets: web.Assets(), Log: msg,
-		Deliver:    func(r review.Result) error { return deliver(stdout, r, cmd.format) },
-		Refresh:    drafts.refresh,
-		Extractors: extractors,
+		Deliver:   func(r review.Result) error { return deliver(stdout, r, cmd.format) },
+		Refresh:   drafts.refresh,
+		Extractor: interfaces.Extractor{},
 	})
 	l := &live{srv: srv, sess: sess}
 	current.Store(l)

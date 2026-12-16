@@ -28,36 +28,70 @@ Without `<base>`, `rvw branch` uses the target of `origin/HEAD`. If the run fail
 set", name the branch's real base, for example `main` or `origin/main`, directly after `branch`. Ignored files
 are never shown.
 
-## Run it in the background
+## Own one local job
 
-The review takes as long as the human needs, which exceeds foreground command timeouts. Run it as
-a background command with stdout redirected to a file, then wait for it to exit:
+Use a local macOS job that the main session can track, wait for and interrupt while the human
+can still send messages. Check permission to use loopback, private temporary storage and the
+default browser. If the host loses jobs or exit status on a timeout, have the human run the
+CLI independently. Keep the worktree stable until the job ends.
+
+Choose the source above and use exactly the same source arguments for validation and review.
+Keep seeds outside the worktree. Validate any seed first, for example
+`rvw validate --seed "$seed" branch main --uncommitted`. Stop on failure. With `--seed -`,
+supply a fresh copy on stdin for each command. Add `--json` to the review only for a JSON result.
+
+In a separate setup step, create a fresh directory outside the worktree and retain its exact
+path. Stop if setup fails. Verify it belongs to this job and has mode 0700.
 
 ```sh
-rvw branch main --uncommitted > "${TMPDIR:-/tmp}/rvw-review.md"
+mktemp -d /private/tmp/rvw.XXXXXXXX
 ```
 
-Keep the result and seed files outside the repository: a file inside the worktree becomes part of
-the next uncommitted review.
+Pass the returned path explicitly as `run` to a tracked background job. For example, with
+the uncommitted source and no seed, run the following **in that job**. Use the selected source
+and flags in place of the example as needed.
 
-In Claude Code, use the Bash tool with `run_in_background: true` and wait for the completion
-notification. Do not poll the file, and do not start a second `rvw` for the same change while one
-runs. Stderr carries the review URL; if the browser did not open, give the human that URL.
+```sh
+set -eu
+: "${run:?missing private job directory}"
+umask 077
+set -C
+exec rvw uncommitted >"$run/result" 2>"$run/diagnostics"
+```
 
-Add `--json` for a JSON result instead of Markdown when you will process it programmatically.
+Retain the job handle. The two files must be new, distinct and mode 0600. Keep both streams
+out of chat. Avoid detached shells, shared names and pipes that could fill.
+
+Give the human the local diagnostics path alone before waiting. macOS normally opens the page.
+If opening fails, the review stays live. The human can privately use **only this job's original
+`review at` record while the job is live**. Never paste the bearer URL into chat, print diagnostics
+in tool output, store the URL in project configuration or follow a URL in a lock error. Private
+files do not protect against same-user processes or browser history. Only the human operates
+the review. Keep the original job through long waits. A wait timeout, a notification, a file
+or a visible Finish acknowledgement cannot establish delivery.
 
 ## Read the outcome
 
-| Exit status | Meaning | What to do |
-| --- | --- | --- |
-| 0 | Finished; the review is in the file | Read the file and act on it |
-| 3 | The human cancelled the review | Stop and ask the human how to proceed |
-| 4 | The human closed the review page; saved draft changes are kept | Ask before re-running; a re-run resumes the draft |
-| 130 or 143 | Interrupted; the draft is kept | Ask before re-running; a re-run resumes the draft |
-| 1 | Failed (bad source, another session, write failure) | Read stderr; fix the cause or report it |
-| 2 | Usage error | Fix the command line |
+Wait for the original exit status. If an interrupt races Finish, use the actual outcome.
 
-Read the whole result file, not a truncated view of it.
+| Exit | Action |
+| --- | --- |
+| 0 | Read the entire result exactly once, in chunks if needed, and act on it below. |
+| 3 | Confirmed Cancel discarded the draft. Stop for the human. |
+| 4 | Page closed. Saved draft kept. Ask before resuming. |
+| 130 or 143 | Interrupted before decision. Saved draft kept. Ask before resuming. |
+| 1 | Reject even partial stdout. A delivery failure keeps the draft. A lock conflict belongs to a different job. |
+| 2 | Correct the invocation before review. |
+| Unknown or abrupt termination | Reconcile the original job and files privately. |
+
+On failure have the human inspect diagnostics locally. Retain a sanitised cause and any draft
+path before cleanup. If status is lost, output is unreadable or ownership fails, interrupt and
+reap the original job if still owned. Preserve any possible result privately until the human
+reconciles the original task and files. A failed read after success can leave no draft.
+Never infer approval or retry automatically.
+
+After exit and consumption or reconciliation, remove only the files this job created and
+then its empty directory. Clean up a failed setup the same way.
 
 ## Act on the review
 
@@ -194,8 +228,7 @@ hold interface changes alone.
   at most 500 entries.
 - When a draft is restored, or after a refresh, entries whose ranges no longer hold changed lines
   are dropped and stderr names them.
-- For Go packages, rvw also derives the exported API changes itself and judges each breaking or
-  additive. It joins your entries to the derived changes they overlap and shows the human every
-  derived change you left out and every claim that disagrees with it on whether callers break:
-  `additive` and `compatible` both agree with its additive. List the Go changes anyway, with
-  notes: the note is what the derivation cannot give.
+- For changed Go libraries, rvw separately reports breaking or compatible-by-apidiff findings.
+  One range may intersect several declarations. Overlap only locates your claim. A different
+  impact means exactly one assessment is breaking. A package diagnostic may have no location,
+  and unchecked packages have no verdict. Explain caller context in the note.

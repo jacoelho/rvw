@@ -14,21 +14,25 @@ import (
 	"github.com/jacoelho/rvw/internal/language"
 )
 
-// Span is a run of one line's text with one highlight class. Class "" is plain text.
+// Span is a run of one line's text with one highlight class.
 type Span struct {
-	Class string
+	Class Class
 	Text  string
 }
 
+// Class is the CSS class suffix of a token. Its zero value is plain text.
+type Class string
+
 // Classes sent to the UI. They are CSS class suffixes.
 const (
-	ClassKeyword  = "k"
-	ClassString   = "s"
-	ClassComment  = "c"
-	ClassNumber   = "m"
-	ClassFunction = "f"
-	ClassType     = "t"
-	ClassOperator = "o"
+	ClassPlain    Class = ""
+	ClassKeyword  Class = "k"
+	ClassString   Class = "s"
+	ClassComment  Class = "c"
+	ClassNumber   Class = "m"
+	ClassFunction Class = "f"
+	ClassType     Class = "t"
+	ClassOperator Class = "o"
 )
 
 // Lines tokenizes the whole of text as lang and returns one span list per line, split on LF.
