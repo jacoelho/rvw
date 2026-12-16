@@ -1864,7 +1864,8 @@ Proposed for revision 21. The accepted history through Q-68 remains intact.
 - Let Go select active files and the module's vendor mode. Pre-parsing every Go file lets an
   ignored generator block a valid library. Forcing readonly mode on a vendored module requires a
   warm module cache even when all dependencies exist locally. Copy sibling replacements from the
-  same snapshot under its original budget. Reading the worktree would mix revisions.
+  same snapshot under its original budget. A replacement by a parent directory copies the parent in
+  place of the nested module, because rejecting it left valid submodules such as `tools/` unchecked. Reading the worktree would mix revisions.
 - Send each module path and preparation failure once, charging their expanded size before
   loading. A manifest size limit alone lets a single long path consume gigabytes across
   thousands of directories in the review process or Go toolchain.

@@ -60,6 +60,28 @@ func TestSiblingReplacement(t *testing.T) {
 	}
 }
 
+func TestReplacementByParentModule(t *testing.T) {
+	needGo(t)
+	makeSide := func(arg string) memTree {
+		return memTree{
+			"go.mod":       "module example.invalid/root\n\ngo 1.22\n",
+			"t.go":         "package root\ntype T int\n",
+			"tools/go.mod": "module example.invalid/tools\n\ngo 1.22\nrequire example.invalid/root v1.0.0\nreplace example.invalid/root => ../\n",
+			"tools/api.go": "package tools\nimport \"example.invalid/root\"\nfunc F(" + arg + ") {}\n",
+		}
+	}
+	old, nw := makeSide("root.T"), makeSide("*root.T")
+	got, not := extract(t, interfaces.Extractor{}, iface.MaxTreeBytes, old, nw)
+	if len(not) != 0 || len(got) != 1 || got[0].Name != "F" || got[0].Status != iface.Modified {
+		t.Fatalf("expected F via the parent module: %+v, %+v", got, not)
+	}
+	limit := int64(len(nw["tools/go.mod"]) + len(nw["tools/api.go"]) + len(nw["go.mod"]) + len(nw["t.go"]))
+	got, not = extract(t, interfaces.Extractor{}, limit, old, nw)
+	if len(not) != 0 || len(got) != 1 {
+		t.Fatalf("expected the nested module charged once within the parent: %+v, %+v", got, not)
+	}
+}
+
 func TestActivePackageIsolation(t *testing.T) {
 	needGo(t)
 	old, nw := pair(goMod)

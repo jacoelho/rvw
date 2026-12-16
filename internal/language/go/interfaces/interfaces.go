@@ -148,18 +148,27 @@ func write(ctx context.Context, tree iface.Tree, dir string, dirs []string, limi
 
 func materialize(ctx context.Context, tree iface.Tree, dir string, dirs []string, modules []module, limit int64) error {
 	writes := map[string]error{}
+	sizes := map[string]int64{}
 	var written int64
 	copyRoot := func(root string) error {
 		for existing, err := range writes {
 			if within(root, existing) {
 				return err
 			}
+		}
+		for existing := range writes {
 			if within(existing, root) {
-				return errors.New("cannot copy an ancestor of an already materialised module")
+				if err := os.RemoveAll(filepath.Join(dir, filepath.FromSlash(existing))); err != nil {
+					return fmt.Errorf("module files could not be replaced: %w", err)
+				}
+				written -= sizes[existing]
+				delete(writes, existing)
+				delete(sizes, existing)
 			}
 		}
 		n, err := tree.Write(ctx, root, dir, limit-written)
 		written += n
+		sizes[root] = n
 		if errors.Is(err, source.ErrTreeLimit) {
 			err = fmt.Errorf("module files exceed %d bytes", limit)
 		} else if err != nil {
@@ -179,15 +188,28 @@ func materialize(ctx context.Context, tree iface.Tree, dir string, dirs []string
 			return err
 		}
 	}
-	left := maxModuleBytes
 	for i, m := range modules {
-		if m.Failure == "" {
-			path, err := prepareModule(ctx, dir, m.Root, copyRoot)
-			m.Path = path
-			if err != nil {
-				m.Failure = firstLine(err.Error())
+		if m.Failure != "" {
+			continue
+		}
+		path, err := prepareModule(ctx, dir, m.Root, copyRoot)
+		modules[i].Path = path
+		if err != nil {
+			modules[i].Failure = firstLine(err.Error())
+		}
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+	}
+	for i, m := range modules {
+		for root, err := range writes {
+			if m.Failure == "" && m.Root != root && within(m.Root, root) && err != nil {
+				modules[i].Failure = firstLine(err.Error())
 			}
 		}
+	}
+	left := maxModuleBytes
+	for i, m := range modules {
 		if size := m.expandedBytes(dirs); size > left {
 			m.Path, m.Failure, m.OverBudget = "", "", true
 		} else {
