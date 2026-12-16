@@ -12,7 +12,7 @@ import (
 )
 
 // maxRawOutput bounds the changed-file list: generous for well beyond the 1,000-file target.
-const maxRawOutput = 256 << 20
+const maxRawOutput int64 = 256 << 20
 
 // Status is a changed file's git status letter.
 type Status byte

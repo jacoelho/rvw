@@ -18,7 +18,7 @@ func TestGrepParsersBoundErrors(t *testing.T) {
 	}
 	parsers := map[string]func(string) error{
 		"parseSearch": func(in string) error {
-			return parseSearch(bufio.NewReader(strings.NewReader(in)), "T:", needle, func(string, SearchMatch, int) error { return nil })
+			return parseSearch(bufio.NewReader(strings.NewReader(in)), "T:", needle, func(string, SearchMatch, int64) error { return nil })
 		},
 		"parseGrep": func(in string) error {
 			return parseGrep(bufio.NewReader(strings.NewReader(in)), "T:", func(string, bool) error { return nil })

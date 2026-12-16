@@ -18,16 +18,16 @@ import (
 // The length rules of SearchText, which NewSearchText enforces. They are exported for the UI,
 // which checks them before sending text.
 const (
-	MinSearchTextRunes = 3
-	MaxSearchTextBytes = 256
+	MinSearchTextRunes       = 3
+	MaxSearchTextBytes int64 = 256
 )
 
 // Search bounds. A search reads at most maxSearchOutput bytes of git output, keeps at most
 // maxMatches matches and runs for at most searchBudget; past any of them the result is partial.
 const (
-	maxMatches      = 500
-	maxSearchOutput = 16 << 20
-	searchBudget    = 2 * time.Second
+	maxMatches            = 500
+	maxSearchOutput int64 = 16 << 20
+	searchBudget          = 2 * time.Second
 	// matchContext is the most bytes of a matched line kept on each side of the match.
 	matchContext = 120
 	// maxMatchText bounds len(Before)+len(Matched)+len(After) of a SearchMatch: the longest text and
@@ -52,7 +52,7 @@ func NewSearchText(text string) (SearchText, error) {
 	switch {
 	case !utf8.ValidString(text):
 		return SearchText{}, fmt.Errorf("%w: not valid UTF-8", ErrInvalidSearchText)
-	case len(text) > MaxSearchTextBytes:
+	case int64(len(text)) > MaxSearchTextBytes:
 		return SearchText{}, fmt.Errorf("%w: longer than %d bytes", ErrInvalidSearchText, MaxSearchTextBytes)
 	case utf8.RuneCountInString(text) < MinSearchTextRunes:
 		return SearchText{}, fmt.Errorf("%w: shorter than %d characters", ErrInvalidSearchText, MinSearchTextRunes)
@@ -119,7 +119,7 @@ func (s *Snapshot) Search(ctx context.Context, n SearchText) (SearchResult, erro
 	searchCtx, cancel := context.WithTimeoutCause(ctx, searchBudget, errSearchBudget)
 	defer cancel()
 	var res SearchResult
-	used := 0
+	var used int64
 	var err error
 	for _, tree := range []string{s.headTree, s.baseTree} {
 		err = pathspecBatches(paths[tree], func(batch []string) error {
@@ -154,7 +154,7 @@ func (s *Snapshot) Search(ctx context.Context, n SearchText) (SearchResult, erro
 // the search's output bytes so far; this command may read the rest of maxSearchOutput. Options a
 // user's grep configuration could change are set explicitly, and LC_ALL=C makes -i fold ASCII
 // only, as SearchText promises.
-func (s *Snapshot) grepText(ctx context.Context, n SearchText, tree string, pathspecs []string, index map[string]int, matches *[]SearchMatch, used *int) error {
+func (s *Snapshot) grepText(ctx context.Context, n SearchText, tree string, pathspecs []string, index map[string]int, matches *[]SearchMatch, used *int64) error {
 	args := []string{"grep", "-I", "-z", "-n", "--column", noColor, "-F"}
 	if n.fold {
 		args = append(args, "-i")
@@ -162,9 +162,9 @@ func (s *Snapshot) grepText(ctx context.Context, n SearchText, tree string, path
 	args = append(args, "--no-recurse-submodules", "-e", n.text, tree, "--")
 	args = append(args, pathspecs...)
 	newSide := tree == s.headTree
-	limit := int64(max(maxSearchOutput-*used, 0))
+	limit := max(maxSearchOutput-*used, 0)
 	_, err := s.repo.run.stream(ctx, limit, []string{"LC_ALL=C"}, nil, func(r *bufio.Reader) error {
-		return parseSearch(r, tree+":", n, func(path string, m SearchMatch, size int) error {
+		return parseSearch(r, tree+":", n, func(path string, m SearchMatch, size int64) error {
 			*used += size
 			i, ok := index[path]
 			if !ok {
@@ -188,7 +188,7 @@ func (s *Snapshot) grepText(ctx context.Context, n SearchText, tree string, path
 // Paths may hold ':' and LF, so the tree prefix is stripped by length and the path read up to
 // NUL. Only the window of text around the match is kept, since a line can be arbitrarily long.
 // emit gets each record's path, its SearchMatch without File and NewSide, and the record's size.
-func parseSearch(r *bufio.Reader, prefix string, n SearchText, emit func(path string, m SearchMatch, size int) error) error {
+func parseSearch(r *bufio.Reader, prefix string, n SearchText, emit func(path string, m SearchMatch, size int64) error) error {
 	for {
 		rec, err := r.ReadString(0)
 		if errors.Is(err, io.EOF) && rec == "" {
@@ -197,7 +197,7 @@ func parseSearch(r *bufio.Reader, prefix string, n SearchText, emit func(path st
 		if err != nil {
 			return fmt.Errorf("git grep: %w", err)
 		}
-		size := len(rec)
+		size := int64(len(rec))
 		path, ok := strings.CutPrefix(strings.TrimSuffix(rec, "\x00"), prefix)
 		if !ok {
 			return fmt.Errorf("git grep: malformed record %q", truncate([]byte(rec), 80))
@@ -206,18 +206,18 @@ func parseSearch(r *bufio.Reader, prefix string, n SearchText, emit func(path st
 		if err != nil {
 			return err
 		}
-		size += k
+		size += int64(k)
 		col, k, err := readPositive(r, "column", path)
 		if err != nil {
 			return err
 		}
-		size += k
+		size += int64(k)
 		m, k, err := readWindow(r, n, col-1)
 		if err != nil {
 			return fmt.Errorf("git grep: line %d of %q: %w", line, truncate([]byte(path), 80), err)
 		}
 		m.Line = line
-		if err := emit(path, m, size+k); err != nil {
+		if err := emit(path, m, size+int64(k)); err != nil {
 			return err
 		}
 	}

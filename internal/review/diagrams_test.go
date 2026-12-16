@@ -79,14 +79,14 @@ func TestStartRejectsSeedDiagrams(t *testing.T) {
 	fx := newFixture(t)
 	node := `{"id": "a", "label": "A"}`
 	two := node + `, {"id": "b", "label": "B"}`
-	longLabel := strings.Repeat("x", review.MaxDiagramLabelBytes+1)
+	longLabel := strings.Repeat("x", int(review.MaxDiagramLabelBytes)+1)
 	tests := map[string]struct{ diagram, problem string }{
 		"missing title":        {`{"nodes": [` + node + `], "edges": []}`, "missing title"},
 		"blank title":          {`{"title": " ", "nodes": [` + node + `]}`, "blank title"},
 		"no nodes":             {diagram(``, ``), "no nodes"},
 		"unknown member":       {`{"title": "t", "nodes": [` + node + `], "shape": "box"}`, "shape"},
 		"id with a space":      {diagram(`{"id": "a b", "label": "A"}`, ``), "node 1: id"},
-		"id over the limit":    {diagram(`{"id": "`+strings.Repeat("i", review.MaxNodeIDBytes+1)+`", "label": "A"}`, ``), "node 1: id must be"},
+		"id over the limit":    {diagram(`{"id": "`+strings.Repeat("i", int(review.MaxNodeIDBytes+1))+`", "label": "A"}`, ``), "node 1: id must be"},
 		"missing id":           {diagram(`{"label": "A"}`, ``), "node 1: missing id"},
 		"duplicate id":         {diagram(node+`, {"id": "a", "label": "B"}`, ``), "node 2: id \"a\" is node 1's"},
 		"blank label":          {diagram(`{"id": "a", "label": "  "}`, ``), "node 1: blank label"},

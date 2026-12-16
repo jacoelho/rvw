@@ -58,7 +58,7 @@ func TestParseSeedStepsDocument(t *testing.T) {
 func TestStartSeedSteps(t *testing.T) {
 	t.Parallel()
 	fx := newFixture(t)
-	title := strings.Repeat("t", review.MaxStepTextBytes)
+	title := strings.Repeat("t", int(review.MaxStepTextBytes))
 	s, err := startSeed(t, fx, stepsSeed(
 		`{"title": "`+title+`", "note": "why", "files": ["ren.go", "del.go"]}`,
 		`{"title": "Callers", "files": ["b.go", "a.go"]}`,
@@ -81,7 +81,7 @@ func TestStartSeedSteps(t *testing.T) {
 func TestStartRejectsSeedSteps(t *testing.T) {
 	t.Parallel()
 	fx := newFixture(t)
-	long := strings.Repeat("x", review.MaxStepTextBytes+1)
+	long := strings.Repeat("x", int(review.MaxStepTextBytes+1))
 	tests := map[string]struct{ step, problem string }{
 		"missing title":           {`{"files": ["b.go"]}`, "missing title"},
 		"blank title":             {`{"title": "  ", "files": ["b.go"]}`, "blank title"},

@@ -12,12 +12,12 @@ import (
 
 // Diagram limits (REQ-CMT-017).
 const (
-	MaxDiagrams          = 10
-	MaxDiagramNodes      = 60
-	MaxDiagramEdges      = 150
-	MaxNodeIDBytes       = 64
-	MaxDiagramLabelBytes = 100
-	MaxNodeFiles         = 100
+	MaxDiagrams                = 10
+	MaxDiagramNodes            = 60
+	MaxDiagramEdges            = 150
+	MaxNodeIDBytes       int64 = 64
+	MaxDiagramLabelBytes int64 = 100
+	MaxNodeFiles               = 100
 )
 
 // Diagram is one of the agent's diagrams of the change (REQ-CMT-017).
@@ -272,7 +272,7 @@ func parseChange(s *string, allowed ...DiagramChange) (DiagramChange, error) {
 }
 
 func checkNodeID(id string) error {
-	if id == "" || len(id) > MaxNodeIDBytes {
+	if id == "" || int64(len(id)) > MaxNodeIDBytes {
 		return invalid("id must be 1 to %d bytes", MaxNodeIDBytes)
 	}
 	for _, r := range id {
@@ -291,7 +291,7 @@ func checkDiagramLabel(s string) error {
 	if strings.TrimSpace(s) == "" {
 		return invalid("blank label")
 	}
-	if len(s) > MaxDiagramLabelBytes {
+	if int64(len(s)) > MaxDiagramLabelBytes {
 		return invalid("label is %d bytes; the limit is %d", len(s), MaxDiagramLabelBytes)
 	}
 	if strings.ContainsFunc(s, unicode.IsControl) {

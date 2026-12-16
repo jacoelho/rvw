@@ -172,8 +172,8 @@ type quoteLimits struct {
 // searchLimits tells the palette the length rules of search text, so it sends only text the
 // server accepts (REQ-NAV-007). source.NewSearchText owns them.
 type searchLimits struct {
-	MinChars int `json:"min_chars"`
-	MaxBytes int `json:"max_bytes"`
+	MinChars int   `json:"min_chars"`
+	MaxBytes int64 `json:"max_bytes"`
 }
 
 // The wire names of source's enums. Source values carry no spelling, so an unknown value is a

@@ -16,8 +16,8 @@ import (
 
 // Quote limits.
 const (
-	MaxQuoteLines     = 20
-	MaxQuoteLineBytes = 500
+	MaxQuoteLines           = 20
+	MaxQuoteLineBytes int64 = 500
 )
 
 // Result is the finished review (Definitions: review result).
@@ -42,7 +42,7 @@ type Quote struct {
 	// Code holds at most MaxQuoteLines lines, each cut at MaxQuoteLineBytes.
 	Code         []string
 	OmittedLines int
-	OmittedBytes int
+	OmittedBytes int64
 }
 
 // result builds the review result for st, whose file indexes refer to v. It reads only v, so
@@ -239,7 +239,7 @@ func CutQuote(start, end int, lines []source.SideLine) Quote {
 	q := Quote{OmittedLines: end - start + 1 - len(lines)}
 	for _, l := range lines {
 		cut := cutLine(l.Text)
-		q.OmittedBytes += l.Bytes - len(cut)
+		q.OmittedBytes += l.Bytes - int64(len(cut))
 		q.Code = append(q.Code, cut)
 	}
 	return q
@@ -247,7 +247,7 @@ func CutQuote(start, end int, lines []source.SideLine) Quote {
 
 // cutLine cuts a line after MaxQuoteLineBytes at a UTF-8 boundary.
 func cutLine(l string) string {
-	if len(l) <= MaxQuoteLineBytes {
+	if int64(len(l)) <= MaxQuoteLineBytes {
 		return l
 	}
 	n := MaxQuoteLineBytes
@@ -348,7 +348,7 @@ func (q Quote) Note() string {
 	return "… " + strings.Join(parts, "; ") + " not shown"
 }
 
-func plural(n int, one, many string) string {
+func plural[N int | int64](n N, one, many string) string {
 	if n == 1 {
 		return one
 	}
@@ -396,7 +396,7 @@ type jsonComment struct { //nolint:govet // fieldalignment: field order is the J
 	TargetJSON   `json:",inline"`
 	Code         []string `json:"code,omitzero"`
 	OmittedLines int      `json:"code_omitted_lines,omitzero"`
-	OmittedBytes int      `json:"code_omitted_bytes,omitzero"`
+	OmittedBytes int64    `json:"code_omitted_bytes,omitzero"`
 	Body         string   `json:"body"`
 }
 

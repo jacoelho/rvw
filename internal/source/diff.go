@@ -15,8 +15,8 @@ import (
 
 // Large-file limits: a text file with a side over either is large.
 const (
-	LargeBytes = 1 << 20
-	LargeLines = 20_000
+	LargeBytes int64 = 1 << 20
+	LargeLines       = 20_000
 	// LargeLimits states LargeBytes and LargeLines for people.
 	LargeLimits = "1 MiB or 20,000 lines"
 )
@@ -444,7 +444,7 @@ type SideLine struct {
 	// Text is the line's first bytes, at most the keep given to Lines; it may end mid-rune.
 	Text string
 	// Bytes is the whole line's length without its LF.
-	Bytes int
+	Bytes int64
 }
 
 // LineRange is an inclusive range of 1-based line numbers; valid ranges have 1 <= Start <= End.
@@ -460,7 +460,7 @@ type LineRange struct{ Start, End int }
 // memory is bounded by the ranges' total length whatever the blob holds; with no ranges it reads
 // no blob. It returns an error and no lines when i is out of range, the side has no content, a
 // range is invalid, or reading the blob fails.
-func (s *Snapshot) Lines(ctx context.Context, i int, side Side, ranges []LineRange, keep int) ([][]SideLine, error) {
+func (s *Snapshot) Lines(ctx context.Context, i int, side Side, ranges []LineRange, keep int64) ([][]SideLine, error) {
 	if i < 0 || i >= s.FileCount() {
 		return nil, fmt.Errorf("file index %d out of range", i)
 	}
@@ -476,7 +476,7 @@ func (s *Snapshot) Lines(ctx context.Context, i int, side Side, ranges []LineRan
 }
 
 // blobLines is Lines for blob id.
-func (r *Repo) blobLines(ctx context.Context, id string, ranges []LineRange, keep int) ([][]SideLine, error) {
+func (r *Repo) blobLines(ctx context.Context, id string, ranges []LineRange, keep int64) ([][]SideLine, error) {
 	last := 0
 	for _, r := range ranges {
 		if r.Start < 1 || r.End < r.Start {
@@ -505,7 +505,7 @@ func (r *Repo) blobLines(ctx context.Context, id string, ranges []LineRange, kee
 				next++
 			}
 			active = slices.DeleteFunc(active, func(k int) bool { return ranges[k].End < n })
-			limit := 0
+			var limit int64
 			if len(active) > 0 {
 				limit = keep
 			}
@@ -530,7 +530,7 @@ func (r *Repo) blobLines(ctx context.Context, id string, ranges []LineRange, kee
 
 // readLine reads one line without its LF, keeping at most limit bytes of it and discarding the
 // rest; size is the whole line's length. ok is false at the end of the input.
-func readLine(br *bufio.Reader, limit int) (text string, size int, ok bool, err error) {
+func readLine(br *bufio.Reader, limit int64) (text string, size int64, ok bool, err error) {
 	var kept []byte
 	for {
 		chunk, err := br.ReadSlice('\n')
@@ -538,9 +538,9 @@ func readLine(br *bufio.Reader, limit int) (text string, size int, ok bool, err 
 			ok = true
 		}
 		body := bytes.TrimSuffix(chunk, []byte{'\n'})
-		size += len(body)
-		if room := limit - len(kept); room > 0 {
-			kept = append(kept, body[:min(room, len(body))]...)
+		size += int64(len(body))
+		if room := limit - int64(len(kept)); room > 0 {
+			kept = append(kept, body[:min(room, int64(len(body)))]...)
 		}
 		switch {
 		case err == nil:

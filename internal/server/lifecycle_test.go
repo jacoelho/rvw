@@ -562,10 +562,10 @@ func TestQuoteStatesBytesCutFromAHugeLine(t *testing.T) {
 	r := f.do(http.MethodGet, "/api/result.md", "")
 	f.mustStatus(r, http.StatusOK, "result.md")
 	md := string(r.body)
-	if !strings.Contains(md, "\n"+strings.Repeat("x", review.MaxQuoteLineBytes)+"\n") {
+	if !strings.Contains(md, "\n"+strings.Repeat("x", int(review.MaxQuoteLineBytes))+"\n") {
 		t.Errorf("result does not quote exactly %d bytes of the line", review.MaxQuoteLineBytes)
 	}
-	if want := fmt.Sprintf("%d bytes cut from long lines", huge-review.MaxQuoteLineBytes); !strings.Contains(md, want) {
+	if want := fmt.Sprintf("%d bytes cut from long lines", int64(huge)-review.MaxQuoteLineBytes); !strings.Contains(md, want) {
 		t.Errorf("result does not state %q:\n%.300s", want, md[strings.LastIndex(md, "x")+1:])
 	}
 }

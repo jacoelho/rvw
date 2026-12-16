@@ -29,20 +29,20 @@ var clearedEnv = []string{
 
 // maxPathspecBytes bounds the pathspec arguments of one git command, well below the platform's
 // argument limit; a longer list is split across commands.
-const maxPathspecBytes = 64 << 10
+const maxPathspecBytes int64 = 64 << 10
 
 // pathspecBatches calls yield with consecutive runs of paths, in order, each totalling at most
 // maxPathspecBytes (a single longer path is a run of its own). It stops at yield's first error.
 func pathspecBatches(paths []string, yield func([]string) error) error {
-	start, size := 0, 0
+	start, size := 0, int64(0)
 	for i, p := range paths {
-		if i > start && size+len(p)+1 > maxPathspecBytes {
+		if i > start && size+int64(len(p))+1 > maxPathspecBytes {
 			if err := yield(paths[start:i]); err != nil {
 				return err
 			}
 			start, size = i, 0
 		}
-		size += len(p) + 1
+		size += int64(len(p)) + 1
 	}
 	if start < len(paths) {
 		return yield(paths[start:])

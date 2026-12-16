@@ -70,8 +70,8 @@ func TestStartRejectsMalformedSeedComments(t *testing.T) {
 		"range without end":               `{"target": "range", "path": "a.go", "side": "new", "start": 3, "body": "x"}`,
 		"empty body":                      `{"target": "review", "body": ""}`,
 		"whitespace-only body":            `{"target": "review", "body": " \t\r\n "}`,
-		"body over 64 KiB":                reviewComment(strings.Repeat("x", review.MaxBodyBytes+1)),
-		"body over 64 KiB with a newline": reviewComment(strings.Repeat("x", review.MaxBodyBytes) + `\n`),
+		"body over 64 KiB":                reviewComment(strings.Repeat("x", int(review.MaxBodyBytes+1))),
+		"body over 64 KiB with a newline": reviewComment(strings.Repeat("x", int(review.MaxBodyBytes)) + `\n`),
 	}
 	for name, comment := range tests {
 		t.Run(name, func(t *testing.T) {
@@ -123,7 +123,7 @@ func TestParseSeedAcceptsAnEmptySeed(t *testing.T) {
 func TestParseSeedSizeLimit(t *testing.T) {
 	t.Parallel()
 	base := `{"comments": []}`
-	atLimit := base + strings.Repeat(" ", review.MaxSeedBytes-len(base))
+	atLimit := base + strings.Repeat(" ", int(review.MaxSeedBytes)-len(base))
 	if _, err := review.ParseSeed(strings.NewReader(atLimit)); err != nil {
 		t.Fatalf("a seed of exactly %d bytes: %v", review.MaxSeedBytes, err)
 	}
@@ -136,7 +136,7 @@ func TestParseSeedSizeLimit(t *testing.T) {
 func TestStartSeedBodyLimitBoundary(t *testing.T) {
 	t.Parallel()
 	fx := newFixture(t)
-	body := strings.Repeat("x", review.MaxBodyBytes)
+	body := strings.Repeat("x", int(review.MaxBodyBytes))
 	s, err := startSeed(t, fx, seedOf(reviewComment(body)))
 	if err != nil {
 		t.Fatalf("a %d-byte body: %v", review.MaxBodyBytes, err)
@@ -288,8 +288,8 @@ func TestStartSeedCommentCountLimit(t *testing.T) {
 func TestStartSeedTotalBytesLimit(t *testing.T) {
 	t.Parallel()
 	fx := newFixture(t)
-	body := strings.Repeat("x", review.MaxBodyBytes)
-	comments := reviewComments(review.MaxTotalBytes/review.MaxBodyBytes, body)
+	body := strings.Repeat("x", int(review.MaxBodyBytes))
+	comments := reviewComments(int(review.MaxTotalBytes/review.MaxBodyBytes), body)
 	seed := review.NewSeed(comments...)
 
 	fx.start(t, t.TempDir(), seed)

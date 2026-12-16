@@ -18,19 +18,19 @@ func TestLinesRanges(t *testing.T) {
 	// Every line is distinct, so a result attached to the wrong range shows; the last line has no
 	// final LF.
 	r.write("a.txt", "one\ntwo\n\n"+long+"\nfive\nsix\nseven")
-	huge := strings.Repeat("h", source.LargeBytes+10)
+	huge := strings.Repeat("h", int(source.LargeBytes+10))
 	r.write("huge.txt", huge+"\n")
 	r.commit("base")
 	snap := resolve(t, r.dir, source.Last())
 	a, hugeFile := fileIndex(t, snap, "a.txt"), fileIndex(t, snap, "huge.txt")
 
-	line := func(text string) source.SideLine { return source.SideLine{Text: text, Bytes: len(text)} }
-	cut := func(text string, bytes int) source.SideLine { return source.SideLine{Text: text, Bytes: bytes} }
+	line := func(text string) source.SideLine { return source.SideLine{Text: text, Bytes: int64(len(text))} }
+	cut := func(text string, bytes int64) source.SideLine { return source.SideLine{Text: text, Bytes: bytes} }
 	type rs = []source.LineRange
 	for _, tc := range []struct {
 		name   string
 		ranges rs
-		keep   int
+		keep   int64
 		want   [][]source.SideLine
 	}{
 		{"none", rs{}, source.LargeBytes, [][]source.SideLine{}},
@@ -71,7 +71,7 @@ func TestLinesRanges(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if l := got[0][0]; len(l.Text) != source.LargeBytes || l.Bytes != len(huge) {
+	if l := got[0][0]; int64(len(l.Text)) != source.LargeBytes || l.Bytes != int64(len(huge)) {
 		t.Errorf("keep above LargeBytes kept %d of %d bytes; want %d of %d", len(l.Text), l.Bytes, source.LargeBytes, len(huge))
 	}
 

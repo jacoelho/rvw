@@ -242,7 +242,7 @@ func (r *Repo) recordBinary(ctx context.Context, record string) (bool, error) {
 
 // BlobLines is Lines for a blob named by ID rather than by a changed file's side, such as an
 // earlier comment's blob. It fails with ErrMissing when the blob is absent locally.
-func (s *Snapshot) BlobLines(ctx context.Context, b Blob, ranges []LineRange, keep int) ([][]SideLine, error) {
+func (s *Snapshot) BlobLines(ctx context.Context, b Blob, ranges []LineRange, keep int64) ([][]SideLine, error) {
 	if err := b.Validate(); err != nil {
 		return nil, err
 	}

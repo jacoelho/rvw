@@ -199,7 +199,7 @@ func decodeComments(f commentsFile, lastAt time.Time) (Comments, error) {
 	}
 	out := Comments{At: f.At, Snapshot: snap, Items: make([]Earlier, 0, len(f.Items))}
 	ids := map[string]bool{}
-	total := 0
+	var total int64
 	for k, c := range f.Items {
 		e, err := decodeComment(c)
 		if err == nil && ids[e.ID] {
@@ -209,7 +209,7 @@ func decodeComments(f commentsFile, lastAt time.Time) (Comments, error) {
 			return Comments{}, invalidf("comment %d: %v", k, err)
 		}
 		ids[e.ID] = true
-		if total += len(e.Body); total > review.MaxTotalBytes {
+		if total += int64(len(e.Body)); total > review.MaxTotalBytes {
 			return Comments{}, invalidf("comments: bodies exceed %d bytes", review.MaxTotalBytes)
 		}
 		out.Items = append(out.Items, e)
@@ -225,7 +225,7 @@ func decodeComment(c commentFile) (Earlier, error) {
 	if author != review.Human && author != review.Agent {
 		return Earlier{}, fmt.Errorf("unknown author %q", c.Author)
 	}
-	if c.Body == "" || len(c.Body) > review.MaxBodyBytes {
+	if c.Body == "" || int64(len(c.Body)) > review.MaxBodyBytes {
 		return Earlier{}, errors.New("the body is empty or too long")
 	}
 	t, err := c.Target.target()
