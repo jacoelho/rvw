@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/jacoelho/rvw/internal/iface"
 	"github.com/jacoelho/rvw/internal/source"
@@ -108,6 +109,19 @@ func TestExtractorCannotSupplyASummaryRow(t *testing.T) {
 	})
 	if r.State != "failed" {
 		t.Fatalf("want failed for an extractor summary row, got %+v", r)
+	}
+}
+
+func TestResultReturnedAfterDeadlineIsRejected(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Millisecond)
+	defer cancel()
+	r := iface.Derive(ctx, comparison(func(req iface.Request) (iface.Outcome, error) {
+		req.Emit("a", []iface.Extracted{{Package: "a", Name: "A"}})
+		<-ctx.Done()
+		return iface.Outcome{}, nil
+	}), iface.Request{Dirs: []string{"a"}}, placer{}, nil)
+	if r.State != iface.StateUnavailable || r.All != 0 || len(r.Unchecked) != 1 || !strings.Contains(r.Unchecked[0].Reason, "did not finish") {
+		t.Fatalf("want the late result replaced by a timeout, got %+v", r)
 	}
 }
 

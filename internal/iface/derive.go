@@ -153,11 +153,10 @@ func Derive(ctx context.Context, x Extractor, req Request, p Placer, agent []Ent
 	err = errors.Join(err, c.err, run.Err())
 	if err == nil {
 		c.finish(out)
-		err = errors.Join(c.err, run.Err())
+		err = c.err
 	}
-	deadline, _ := run.Deadline()
 	switch {
-	case errors.Is(err, context.DeadlineExceeded) || !time.Now().Before(deadline):
+	case errors.Is(err, context.DeadlineExceeded):
 		late := newCollector(agent)
 		for _, dir := range req.Dirs {
 			late.unchecked(NotDerived{Scope: ScopeDirectory, Subject: dir, Reason: fmt.Sprintf("derivation did not finish within %v", timeout)})
