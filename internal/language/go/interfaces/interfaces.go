@@ -146,37 +146,86 @@ func write(ctx context.Context, tree iface.Tree, dir string, dirs []string, limi
 	return modules, nil
 }
 
-func materialize(ctx context.Context, tree iface.Tree, dir string, dirs []string, modules []module, limit int64) error {
-	writes := map[string]error{}
-	sizes := map[string]int64{}
-	var written int64
-	copyRoot := func(root string) error {
-		for existing, err := range writes {
-			if within(root, existing) {
-				return err
-			}
-		}
-		for existing := range writes {
-			if within(existing, root) {
-				if err := os.RemoveAll(filepath.Join(dir, filepath.FromSlash(existing))); err != nil {
-					return fmt.Errorf("module files could not be replaced: %w", err)
-				}
-				written -= sizes[existing]
-				delete(writes, existing)
-				delete(sizes, existing)
-			}
-		}
-		n, err := tree.Write(ctx, root, dir, limit-written)
-		written += n
-		sizes[root] = n
-		if errors.Is(err, source.ErrTreeLimit) {
-			err = fmt.Errorf("module files exceed %d bytes", limit)
-		} else if err != nil {
-			err = fmt.Errorf("module files could not be written: %w", err)
-		}
-		writes[root] = err
+// materialiser writes module roots of one side. Each root is written at most once,
+// an ancestor replaces the roots beneath it, and written counts the side's bytes.
+type materialiser struct {
+	ctx     context.Context
+	tree    iface.Tree
+	writes  map[string]error
+	sizes   map[string]int64
+	refused map[string]error
+	dir     string
+	limit   int64
+	written int64
+}
+
+func (w *materialiser) write(root string) {
+	n, err := w.tree.Write(w.ctx, root, w.dir, w.limit-w.written)
+	if errors.Is(err, source.ErrTreeLimit) {
+		err = fmt.Errorf("module files exceed %d bytes", w.limit)
+	} else if err != nil {
+		err = fmt.Errorf("module files could not be written: %w", err)
+	}
+	w.written += n
+	w.sizes[root] = n
+	w.writes[root] = err
+}
+
+func (w *materialiser) remove(root string) error {
+	w.written -= w.sizes[root]
+	delete(w.writes, root)
+	delete(w.sizes, root)
+	if err := os.RemoveAll(filepath.Join(w.dir, filepath.FromSlash(root))); err != nil { //nolint:gosec // root is a validated snapshot path or an in-tree replacement checked for escapes
+		w.writes[root] = fmt.Errorf("module files could not be replaced: %w", err)
+		return w.writes[root]
+	}
+	return nil
+}
+
+func (w *materialiser) copyRoot(root string) error {
+	if err, ok := w.refused[root]; ok {
 		return err
 	}
+	for existing, err := range w.writes {
+		if within(root, existing) {
+			return err
+		}
+	}
+	var nested []string
+	for existing := range w.writes {
+		if within(existing, root) {
+			nested = append(nested, existing)
+		}
+	}
+	slices.Sort(nested)
+	for _, r := range nested {
+		if err := w.remove(r); err != nil {
+			return err
+		}
+	}
+	w.write(root)
+	err := w.writes[root]
+	if err == nil || len(nested) == 0 {
+		return err
+	}
+	// A failed ancestor fails only the module whose replacement asked for it.
+	w.refused[root] = err
+	if rmErr := w.remove(root); rmErr != nil {
+		for _, r := range nested {
+			w.writes[r] = rmErr
+		}
+		return err
+	}
+	for _, r := range nested {
+		w.write(r)
+	}
+	return err
+}
+
+func materialize(ctx context.Context, tree iface.Tree, dir string, dirs []string, modules []module, limit int64) error {
+	w := &materialiser{ctx: ctx, tree: tree, dir: dir, limit: limit, writes: map[string]error{}, sizes: map[string]int64{}, refused: map[string]error{}}
+	copyRoot := w.copyRoot
+	writes := w.writes
 	for i, m := range modules {
 		if m.Failure != "" {
 			continue
@@ -203,7 +252,7 @@ func materialize(ctx context.Context, tree iface.Tree, dir string, dirs []string
 	}
 	for i, m := range modules {
 		for root, err := range writes {
-			if m.Failure == "" && m.Root != root && within(m.Root, root) && err != nil {
+			if m.Failure == "" && within(m.Root, root) && err != nil {
 				modules[i].Failure = firstLine(err.Error())
 			}
 		}

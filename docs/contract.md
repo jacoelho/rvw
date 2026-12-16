@@ -1043,7 +1043,8 @@ Basis: Accepted (Q-65). `uncommitted` has a snapshot tree too (Definitions), so 
 **Proposed revision 21 amendment.** Materialise overlapping module roots once per side, load each selected
 module at most once per side and retain no tool or syntax data after comparison. Include in-tree
 local replacements under the same byte limit. A replacement that targets an ancestor of a copied root
-copies the ancestor once in place of the nested copy, charging its files once. Reject escapes and
+copies the ancestor once in place of the nested copies, charging its files once. If the ancestor
+cannot be written, restore the nested copies and fail only the requesting module. Reject escapes and
 manifests over 16 MiB before loading.
 Allow 16 MiB per side for import paths and module preparation errors counted across candidate
 directories. In module-root order, report a module that would exceed the remaining allowance

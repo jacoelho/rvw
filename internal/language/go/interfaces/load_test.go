@@ -82,6 +82,29 @@ func TestReplacementByParentModule(t *testing.T) {
 	}
 }
 
+func TestFailedParentReplacementFailsOnlyItsModule(t *testing.T) {
+	needGo(t)
+	makeSide := func(arg string) memTree {
+		return memTree{
+			"p/go.mod":   "module example.invalid/p\n\ngo 1.22\n",
+			"p/big.txt":  strings.Repeat("x", 4096),
+			"p/q/go.mod": "module example.invalid/q\n\ngo 1.22\n",
+			"p/q/q.go":   "package q\nfunc Q(" + arg + ") {}\n",
+			"p/s/go.mod": "module example.invalid/s\n\ngo 1.22\nrequire example.invalid/p v1.0.0\nreplace example.invalid/p => ../\n",
+			"p/s/s.go":   "package s\nfunc S(" + arg + ") {}\n",
+		}
+	}
+	old, nw := makeSide("int"), makeSide("string")
+	var limit int64
+	for _, f := range []string{"p/q/go.mod", "p/q/q.go", "p/s/go.mod", "p/s/s.go", "p/go.mod"} {
+		limit += int64(len(nw[f]))
+	}
+	got, not := extract(t, interfaces.Extractor{}, limit, old, nw)
+	if len(got) != 1 || got[0].Name != "Q" || len(not) != 1 || not[0].Subject != "p/s" || !strings.Contains(not[0].Reason, "exceed") {
+		t.Fatalf("want Q compared and only p/s unchecked: %+v, %+v", got, not)
+	}
+}
+
 func TestActivePackageIsolation(t *testing.T) {
 	needGo(t)
 	old, nw := pair(goMod)
