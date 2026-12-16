@@ -6,6 +6,8 @@ import (
 	"encoding/gob"
 	"errors"
 	"fmt"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -333,5 +335,71 @@ func TestRefusedParentIsReusedOnceAnOuterParentIsWritten(t *testing.T) {
 		if u.Subject == "d" {
 			t.Fatalf("module d failed although a was written inside the root module copied for c: %s", u.Reason)
 		}
+	}
+}
+
+// lockTree makes the copy of p/c undeletable on the old side and unlocks it when the new side,
+// written after the old one, is first written.
+type lockTree struct {
+	memTree
+	locked *[]string
+	lock   bool
+}
+
+func (m lockTree) Write(ctx context.Context, root, dir string, limit int64) (int64, error) {
+	if !m.lock {
+		for _, d := range *m.locked {
+			if err := os.Chmod(d, 0o700); err != nil {
+				return 0, err
+			}
+		}
+		*m.locked = nil
+	}
+	n, err := m.memTree.Write(ctx, root, dir, limit)
+	if err == nil && m.lock && root == "p/c" {
+		d := filepath.Join(dir, "p", "c", "locked")
+		*m.locked = append(*m.locked, d)
+		if err := os.Chmod(d, 0o500); err != nil {
+			return n, err
+		}
+	}
+	return n, err
+}
+
+func TestModuleRemovedBeforeAFailedRemovalReportsThatFailure(t *testing.T) {
+	needGo(t)
+	var locked []string
+	t.Cleanup(func() {
+		for _, d := range locked {
+			_ = os.Chmod(d, 0o700)
+		}
+	})
+	side := func(arg string) memTree {
+		return memTree{
+			"go.mod":           "module example.invalid/root\n\ngo 1.22\n",
+			"a/go.mod":         "module example.invalid/a\n\ngo 1.22\nrequire example.invalid/p v1.0.0\nreplace example.invalid/p => ../p\n",
+			"a/a.go":           "package a\nfunc A(" + arg + ") {}\n",
+			"p/go.mod":         "module example.invalid/p\n\ngo 1.22\n",
+			"p/b/go.mod":       "module example.invalid/b\n\ngo 1.22\n",
+			"p/b/b.go":         "package b\nfunc B(" + arg + ") {}\n",
+			"p/c/go.mod":       "module example.invalid/c\n\ngo 1.22\n",
+			"p/c/c.go":         "package c\nfunc C(" + arg + ") {}\n",
+			"p/c/locked/f.txt": "x",
+		}
+	}
+	old, nw := side("int"), side("string")
+	_, out := run(t, interfaces.Extractor{}, iface.MaxTreeBytes, lockTree{old, &locked, true}, lockTree{nw, &locked, false}, changed(old, nw))
+	var found bool
+	for _, u := range out.Unchecked {
+		if u.Subject != "p/b" {
+			continue
+		}
+		found = true
+		if !strings.Contains(u.Reason, "could not be replaced") {
+			t.Errorf("p/b reason = %q, want the removal failure", u.Reason)
+		}
+	}
+	if !found {
+		t.Errorf("p/b is not unchecked: %+v", out.Unchecked)
 	}
 }

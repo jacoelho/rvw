@@ -182,11 +182,25 @@ func (w *materialiser) remove(root string) error {
 	return nil
 }
 
-func (w *materialiser) copyRoot(root string) error {
-	for existing, err := range w.writes {
+// cover returns a written root that contains root.
+func (w *materialiser) cover(root string) (string, bool) {
+	for existing := range w.writes {
 		if within(root, existing) {
-			return err
+			return existing, true
 		}
+	}
+	return "", false
+}
+
+// failure is the write error of the root that covers a module's root.
+func (w *materialiser) failure(root string) error {
+	c, _ := w.cover(root)
+	return w.writes[c]
+}
+
+func (w *materialiser) copyRoot(root string) error {
+	if c, ok := w.cover(root); ok {
+		return w.writes[c]
 	}
 	if err, ok := w.refused[root]; ok {
 		return err
@@ -227,13 +241,11 @@ func (w *materialiser) copyRoot(root string) error {
 
 func materialize(ctx context.Context, tree iface.Tree, dir string, dirs []string, modules []module, limit int64) error {
 	w := &materialiser{ctx: ctx, tree: tree, dir: dir, limit: limit, writes: map[string]error{}, sizes: map[string]int64{}, refused: map[string]error{}}
-	copyRoot := w.copyRoot
-	writes := w.writes
 	for i, m := range modules {
 		if m.Failure != "" {
 			continue
 		}
-		if err := copyRoot(m.Root); err != nil {
+		if err := w.copyRoot(m.Root); err != nil {
 			modules[i].Failure = firstLine(err.Error())
 		}
 		if err := ctx.Err(); err != nil {
@@ -244,7 +256,11 @@ func materialize(ctx context.Context, tree iface.Tree, dir string, dirs []string
 		if m.Failure != "" {
 			continue
 		}
-		path, err := prepareModule(ctx, dir, m.Root, copyRoot)
+		if err := w.failure(m.Root); err != nil {
+			modules[i].Failure = firstLine(err.Error())
+			continue
+		}
+		path, err := prepareModule(ctx, dir, m.Root, w.copyRoot)
 		modules[i].Path = path
 		if err != nil {
 			modules[i].Failure = firstLine(err.Error())
@@ -254,10 +270,8 @@ func materialize(ctx context.Context, tree iface.Tree, dir string, dirs []string
 		}
 	}
 	for i, m := range modules {
-		for root, err := range writes {
-			if m.Failure == "" && within(m.Root, root) && err != nil {
-				modules[i].Failure = firstLine(err.Error())
-			}
+		if err := w.failure(m.Root); m.Failure == "" && err != nil {
+			modules[i].Failure = firstLine(err.Error())
 		}
 	}
 	left := maxModuleBytes
