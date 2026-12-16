@@ -87,6 +87,7 @@ func (s *benchServer) get(path string) []byte {
 	req := httptest.NewRequestWithContext(context.Background(), http.MethodGet, "http://"+benchAddr+path, nil)
 	req.Header.Set("Authorization", "Bearer "+testToken)
 	req.Header.Set("Rvw-Page", testPage)
+	req.Header.Set("Rvw-Generation", "1")
 	rec := httptest.NewRecorder()
 	s.h.ServeHTTP(rec, req)
 	if rec.Code != http.StatusOK {

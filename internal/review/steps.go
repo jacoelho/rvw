@@ -11,7 +11,7 @@ import (
 const MaxSteps = 500
 
 // MaxStepTextBytes caps a review step's title and its note (REQ-CMT-014).
-const MaxStepTextBytes = 500
+const MaxStepTextBytes int64 = 500
 
 // Step is one review step of the session (REQ-NAV-011): the agent's title and note, and the changed
 // files the step shows, as file indexes of the session's snapshot in the agent's order. A file is in
@@ -69,7 +69,7 @@ func parseSeedStep(raw jsontext.Value) (seedStep, error) {
 // checkStepText checks a title or note: one line of at most MaxStepTextBytes. json/v2 has already
 // rejected invalid UTF-8.
 func checkStepText(what, s string) error {
-	if len(s) > MaxStepTextBytes {
+	if int64(len(s)) > MaxStepTextBytes {
 		return invalid("%s is %d bytes; the limit is %d", what, len(s), MaxStepTextBytes)
 	}
 	if strings.ContainsFunc(s, unicode.IsControl) {

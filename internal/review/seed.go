@@ -9,7 +9,7 @@ import (
 )
 
 // MaxSeedBytes caps a seed document.
-const MaxSeedBytes = 16 << 20
+const MaxSeedBytes int64 = 16 << 20
 
 // SeedComment is one agent comment from a seed document, before snapshot validation.
 type SeedComment struct {
@@ -121,7 +121,7 @@ func ParseSeed(r io.Reader) (Seed, error) {
 	if err != nil {
 		return Seed{}, fmt.Errorf("read seed: %w", err)
 	}
-	if len(data) > MaxSeedBytes {
+	if int64(len(data)) > MaxSeedBytes {
 		return Seed{}, &SeedError{Problems: []string{fmt.Sprintf("seed exceeds %d bytes", MaxSeedBytes)}}
 	}
 	var doc struct {

@@ -176,6 +176,15 @@ func TestLoadMovesInvalidLedgerAside(t *testing.T) {
 		"blob id is a path": mutate(func(m doc) {
 			reviewed(m, 0)["new_blob"] = "../x"
 		}),
+		"tree mode on a reviewed side": mutate(func(m doc) {
+			findReviewed(m, "old/name.go")["new_mode"] = "040000"
+		}),
+		"raw missing mode in ledger": mutate(func(m doc) {
+			findReviewed(m, "gone.txt")["new_mode"] = "000000"
+		}),
+		"invalid line comment mode": mutate(func(m doc) {
+			item(m, 2)["mode"] = "100777"
+		}),
 		"entry after last round": mutate(func(m doc) {
 			reviewed(m, 0)["at"] = "2026-04-05T07:00:00Z"
 		}),

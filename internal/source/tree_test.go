@@ -132,3 +132,21 @@ func TestTreeUncommitted(t *testing.T) {
 		t.Errorf("Exists holds %q; want %q", exists, want)
 	}
 }
+
+func TestImmediateFiles(t *testing.T) {
+	r := newRepo(t)
+	r.write("a.go", "package a\n")
+	r.write("nested/x.go", "package x\n")
+	r.write("nested/child/y.go", "package y\n")
+	r.symlink("nested/link.go", "x.go")
+	r.commit("base")
+	r.write("b.txt", "text")
+	r.commit("head")
+	tree := resolve(t, r.dir, source.Last()).Tree(source.SideOld)
+	for dir, want := range map[string][]string{".": {"a.go"}, "nested": {"x.go"}, "missing": nil} {
+		got, err := tree.Files(t.Context(), dir)
+		if err != nil || !slices.Equal(got, want) {
+			t.Errorf("files in %q = %v, %v, want %v", dir, got, err, want)
+		}
+	}
+}

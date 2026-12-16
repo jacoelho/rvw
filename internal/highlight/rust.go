@@ -85,7 +85,7 @@ func rustWord(o *out, s string, i int, prev string) (int, string) {
 			return h, "" // a raw identifier's r#
 		}
 	}
-	class := ""
+	class := ClassPlain
 	switch {
 	case rustKeywords[w]:
 		o.tok(i, e, ClassKeyword)

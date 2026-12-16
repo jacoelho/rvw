@@ -38,10 +38,25 @@ func (s *Snapshot) Tree(side Side) Tree {
 func (t Tree) Exists(ctx context.Context, p string) (bool, error) {
 	found := false
 	err := t.list(ctx, []string{p}, listNamed, func(e treeEntry) error {
-		found = found || (e.path == p && e.regular())
+		found = found || (e.path == p && e.mode.regular())
 		return nil
 	})
 	return found, err
+}
+
+// Files lists immediate regular file names without reading any blobs.
+func (t Tree) Files(ctx context.Context, dir string) ([]string, error) {
+	var paths, names []string
+	if dir != "." && dir != "" {
+		paths = []string{dir + "/"}
+	}
+	err := t.list(ctx, paths, listNamed, func(e treeEntry) error {
+		if e.mode.regular() && path.Dir(e.path) == path.Clean(dir) {
+			names = append(names, path.Base(e.path))
+		}
+		return nil
+	})
+	return names, err
 }
 
 // Write writes the regular files under directory root ("" for the whole tree) into dir, at
@@ -58,7 +73,7 @@ func (t Tree) Write(ctx context.Context, root, dir string, limit int64) (int64, 
 	var files []treeEntry
 	var total int64
 	err := t.list(ctx, pathspecs, listBelow, func(e treeEntry) error {
-		if !e.regular() {
+		if !e.mode.regular() {
 			return nil
 		}
 		if !validTreePath(e.path) {
@@ -104,12 +119,9 @@ func validTreePath(p string) bool {
 }
 
 type treeEntry struct {
-	mode, kind, id, path string
-	size                 int64
-}
-
-func (e treeEntry) regular() bool {
-	return e.kind == "blob" && (e.mode == "100644" || e.mode == "100755")
+	mode     FileMode
+	id, path string
+	size     int64
 }
 
 // listDepth is what list lists of a pathspec naming a directory.
@@ -144,7 +156,11 @@ func (t Tree) list(ctx context.Context, pathspecs []string, depth listDepth, fn 
 		if !ok || len(fields) != 4 {
 			return fmt.Errorf("ls-tree: malformed record %q", truncate(rec, 40))
 		}
-		e := treeEntry{mode: fields[0], kind: fields[1], id: fields[2], path: string(p)}
+		mode, modeErr := treeMode(fields[0], fields[1])
+		if modeErr != nil {
+			return modeErr
+		}
+		e := treeEntry{mode: mode, id: fields[2], path: string(p)}
 		if fields[3] != "-" {
 			if e.size, err = strconv.ParseInt(fields[3], 10, 64); err != nil || e.size < 0 {
 				return fmt.Errorf("ls-tree: bad size in %q", truncate(rec, 40))

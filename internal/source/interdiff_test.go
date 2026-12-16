@@ -125,7 +125,7 @@ func TestInterdiffUnavailable(t *testing.T) {
 	r.write("big.txt", "small\n")
 	r.commit("base")
 	reviewed := r.objectID("HEAD", "big.txt")
-	r.write("big.txt", strings.Repeat("b", source.LargeBytes+1)+"\n")
+	r.write("big.txt", strings.Repeat("b", int(source.LargeBytes+1))+"\n")
 	snap := resolve(t, r.dir, source.Uncommitted())
 	if _, err := snap.Interdiff(t.Context(), fileIndex(t, snap, "big.txt"), source.Blob{Mode: "100644", ID: reviewed}); !errors.Is(err, source.ErrNotText) {
 		t.Errorf("large current version: Interdiff error %v, want ErrNotText", err)
@@ -176,7 +176,7 @@ func TestChangesFrom(t *testing.T) {
 		{"binary blob", source.Blob{Mode: "100644", ID: binary}, source.ErrNotText},
 		{"symlink against a file", source.Blob{Mode: "120000", ID: f.r1}, source.ErrNotText},
 		{"gitlink", source.Blob{Mode: "160000", ID: f.r1}, source.ErrNotText},
-		{"large earlier blob", source.Blob{Mode: "100644", ID: f.r.hashed(strings.Repeat("x", source.LargeBytes+1) + "\n")}, source.ErrNotText},
+		{"large earlier blob", source.Blob{Mode: "100644", ID: f.r.hashed(strings.Repeat("x", int(source.LargeBytes+1)) + "\n")}, source.ErrNotText},
 	} {
 		if _, err := f.snap.ChangesFrom(t.Context(), f.i, source.SideNew, tc.from); !errors.Is(err, tc.want) {
 			t.Errorf("%s: ChangesFrom error %v, want %v", tc.name, err, tc.want)
@@ -189,7 +189,7 @@ func TestChangesFrom(t *testing.T) {
 	rl.commit("base")
 	smallFrom := source.Blob{Mode: "100644", ID: rl.objectID("HEAD", "big.txt")}
 	for _, tc := range []struct{ name, content string }{
-		{"bytes", strings.Repeat("b", source.LargeBytes+1) + "\n"},
+		{"bytes", strings.Repeat("b", int(source.LargeBytes+1)) + "\n"},
 		{"lines", strings.Repeat("b\n", source.LargeLines+1)},
 	} {
 		rl.write("big.txt", tc.content)

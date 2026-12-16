@@ -74,7 +74,7 @@ func pyWord(o *out, s string, i int, prev string, start bool) (int, string) {
 		o.tok(i, end, ClassString)
 		return end, ""
 	}
-	class := ""
+	class := ClassPlain
 	switch {
 	case pyKeywords[w]:
 		o.tok(i, e, ClassKeyword)

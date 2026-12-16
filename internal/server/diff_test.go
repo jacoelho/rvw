@@ -465,7 +465,7 @@ func contextRepo(t *testing.T) *testRepo {
 	// Exactly LargeBytes without a final newline is not large: 10,485 lines of 100 bytes and a
 	// last line of 76 bytes. Both sides are that size, so its gaps are expandable.
 	exact := largeText(10_485) + strings.Repeat("z", 76)
-	if len(exact) != source.LargeBytes {
+	if int64(len(exact)) != source.LargeBytes {
 		t.Fatalf("exact.txt is %d bytes", len(exact))
 	}
 	r.write("ctx.txt", numberedLines("line", 40))

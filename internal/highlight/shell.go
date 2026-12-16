@@ -196,7 +196,7 @@ func (x *shScanner) word(i int) int {
 	}
 	e = min(e, len(s))
 	w := s[i:e]
-	class := ""
+	class := ClassPlain
 	cmd := x.cmd
 	x.cmd = false
 	switch {
@@ -265,7 +265,7 @@ func (x *shScanner) dollar(a, d int) int {
 		return makeRef(o, s, d, 0)
 	}
 	if d+1 >= len(s) {
-		o.tok(a, d+1, "")
+		o.tok(a, d+1, ClassPlain)
 		return d + 1
 	}
 	switch c := s[d+1]; {

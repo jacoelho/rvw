@@ -333,7 +333,7 @@ func TestPutCommentRejectsInvalidComments(t *testing.T) {
 		edit     bool
 	}{
 		{name: "whitespace-only body", id: "c", target: reviewTarget, body: " \r\n\t "},
-		{name: "body over 64 KiB", id: "c", target: reviewTarget, body: strings.Repeat("x", review.MaxBodyBytes+1)},
+		{name: "body over 64 KiB", id: "c", target: reviewTarget, body: strings.Repeat("x", int(review.MaxBodyBytes+1))},
 		{name: "body not UTF-8", id: "c", target: reviewTarget, body: "\xff"},
 		{name: "line beyond the file", id: "c", target: line(pathA, review.New, 11), body: "x"},
 		{name: "range ending beyond the file", id: "c", target: span(pathA, review.New, 9, 11), body: "x"},
@@ -586,16 +586,16 @@ func TestCommentCountLimit(t *testing.T) {
 func TestTotalBodyBytesLimit(t *testing.T) {
 	t.Parallel()
 	fx := newFixture(t)
-	full := strings.Repeat("x", review.MaxBodyBytes)
-	n := review.MaxTotalBytes / review.MaxBodyBytes
+	full := strings.Repeat("x", int(review.MaxBodyBytes))
+	n := int(review.MaxTotalBytes / review.MaxBodyBytes)
 	s, _ := fx.start(t, t.TempDir(), reviewSeed(n-1, full))
-	if _, err := s.CreateComment(t.Context(), "last", on(t, s, reviewTarget), strings.Repeat("y", review.MaxBodyBytes-1)); err != nil {
+	if _, err := s.CreateComment(t.Context(), "last", on(t, s, reviewTarget), strings.Repeat("y", int(review.MaxBodyBytes-1))); err != nil {
 		t.Fatalf("a comment one byte under the total: %v", err)
 	}
 	before := s.Draft()
 
 	// Growing an existing body past the total is rejected like a new comment.
-	_, err := s.EditComment("last", versionOf(t, s, "last"), strings.Repeat("y", review.MaxBodyBytes)+"\n")
+	_, err := s.EditComment("last", versionOf(t, s, "last"), strings.Repeat("y", int(review.MaxBodyBytes))+"\n")
 	if _, ok := errors.AsType[*review.InvalidError](err); !ok {
 		t.Fatalf("growing a body past the total: err = %v; want an *InvalidError", err)
 	}
@@ -1356,7 +1356,7 @@ func TestDeleteCommentsIsAllOrNothing(t *testing.T) {
 	t.Parallel()
 	fx := newFixture(t)
 	s, st := fx.start(t, t.TempDir(), review.NewSeed())
-	big := strings.Repeat("x", review.MaxBodyBytes)
+	big := strings.Repeat("x", int(review.MaxBodyBytes))
 	var shown []review.Comment
 	for i := range review.MaxTotalBytes / review.MaxBodyBytes {
 		c, err := s.CreateComment(t.Context(), fmt.Sprintf("c%d", i), review.OnReview(), big)

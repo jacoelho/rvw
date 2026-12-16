@@ -26,16 +26,16 @@ type ledgerFile struct { //nolint:govet // fieldalignment: field order is the JS
 }
 
 type reviewedFile struct { //nolint:govet // fieldalignment: field order is the JSON member order.
-	OldPath    string    `json:"old_path"`
-	NewPath    string    `json:"new_path"`
-	OldMode    string    `json:"old_mode"`
-	OldBlob    string    `json:"old_blob"`
-	NewMode    string    `json:"new_mode"`
-	NewBlob    string    `json:"new_blob"`
-	Whitespace bool      `json:"whitespace"`
-	At         time.Time `json:"at"`
-	Base       string    `json:"base"`
-	Head       string    `json:"head"`
+	OldPath    string          `json:"old_path"`
+	NewPath    string          `json:"new_path"`
+	OldMode    source.FileMode `json:"old_mode"`
+	OldBlob    string          `json:"old_blob"`
+	NewMode    source.FileMode `json:"new_mode"`
+	NewBlob    string          `json:"new_blob"`
+	Whitespace bool            `json:"whitespace"`
+	At         time.Time       `json:"at"`
+	Base       string          `json:"base"`
+	Head       string          `json:"head"`
 }
 
 type commentsFile struct {
@@ -85,14 +85,14 @@ func (f targetFile) target() (review.Target, error) {
 }
 
 type commentFile struct { //nolint:govet // fieldalignment: field order is the JSON member order.
-	ID      string     `json:"id"`
-	Author  string     `json:"author"`
-	Body    string     `json:"body"`
-	Target  targetFile `json:"target"`
-	OldPath string     `json:"old_path"`
-	NewPath string     `json:"new_path"`
-	Mode    string     `json:"mode"`
-	Blob    string     `json:"blob"`
+	ID      string          `json:"id"`
+	Author  string          `json:"author"`
+	Body    string          `json:"body"`
+	Target  targetFile      `json:"target"`
+	OldPath string          `json:"old_path"`
+	NewPath string          `json:"new_path"`
+	Mode    source.FileMode `json:"mode"`
+	Blob    string          `json:"blob"`
 }
 
 // encode returns l's persisted form, reviewed versions in file key order.
@@ -199,7 +199,7 @@ func decodeComments(f commentsFile, lastAt time.Time) (Comments, error) {
 	}
 	out := Comments{At: f.At, Snapshot: snap, Items: make([]Earlier, 0, len(f.Items))}
 	ids := map[string]bool{}
-	total := 0
+	var total int64
 	for k, c := range f.Items {
 		e, err := decodeComment(c)
 		if err == nil && ids[e.ID] {
@@ -209,7 +209,7 @@ func decodeComments(f commentsFile, lastAt time.Time) (Comments, error) {
 			return Comments{}, invalidf("comment %d: %v", k, err)
 		}
 		ids[e.ID] = true
-		if total += len(e.Body); total > review.MaxTotalBytes {
+		if total += int64(len(e.Body)); total > review.MaxTotalBytes {
 			return Comments{}, invalidf("comments: bodies exceed %d bytes", review.MaxTotalBytes)
 		}
 		out.Items = append(out.Items, e)
@@ -225,7 +225,7 @@ func decodeComment(c commentFile) (Earlier, error) {
 	if author != review.Human && author != review.Agent {
 		return Earlier{}, fmt.Errorf("unknown author %q", c.Author)
 	}
-	if c.Body == "" || len(c.Body) > review.MaxBodyBytes {
+	if c.Body == "" || int64(len(c.Body)) > review.MaxBodyBytes {
 		return Earlier{}, errors.New("the body is empty or too long")
 	}
 	t, err := c.Target.target()

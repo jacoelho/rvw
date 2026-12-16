@@ -1670,6 +1670,8 @@ Rejected:
 
 ## Q-65 — Derived Go interface changes, their impact, and the extractor boundary
 
+Proposed amendments and superseded choices for the candidate build are recorded in Q-69.
+
 Accepted by the repository owner on 2026-12-10 for contract revision 18. After revision 17, the owner asked how rvw could obtain interface
 facts itself, with gopls as the example, then asked for an extractor interface with one package per language. Offered
 a syntax-only design that cannot tell breaking from additive changes, the owner chose type-aware derivation with
@@ -1746,6 +1748,8 @@ Risks, accepted:
 
 ## Q-66 — Extension seams: one owner for derivation, placement, quoting and highlighted languages
 
+Proposed amendments and superseded choices for the candidate build are recorded in Q-69.
+
 Decided 2026-12-10 within contract revision 18; no requirement changes. A review of how rvw is extended found that
 adding a language extractor, a highlighted language or a derived fact touched modules that do not own the change.
 
@@ -1819,6 +1823,8 @@ human could then read one view's list beside another view's content.
 
 ## Q-68 — Derivation as built
 
+Proposed amendments and superseded choices for the candidate build are recorded in Q-69.
+
 Accepted by the repository owner on 2026-12-10 for contract revision 20. The pre-PR review of revisions 18 to 19 found three places where the code and the accepted text of REQ-API-001, REQ-API-005 and REQ-API-006 differ. The owner chose to change the text, not the code.
 
 Decision:
@@ -1832,3 +1838,45 @@ Rejected:
 - **Following the accepted text.** Displayed paths miss a package a move empties; stopping on every refresh discards finished work on each refresh that finds nothing new.
 - **Skipping one of two paths that differ only in case.** The toolchain would then type-check a package without a file it has, such as one a `//go:embed` names, and report a result for a tree that does not exist.
 - **Deriving again after a refresh that finds nothing new.** It would retry a failure whose cause the human fixed, such as installing `go`, but no requirement asks for it, and the same snapshot usually gives the same result.
+
+## Q-69 — Evidence for Go review
+
+Proposed for revision 21. The accepted history through Q-68 remains intact.
+
+- Amend Q-65. Compatibility can survive a declaration kind change. Use apidiff for the verdict
+  and typed declarations for identity and explanation. An unmapped reason stays visible without
+  a guessed source. Intersecting ranges establish location only. A broad claim may touch several
+  symbols. Replace the omission and disagreement labels and the eager join in TestJoin and
+  TestBrowserDerivedInterface with counted links and paged details.
+- Amend Q-66. Replace the language registry and the split between selection and timeout enumeration
+  with one Go candidate set and one tree writer. Repeating the tree allowance per extractor would
+  multiply the disk budget. The file outline has no tree capability. A private child isolates
+  non-interruptible type analysis and tool output from the review process and stdout. Disable
+  package drivers and direct module lookup because inherited settings could bypass offline loading.
+- Amend Q-68. Keep both paths, write failure reporting and reuse on unchanged refresh. Supersede
+  TestDerivesTestOnlyChange and TestDerivedTimedOut expectations for tests and text destinations.
+  A directory tracks work. Matching by directory alone would misreport a moved module, while a
+  failed load treated as absence invents removals. One worker waits for cleanup outside refresh.
+- Release the queue after the first session write attempt. Coupling each generation to a successful
+  HTTP response strands it when the client disconnects or refreshes without fetching another session.
+  A separate snapshot process owns cleanup because the second signal skips Go defers and waiting for
+  a toolchain process to drain would delay the exit specified by Q-35.
+- Let Go select active files and the module's vendor mode. Pre-parsing every Go file lets an
+  ignored generator block a valid library. Forcing readonly mode on a vendored module requires a
+  warm module cache even when all dependencies exist locally. Copy sibling replacements from the
+  same snapshot under its original budget. Reading the worktree would mix revisions. A replacement
+  by a parent directory copies the parent in place of the nested modules, because rejecting it left
+  valid submodules such as `tools/` unchecked. If the parent cannot be written, the nested copies
+  are restored and only the module that asked for the parent fails.
+- Send each module path and preparation failure once, charging their expanded size before
+  loading. A manifest size limit alone lets a single long path consume gigabytes across
+  thousands of directories in the review process or Go toolchain.
+- A package can fail type checking after its identity is known. Retain that identity so the
+  failure blocks a false removal of the same package while preserving unrelated changes.
+  Attribute method changes using the verdict, selected signatures and declaration origins.
+  The same added method can break an interface and be compatible on an embedding struct.
+  Matching a method name alone can assign a breaking override to a different type that
+  independently gained the method. Equal signature text can also hide a changed alias target.
+- Keep Q-47's search boundary and Q-63's separate agent diagrams. Parsing the requested file
+  answers a narrower question about source edits even without a working toolchain. Wider roots,
+  cross-file reads, persisted analysis and a new launch mode have no supporting trial yet.

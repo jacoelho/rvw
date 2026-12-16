@@ -26,7 +26,7 @@ const (
 	// maxLedgerBytes bounds a ledger file in both directions: read rejects a larger file as
 	// invalid and record refuses to write one, so every written ledger is readable. It is
 	// MaxReviewed versions of a few hundred bytes plus the earlier comments' bodies.
-	maxLedgerBytes = 64 << 20
+	maxLedgerBytes int64 = 64 << 20
 	// tempPrefix starts the name of a ledger being written; ExpireLedgers removes leftovers.
 	tempPrefix = ".ledger-"
 	// discardedMarker is in the name of every moved-aside ledger, which no worktree's ledger name
@@ -156,7 +156,7 @@ func (s *Store) record(ctx context.Context, refs Refs, d Delivery) error {
 		kept = &u
 	}
 	data, err := next.encode()
-	if err == nil && len(data) > maxLedgerBytes {
+	if err == nil && int64(len(data)) > maxLedgerBytes {
 		err = fmt.Errorf("record review round: the ledger would be %d bytes, over %d", len(data), maxLedgerBytes)
 	}
 	if err == nil {
@@ -260,7 +260,7 @@ func (s *Store) read() (Ledger, error) {
 	if err := errors.Join(readErr, f.Close()); err != nil {
 		return Ledger{}, fmt.Errorf("read review ledger: %w", err)
 	}
-	if len(data) > maxLedgerBytes {
+	if int64(len(data)) > maxLedgerBytes {
 		return Ledger{}, invalidf("it exceeds %d bytes", maxLedgerBytes)
 	}
 	return decode(data)

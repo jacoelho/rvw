@@ -39,9 +39,9 @@ func (sp spansJSON) MarshalJSONTo(enc *jsontext.Encoder) error {
 	write(jsontext.BeginArray)
 	for _, x := range sp {
 		write(jsontext.BeginObject)
-		if x.Class != "" {
+		if x.Class != highlight.ClassPlain {
 			write(jsontext.String("c"))
-			write(jsontext.String(x.Class))
+			write(jsontext.String(string(x.Class)))
 		}
 		write(jsontext.String("t"))
 		write(jsontext.String(x.Text))

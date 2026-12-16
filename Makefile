@@ -5,7 +5,7 @@ GOLANGCI_LINT_VERSION := v2.15.0
 RVW := $(BIN)/rvw
 export GOBIN := $(BIN)
 
-.PHONY: check fmt-check lint test test-race vet build dependencies web web-check web-test
+.PHONY: check fmt-check lint test test-race vet build dependencies web web-check web-test design
 
 check: fmt-check dependencies web-check lint web-test test test-race vet build
 
@@ -47,10 +47,12 @@ web/node_modules: web/package.json web/package-lock.json
 	cd web && npm ci
 	@touch $@
 
-# Fails when web/dist differs from a fresh build of web/src.
-web-check: web
-	@git diff --exit-code --stat -- web/dist || { echo "web/dist is stale: run make web and commit it" >&2; exit 1; }
-	@test -z "$$(git ls-files --others --exclude-standard -- web/dist)" || { echo "web/dist has uncommitted files: run make web and commit it" >&2; exit 1; }
+web-check: web/node_modules
+	cd web && npm run build -- --check
+	@test -z "$$(git status --porcelain -- web/dist)" || { echo "web/dist is not committed: run make web and commit it" >&2; git status --short -- web/dist >&2; exit 1; }
+
+design:
+	node web/scripts/design.mjs --write
 
 build: $(RVW)
 

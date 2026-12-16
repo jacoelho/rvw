@@ -4,154 +4,137 @@ import (
 	"context"
 	"fmt"
 	"net/http"
+	"net/url"
 	"strconv"
-	"sync"
+	"sync/atomic"
 
 	"github.com/jacoelho/rvw/internal/iface"
 	"github.com/jacoelho/rvw/internal/review"
 	"github.com/jacoelho/rvw/internal/source"
 )
 
-// deriveState is how far a generation's derivation is.
-type deriveState uint8
-
-const (
-	deriveRunning deriveState = iota
-	deriveDone
-	deriveFailed
-)
-
-func (s deriveState) String() string {
-	switch s {
-	case deriveDone:
-		return "done"
-	case deriveFailed:
-		return "failed"
-	default:
-		return "running"
-	}
-}
-
-// derivation is one generation's derived interface changes (REQ-API-001 to REQ-API-006). Its run
-// publishes them once, whole.
 type derivation struct {
-	files      iface.Eligible // set at creation
-	err        string
-	derived    []iface.Derived
-	notDerived []iface.NotDerived
-	mu         sync.Mutex
-	state      deriveState
+	report atomic.Pointer[iface.Report]
+	dirs   []string
+	agent  []iface.Entry
 }
 
-// derivationView is what one request reads from a derivation.
-type derivationView struct {
-	err        string
-	derived    []iface.Derived
-	notDerived []iface.NotDerived
-	state      deriveState
-}
-
-func (d *derivation) view() derivationView {
-	d.mu.Lock()
-	defer d.mu.Unlock()
-	return derivationView{state: d.state, err: d.err, derived: d.derived, notDerived: d.notDerived}
-}
-
-func (d *derivation) publish(derived []iface.Derived, not []iface.NotDerived, err error) {
-	d.mu.Lock()
-	defer d.mu.Unlock()
-	d.state, d.derived, d.notDerived = deriveDone, derived, not
-	if err != nil {
-		d.state, d.err = deriveFailed, err.Error()
-	}
-}
-
-// newDerivation returns snap's derivation, done already when no file is eligible.
-func newDerivation(snap *source.Snapshot, extractors iface.Extractors) *derivation {
-	d := &derivation{files: extractors.Eligible(snap)}
-	if d.files.Empty() {
-		d.state = deriveDone
-	}
+func newDerivation(snap *source.Snapshot, x iface.Extractor, agent []iface.Entry) *derivation {
+	d := &derivation{dirs: iface.Candidates(x, snap), agent: agent}
+	d.report.Store(iface.Pending(agent, d.dirs))
 	return d
 }
 
-// eligible reports whether the change has files an extractor derives (REQ-NAV-019).
-func (d *derivation) eligible() bool { return !d.files.Empty() }
+func (d *derivation) eligible() bool { return len(d.dirs) > 0 }
 
-// run derives snap's interface changes once slot is free, and publishes them unless ctx ends
-// first: then the generation is gone and nobody reads them.
-func (d *derivation) run(ctx context.Context, snap *source.Snapshot, slot chan struct{}) {
-	if d.files.Empty() {
-		return
+func (d *derivation) run(ctx context.Context, x iface.Extractor, snap *source.Snapshot) {
+	req := iface.Request{Old: snap.Tree(source.SideOld), New: snap.Tree(source.SideNew), Dirs: d.dirs}
+	result := iface.Derive(ctx, x, req, review.NewPlacer(snap), d.agent)
+	if ctx.Err() == nil {
+		d.report.Store(result)
 	}
-	select {
-	case slot <- struct{}{}:
-	case <-ctx.Done():
-		return
+}
+
+type reportRow struct {
+	Old       *interfaceRangeJSON `json:"old,omitzero"`
+	New       *interfaceRangeJSON `json:"new,omitzero"`
+	OldCause  *interfaceRangeJSON `json:"old_cause,omitzero"`
+	NewCause  *interfaceRangeJSON `json:"new_cause,omitzero"`
+	Kind      iface.RowKind       `json:"kind"`
+	Package   string              `json:"package,omitzero"`
+	Scope     iface.ScopeKind     `json:"scope,omitzero"`
+	Subject   string              `json:"subject,omitzero"`
+	Reason    string              `json:"reason,omitzero"`
+	Name      string              `json:"name,omitzero"`
+	Status    iface.Status        `json:"status,omitzero"`
+	Verdict   iface.Verdict       `json:"verdict,omitzero"`
+	Messages  []string            `json:"messages"`
+	Index     int                 `json:"index"`
+	Matches   int                 `json:"matches"`
+	Different bool                `json:"different"`
+}
+
+type reportPage struct {
+	Next            *int         `json:"next"`
+	State           iface.State  `json:"state"`
+	Error           string       `json:"error,omitzero"`
+	Scope           string       `json:"scope"`
+	Filter          iface.Filter `json:"filter"`
+	Rows            []reportRow  `json:"rows"`
+	Compared        int          `json:"compared"`
+	Unchecked       int          `json:"unchecked"`
+	Excluded        int          `json:"excluded"`
+	Symbols         int          `json:"symbols"`
+	Diagnostics     int          `json:"diagnostics"`
+	Agent           int          `json:"agent"`
+	BreakingSymbols int          `json:"breaking_symbols"`
+	Breaking        int          `json:"breaking"`
+	All             int          `json:"all"`
+	Offset          int          `json:"offset"`
+	Total           int          `json:"total"`
+}
+
+func selection(raw string) (iface.Selection, error) {
+	q, err := url.ParseQuery(raw)
+	if err != nil {
+		return iface.Selection{}, err
 	}
-	defer func() { <-slot }()
-	derived, not, err := d.files.Derive(ctx, snap.Tree(source.SideOld), snap.Tree(source.SideNew), review.NewPlacer(snap))
-	if ctx.Err() != nil {
-		return
-	}
-	d.publish(derived, not, err)
-}
-
-// derivedJSON is a derived interface change (REQ-NAV-019).
-type derivedJSON struct { //nolint:govet // fieldalignment: field order is the JSON member order.
-	Package  string              `json:"package"`
-	Name     string              `json:"name"`
-	Status   string              `json:"status"`
-	Impact   string              `json:"impact"`
-	Messages []string            `json:"messages"`
-	Old      *interfaceRangeJSON `json:"old,omitzero"`
-	New      *interfaceRangeJSON `json:"new,omitzero"`
-}
-
-// interfaceRowJSON is a row of the Interface changes view: a derived change with the indexes of
-// the agent's entries on it, or, without one, a single agent entry that overlaps no derived change.
-type interfaceRowJSON struct {
-	Derived *derivedJSON `json:"derived,omitzero"`
-	Agent   []int        `json:"agent"`
-	// Disagrees lists the agent entries on a derived change whose impact differs from it.
-	Disagrees []int `json:"disagrees,omitzero"`
-}
-
-type notDerivedJSON struct {
-	Package string `json:"package"`
-	Reason  string `json:"reason"`
-}
-
-type derivationJSON struct {
-	State      string             `json:"state"`
-	Error      string             `json:"error,omitzero"`
-	Rows       []interfaceRowJSON `json:"rows"`
-	NotDerived []notDerivedJSON   `json:"not_derived"`
-}
-
-// getDerived returns the rows of the Interface changes view (REQ-NAV-019): while derivation runs,
-// the agent's entries alone.
-func (s *Server) getDerived(w http.ResponseWriter, _ *http.Request, g *generation) {
-	v := g.reads.derived.view()
-	agent := s.cfg.Session.InterfaceChanges()
-	out := derivationJSON{State: v.state.String(), Error: v.err, Rows: []interfaceRowJSON{}, NotDerived: []notDerivedJSON{}}
-	for _, row := range iface.Join(v.derived, agent) {
-		r := interfaceRowJSON{Agent: row.Agent}
-		if d := row.Derived; d != nil {
-			r.Derived = &derivedJSON{
-				Package: d.Package, Name: d.Name, Status: string(d.Status), Impact: string(d.Impact),
-				Messages: d.Messages, Old: toInterfaceRangeJSON(d.Old), New: toInterfaceRangeJSON(d.New),
-			}
-			for _, j := range row.Agent {
-				if iface.Disagrees(agent[j].Impact, d.Impact) {
-					r.Disagrees = append(r.Disagrees, j)
-				}
-			}
+	sel := iface.Selection{Filter: iface.FilterAll, Limit: iface.MaxPageRows}
+	for k, v := range q {
+		if len(v) != 1 || v[0] == "" {
+			return sel, fmt.Errorf("give one non-empty %s", k)
 		}
-		out.Rows = append(out.Rows, r)
+		switch k {
+		case "filter":
+			sel.Filter = iface.Filter(v[0])
+		case "package":
+			sel.Package = v[0]
+		case "offset", "limit", "row":
+			i, e := strconv.Atoi(v[0])
+			if e != nil || i < 0 {
+				return sel, fmt.Errorf("invalid %s", k)
+			}
+			switch k {
+			case "offset":
+				sel.Offset = i
+			case "limit":
+				sel.Limit = i
+			case "row":
+				sel.Row = &i
+			}
+		default:
+			return sel, fmt.Errorf("unknown parameter %q", k)
+		}
 	}
-	for _, n := range v.notDerived {
-		out.NotDerived = append(out.NotDerived, notDerivedJSON(n))
+	return sel, nil
+}
+
+func (s *Server) getDerived(w http.ResponseWriter, r *http.Request, g *generation) {
+	v := g.reads.derived.report.Load()
+	q, err := selection(r.URL.RawQuery)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+	page, err := v.Page(q)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+	out := reportPage{State: v.State, Error: v.Error, Scope: v.Scope, Compared: v.Compared, Unchecked: len(v.Unchecked), Excluded: len(v.Excluded),
+		Symbols: len(v.Symbols), Diagnostics: len(v.Diagnostics), Agent: v.AgentCount(), BreakingSymbols: v.BreakingSymbols, Breaking: v.Breaking, All: v.All,
+		Filter: q.Filter, Offset: q.Offset, Total: page.Total}
+	for _, row := range page.Rows {
+		item := reportRow{Kind: row.Kind, Index: row.Index, Matches: row.Matches, Different: row.Different, Scope: row.Scope, Subject: row.Subject, Reason: row.Reason}
+		if d := row.Finding; d != nil {
+			item.Name, item.Package, item.Status, item.Verdict, item.Messages = d.Name, d.Package, d.Status, d.Verdict, d.Messages
+			item.Old, item.New = toInterfaceRangeJSON(d.Old), toInterfaceRangeJSON(d.New)
+			item.OldCause, item.NewCause = toInterfaceRangeJSON(d.OldCause), toInterfaceRangeJSON(d.NewCause)
+		}
+		out.Rows = append(out.Rows, item)
+	}
+	if next := q.Offset + len(out.Rows); next < page.Total {
+		out.Next = &next
 	}
 	s.writeJSON(w, out)
 }
@@ -164,7 +147,7 @@ func (s *Server) getDerivedQuotes(w http.ResponseWriter, r *http.Request, g *gen
 		http.Error(w, fmt.Sprintf("give 1 to %d d parameters", maxQuoteIDs), http.StatusBadRequest)
 		return
 	}
-	derived := g.reads.derived.view().derived
+	derived := g.reads.derived.report.Load().Symbols
 	asked := make([]iface.Derived, 0, len(params))
 	for _, p := range params {
 		k, err := strconv.Atoi(p)

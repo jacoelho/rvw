@@ -106,6 +106,8 @@ linters:
             - $gostd
             - github.com/alecthomas/chroma/v2
             - github.com/jacoelho/rvw
+            - golang.org/x/mod/modfile$
+            - golang.org/x/mod/module$
             - golang.org/x/exp/apidiff$
             - golang.org/x/tools/go/packages$
           deny:
@@ -136,6 +138,7 @@ linters:
             - "!**/*_test.go"
           allow:
             - $gostd
+            - github.com/jacoelho/rvw/internal/language/go/declarations$
             - github.com/jacoelho/rvw/internal/highlight$
             - github.com/jacoelho/rvw/internal/iface$
             - github.com/jacoelho/rvw/internal/language$
@@ -183,6 +186,14 @@ linters:
           allow:
             - $gostd
 
+        go-declarations-production:
+          list-mode: strict
+          files:
+            - "**/internal/language/go/declarations/*.go"
+            - "!**/*_test.go"
+          allow:
+            - $gostd
+
         # The Go extractor reads trees through iface.Tree and type-checks with the go toolchain.
         go-interfaces-production:
           list-mode: strict
@@ -194,6 +205,8 @@ linters:
             - github.com/jacoelho/rvw/internal/iface$
             - github.com/jacoelho/rvw/internal/language$
             - github.com/jacoelho/rvw/internal/source$
+            - golang.org/x/mod/modfile$
+            - golang.org/x/mod/module$
             - golang.org/x/exp/apidiff$
             - golang.org/x/tools/go/packages$
 

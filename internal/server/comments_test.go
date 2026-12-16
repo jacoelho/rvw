@@ -187,7 +187,7 @@ func TestInvalidMutationsLeaveStateUnchanged(t *testing.T) {
 		{"next-line body", create("c2", line3, "\u0085"), http.StatusUnprocessableEntity},
 		{"no-break space edit of c1", edit + mustJSON(t, map[string]string{"body": "\u00a0"}), http.StatusUnprocessableEntity},
 		{"next-line edit of c1", edit + mustJSON(t, map[string]string{"body": " \u0085\n"}), http.StatusUnprocessableEntity},
-		{"body over 64 KiB", create("c2", line3, strings.Repeat("x", review.MaxBodyBytes+1)), http.StatusUnprocessableEntity},
+		{"body over 64 KiB", create("c2", line3, strings.Repeat("x", int(review.MaxBodyBytes+1))), http.StatusUnprocessableEntity},
 		{"invalid id", create("bad.id", line3, "b"), http.StatusUnprocessableEntity},
 		{"id over 64 characters", create(strings.Repeat("i", 65), line3, "b"), http.StatusUnprocessableEntity},
 		// Malformed requests.
@@ -218,7 +218,7 @@ func TestInvalidMutationsLeaveStateUnchanged(t *testing.T) {
 		{"range start after end", create("c2", placementDTO{Target: "range", File: &a, Side: "new", Start: 4, End: 2}, "b"), http.StatusUnprocessableEntity},
 		{"range end beyond the file", create("c2", placementDTO{Target: "range", File: &a, Side: "old", Start: 4, End: 6}, "b"), http.StatusUnprocessableEntity},
 		{"a file that is not commentable", create("c2", placementDTO{Target: "file", File: &control}, "b"), http.StatusUnprocessableEntity},
-		{"summary over 64 KiB", "/api/summary\x00" + mustJSON(t, map[string]string{"summary": strings.Repeat("s", review.MaxSummaryByte+1)}), http.StatusUnprocessableEntity},
+		{"summary over 64 KiB", "/api/summary\x00" + mustJSON(t, map[string]string{"summary": strings.Repeat("s", int(review.MaxSummaryByte+1))}), http.StatusUnprocessableEntity},
 	} {
 		path, body, _ := strings.Cut(c.req, "\x00")
 		var opts []reqOption

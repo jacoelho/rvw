@@ -76,7 +76,7 @@ type state struct {
 	// when the mark was set.
 	viewed         map[int]bool
 	summary        string
-	bytes          int // total body bytes
+	bytes          int64 // total body bytes
 	hideWhitespace bool
 }
 
@@ -262,7 +262,7 @@ func (s *Session) restore(ctx context.Context, d draftFile) (state, int64, error
 		}
 		seqs[c.Seq] = true
 		next.comments[c.ID] = c
-		next.bytes += len(c.Body)
+		next.bytes += int64(len(c.Body))
 	}
 	saved := slices.Sorted(maps.Keys(seqs))
 	for id, c := range next.comments {
@@ -410,7 +410,7 @@ func (s *Session) seeded(ctx context.Context, seed Seed) (state, error) {
 		next.comments[id] = Comment{
 			ID: id, Author: Agent, Target: c.Target, File: file, Body: c.Body, Seq: int64(k), Version: s.nextVersion(),
 		}
-		next.bytes += len(c.Body)
+		next.bytes += int64(len(c.Body))
 	}
 	problems = append(problems, stepProblems(seed.steps)...)
 	problems = append(problems, diagramProblems(seed.diagrams)...)
@@ -511,7 +511,7 @@ func (s *Session) addLocked(c Comment) (Comment, error) {
 		return Comment{}, invalid("the review already has %d comments", MaxComments)
 	}
 	next := s.state.clone()
-	next.bytes += len(c.Body)
+	next.bytes += int64(len(c.Body))
 	if next.bytes > MaxTotalBytes {
 		return Comment{}, invalid("comment bodies would exceed %d bytes in total", MaxTotalBytes)
 	}
@@ -666,7 +666,7 @@ func (s *Session) EditComment(id string, version int64, body string) (Comment, e
 		return Comment{}, ErrStale
 	}
 	next := s.state.clone()
-	next.bytes += len(body) - len(old.Body)
+	next.bytes += int64(len(body)) - int64(len(old.Body))
 	if next.bytes > MaxTotalBytes {
 		return Comment{}, invalid("comment bodies would exceed %d bytes in total", MaxTotalBytes)
 	}
@@ -702,7 +702,7 @@ func (s *Session) DeleteComments(at map[string]int64) error {
 		}
 		for id := range at {
 			if old, ok := next.comments[id]; ok {
-				next.bytes -= len(old.Body)
+				next.bytes -= int64(len(old.Body))
 				delete(next.comments, id)
 			}
 		}
@@ -771,7 +771,7 @@ func normalizeSummary(summary string) (string, error) {
 		return "", invalid("summary is not valid UTF-8")
 	}
 	summary = NormalizeText(summary)
-	if len(summary) > MaxSummaryByte {
+	if int64(len(summary)) > MaxSummaryByte {
 		return "", invalid("summary exceeds %d bytes", MaxSummaryByte)
 	}
 	return summary, nil

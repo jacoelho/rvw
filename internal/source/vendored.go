@@ -120,11 +120,15 @@ func (s *Snapshot) lsTree(ctx context.Context, tree string, pathspecs []string, 
 		}
 		rest = after
 		meta, p, ok := bytes.Cut(rec, []byte{'\t'})
-		if !ok {
+		fields := strings.Fields(string(meta))
+		if !ok || len(fields) != 3 {
 			return fmt.Errorf("ls-tree: malformed record %q", truncate(rec, 40))
 		}
-		mode, _, _ := bytes.Cut(meta, []byte{' '})
-		if _, want := paths[string(p)]; want && (string(mode) == "100644" || string(mode) == "100755") {
+		mode, modeErr := treeMode(fields[0], fields[1])
+		if modeErr != nil {
+			return modeErr
+		}
+		if _, want := paths[string(p)]; want && mode.regular() {
 			paths[string(p)] = true
 		}
 	}

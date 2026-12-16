@@ -377,7 +377,7 @@ func TestLinesBoundsHugeLine(t *testing.T) {
 	if len(got) != 2 || got[1] != "x" {
 		t.Fatalf("Lines(1, 2) returned %d lines, want 2 ending with \"x\"", len(got))
 	}
-	if n := len(got[0]); n == 0 || n > source.LargeBytes || !strings.HasPrefix(huge, got[0]) {
+	if n := int64(len(got[0])); n == 0 || n > source.LargeBytes || !strings.HasPrefix(huge, got[0]) {
 		t.Errorf("Lines(1, 1) kept %d bytes, want a non-empty prefix of at most %d", n, source.LargeBytes)
 	}
 	// A quote keeps a few bytes but must know the whole length to state what it omitted.
@@ -385,7 +385,7 @@ func TestLinesBoundsHugeLine(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := [][]source.SideLine{{{Text: huge[:10], Bytes: len(huge)}, {Text: "x", Bytes: 1}}}
+	want := [][]source.SideLine{{{Text: huge[:10], Bytes: int64(len(huge))}, {Text: "x", Bytes: 1}}}
 	if !reflect.DeepEqual(short, want) {
 		t.Errorf("Lines(1, 2, keep 10) = %+v, want %+v", short, want)
 	}

@@ -12,7 +12,7 @@ import (
 )
 
 // maxRawOutput bounds the changed-file list: generous for well beyond the 1,000-file target.
-const maxRawOutput = 256 << 20
+const maxRawOutput int64 = 256 << 20
 
 // Status is a changed file's git status letter.
 type Status byte
@@ -26,20 +26,12 @@ const (
 	StatusType     Status = 'T'
 )
 
-// Git file modes of interest.
-const (
-	modeSubmodule  = "160000"
-	modeNone       = "000000"
-	modeRegular    = "100644"
-	modeExecutable = "100755"
-)
-
 // ChangedFile is one entry of the snapshot diff command's raw output.
 type ChangedFile struct {
 	OldPath string // "" when added
 	NewPath string // "" when deleted
-	OldMode string
-	NewMode string
+	OldMode FileMode
+	NewMode FileMode
 	OldBlob string // "" when added
 	NewBlob string // "" when deleted
 	Status  Status
@@ -60,14 +52,18 @@ func (f ChangedFile) Submodule() bool {
 	return f.OldMode == modeSubmodule || f.NewMode == modeSubmodule
 }
 
+// Regular reports whether every present side is a regular file.
+func (f ChangedFile) Regular() bool {
+	return (f.OldPath == "" || f.OldMode.regular()) && (f.NewPath == "" || f.NewMode.regular())
+}
+
 // modeOnly reports whether the change is only a regular file's executable bit: both sides are
 // regular files (100644/100755) with the same blob and different modes. REQ-DIFF-005 shows such
 // a file without lines (KindModeOnly), and content search skips it for the same reason. A type
 // change with equal blobs (a regular file replaced by a symlink to its content) is excluded:
 // git diffs it as a deletion plus an addition, both with lines.
 func (f ChangedFile) modeOnly() bool {
-	regular := func(mode string) bool { return mode == modeRegular || mode == modeExecutable }
-	return regular(f.OldMode) && regular(f.NewMode) && f.OldMode != f.NewMode && f.OldBlob == f.NewBlob
+	return f.OldMode.regular() && f.NewMode.regular() && f.OldMode != f.NewMode && f.OldBlob == f.NewBlob
 }
 
 // HasSide reports whether the file exists on side.
@@ -174,7 +170,7 @@ func (r *Repo) changedFiles(ctx context.Context, base, head string) (listing, er
 func (r *Repo) blobSizes(ctx context.Context, files []ChangedFile) (map[string]int64, error) {
 	var ids []string
 	sizes := map[string]int64{}
-	add := func(id, mode string) {
+	add := func(id string, mode FileMode) {
 		if id == "" || mode == modeSubmodule {
 			return
 		}
@@ -257,15 +253,15 @@ func parseRaw(out []byte) (files []ChangedFile, records []string, err error) {
 		if len(fields) != 5 || fields[4] == "" {
 			return nil, nil, fmt.Errorf("raw diff: malformed record %q", meta)
 		}
-		f := ChangedFile{OldMode: fields[0], NewMode: fields[1], OldBlob: fields[2], NewBlob: fields[3], Status: Status(fields[4][0])}
+		f := ChangedFile{OldMode: FileMode(fields[0]), NewMode: FileMode(fields[1]), Status: Status(fields[4][0])}
 		var p1 []byte
-		if p1, rest, ok = bytes.Cut(rest, []byte{0}); !ok {
+		if p1, rest, ok = bytes.Cut(rest, []byte{0}); !ok || len(p1) == 0 {
 			return nil, nil, fmt.Errorf("raw diff: missing path")
 		}
 		switch f.Status {
 		case StatusRenamed:
 			var p2 []byte
-			if p2, rest, ok = bytes.Cut(rest, []byte{0}); !ok {
+			if p2, rest, ok = bytes.Cut(rest, []byte{0}); !ok || len(p2) == 0 {
 				return nil, nil, fmt.Errorf("raw diff: missing rename target")
 			}
 			f.OldPath, f.NewPath = string(p1), string(p2)
@@ -278,11 +274,11 @@ func parseRaw(out []byte) (files []ChangedFile, records []string, err error) {
 		default:
 			return nil, nil, fmt.Errorf("raw diff: unsupported status %q", fields[4])
 		}
-		if f.OldMode == modeNone || isZeroID(f.OldBlob) {
-			f.OldBlob = ""
+		if f.OldBlob, err = rawBlobID(f.OldMode, f.OldPath, fields[2]); err != nil {
+			return nil, nil, fmt.Errorf("raw diff: old side: %w", err)
 		}
-		if f.NewMode == modeNone || isZeroID(f.NewBlob) {
-			f.NewBlob = ""
+		if f.NewBlob, err = rawBlobID(f.NewMode, f.NewPath, fields[3]); err != nil {
+			return nil, nil, fmt.Errorf("raw diff: new side: %w", err)
 		}
 		files = append(files, f)
 		records = append(records, string(out[:len(out)-len(rest)]))
@@ -290,6 +286,21 @@ func parseRaw(out []byte) (files []ChangedFile, records []string, err error) {
 	}
 	return files, records, nil
 }
+
+func rawBlobID(mode FileMode, path, id string) (string, error) {
+	if path == "" {
+		if mode != modeNone || !fullIDLength(id) || !isZeroID(id) {
+			return "", fmt.Errorf("absent side has mode %.16q and object %.64q", mode, id)
+		}
+		return "", nil
+	}
+	if err := (Blob{Mode: mode, ID: id}).Validate(); err != nil {
+		return "", err
+	}
+	return id, nil
+}
+
+func fullIDLength(id string) bool { return len(id) == 40 || len(id) == 64 }
 
 func isZeroID(id string) bool { return strings.Trim(id, "0") == "" }
 

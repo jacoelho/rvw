@@ -79,7 +79,7 @@ func TestStartRejectsSeedInterface(t *testing.T) {
 	tests := map[string]struct{ entry, problem string }{
 		"missing name":          {`{` + newAdd + `}`, "missing name"},
 		"blank name":            {`{"name": "  ", ` + newAdd + `}`, "blank name"},
-		"name over the limit":   {`{"name": "` + strings.Repeat("n", iface.MaxNameBytes+1) + `", ` + newAdd + `}`, "name is 201 bytes"},
+		"name over the limit":   {`{"name": "` + strings.Repeat("n", int(iface.MaxNameBytes)+1) + `", ` + newAdd + `}`, "name is 201 bytes"},
 		"name with a newline":   {`{"name": "a\nb", ` + newAdd + `}`, "control character"},
 		"duplicate name":        {`{"name": "ok", ` + newAdd + `}`, `name "ok" is interface change 1's`},
 		"unknown impact":        {`{"name": "x", "impact": "minor", ` + newAdd + `}`, `impact "minor"`},

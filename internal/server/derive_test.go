@@ -4,7 +4,9 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
+	"net/http/httptest"
 	"reflect"
 	"slices"
 	"strings"
@@ -12,85 +14,82 @@ import (
 	"time"
 
 	"github.com/jacoelho/rvw/internal/iface"
-	"github.com/jacoelho/rvw/internal/language"
 	"github.com/jacoelho/rvw/internal/language/go/interfaces"
+	"github.com/jacoelho/rvw/internal/server"
 	"github.com/jacoelho/rvw/internal/source"
 )
 
-// extractor reports one breaking change to F in a.go and one in untouched.go once release closes,
-// recording the files it was asked about.
-type extractor struct {
-	release chan struct{}
-	asked   chan []iface.File
+type extractFunc func(context.Context, iface.Request) (iface.Outcome, error)
+
+func (extractFunc) Candidates(files []iface.File) []string {
+	return interfaces.Extractor{}.Candidates(files)
 }
-
-func (extractor) Language() language.ID { return language.Go }
-
-func (extractor) Packages(files []iface.File) []string { return interfaces.Extractor{}.Packages(files) }
-
-func (e extractor) Extract(ctx context.Context, req iface.Request) ([]iface.Extracted, []iface.NotDerived, error) {
-	e.asked <- req.Files
-	select {
-	case <-e.release:
-	case <-ctx.Done():
-		return nil, nil, ctx.Err()
-	}
-	return []iface.Extracted{
-			{Package: "m", Name: "F", Status: iface.Modified, Impact: iface.ImpactBreaking, Messages: []string{"changed type"},
-				Old: &iface.Site{Path: "a.go", Lines: source.LineRange{Start: 2, End: 3}}, New: &iface.Site{Path: "a.go", Lines: source.LineRange{Start: 2, End: 3}}},
-			{Package: "m", Name: "U", Status: iface.Removed, Impact: iface.ImpactBreaking,
-				Old: &iface.Site{Path: "untouched.go", Lines: source.LineRange{Start: 1, End: 1}}},
-		}, []iface.NotDerived{{Package: "m/b", Reason: "b.go:1: undefined: x"}},
-		nil
-}
-
-type derivedRangeDTO struct {
-	File    *int   `json:"file"`
-	Path    string `json:"path"`
-	Start   int    `json:"start"`
-	End     int    `json:"end"`
-	Changed []bool `json:"changed"`
-}
-
-type derivedDTO struct {
-	Package  string           `json:"package"`
-	Name     string           `json:"name"`
-	Status   string           `json:"status"`
-	Impact   string           `json:"impact"`
-	Messages []string         `json:"messages"`
-	Old      *derivedRangeDTO `json:"old"`
-	New      *derivedRangeDTO `json:"new"`
+func (e extractFunc) Extract(ctx context.Context, req iface.Request) (iface.Outcome, error) {
+	return e(ctx, req)
 }
 
 type rowDTO struct {
-	Derived   *derivedDTO `json:"derived"`
-	Agent     []int       `json:"agent"`
-	Disagrees []int       `json:"disagrees"`
+	Kind      string `json:"kind"`
+	Index     int    `json:"index"`
+	Matches   int    `json:"matches"`
+	Different bool   `json:"different"`
+	Package   string `json:"package"`
+	Subject   string `json:"subject"`
+	Scope     string `json:"scope"`
+	Name      string `json:"name"`
+	Reason    string `json:"reason"`
+	Old       *struct {
+		File    *int   `json:"file"`
+		Path    string `json:"path"`
+		Changed []bool `json:"changed"`
+	} `json:"old"`
 }
-
 type derivationDTO struct {
-	State      string   `json:"state"`
-	Error      string   `json:"error"`
-	Rows       []rowDTO `json:"rows"`
-	NotDerived []struct {
-		Package string `json:"package"`
-		Reason  string `json:"reason"`
-	} `json:"not_derived"`
+	State     string   `json:"state"`
+	Error     string   `json:"error"`
+	Rows      []rowDTO `json:"rows"`
+	Next      *int     `json:"next"`
+	Total     int      `json:"total"`
+	All       int      `json:"all"`
+	Breaking  int      `json:"breaking"`
+	Agent     int      `json:"agent"`
+	Unchecked int      `json:"unchecked"`
 }
 
-func (f *fixture) derivation() derivationDTO {
+const reportURL = "/api/interface/derived"
+
+func (f *fixture) page(query string) derivationDTO {
 	f.t.Helper()
-	resp := f.do(http.MethodGet, "/api/interface/derived", "")
-	f.mustStatus(resp, http.StatusOK, "derived")
+	resp := f.do(http.MethodGet, reportURL+query, "")
+	f.mustStatus(resp, http.StatusOK, "report page")
+	if len(resp.body) > 256<<10 {
+		f.t.Fatalf("page takes %d bytes", len(resp.body))
+	}
 	var d derivationDTO
 	decode(f.t, resp.body, &d)
 	return d
 }
 
-// TestDerivedInterface covers REQ-SES-019 and REQ-NAV-019: the session says rvw derives, the
-// derived rows show the agent's entries alone while derivation runs, then join each derived change
-// with the agent's entries it overlaps and name those that disagree on breaking; a range in a file
-// the change does not touch has no file and no marks; quotes cover ranges in changed files.
+func (f *fixture) loadSession() {
+	f.t.Helper()
+	f.mustStatus(f.do(http.MethodGet, "/api/session", ""), http.StatusOK, "session")
+}
+
+func waitDerived(t *testing.T, f *fixture) derivationDTO {
+	t.Helper()
+	deadline := time.Now().Add(30 * time.Second)
+	for {
+		d := f.page("")
+		if d.State != "running" {
+			return d
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("derivation still running")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+}
+
 func TestDerivedInterface(t *testing.T) {
 	t.Parallel()
 	r := newTestRepo(t)
@@ -101,9 +100,25 @@ func TestDerivedInterface(t *testing.T) {
 	r.write("a.go", "package m\n\nfunc F(int) {}\n")
 	r.write("notes.txt", "y\n")
 	r.commit("head")
-	ex := extractor{release: make(chan struct{}), asked: make(chan []iface.File, 1)}
+	release := make(chan struct{})
+	asked := make(chan []string, 2)
+	ex := extractFunc(func(ctx context.Context, req iface.Request) (iface.Outcome, error) {
+		asked <- req.Dirs
+		select {
+		case <-release:
+		case <-ctx.Done():
+			return iface.Outcome{}, ctx.Err()
+		}
+		req.Emit("m", []iface.Extracted{
+			{Package: "m", Name: "F", Status: iface.Modified, Verdict: iface.VerdictBreaking, Messages: []string{"changed type"},
+				Old: &iface.Site{Path: "a.go", Lines: source.LineRange{Start: 2, End: 3}}, New: &iface.Site{Path: "a.go", Lines: source.LineRange{Start: 2, End: 3}}},
+			{Package: "m", Name: "U", Status: iface.Removed, Verdict: iface.VerdictCompatible, Old: &iface.Site{Path: "untouched.go", Lines: source.LineRange{Start: 1, End: 1}}},
+			{Package: "m", Verdict: iface.VerdictBreaking, Messages: []string{"unmapped"}},
+		})
+		return iface.Outcome{Unchecked: []iface.NotDerived{{Scope: iface.ScopeDirectory, Subject: "m/b", Reason: "new: b.go:1: undefined: x"}}}, nil
+	})
 	f := newFixture(t, r, fixtureOptions{
-		extractors: goOnly(t, ex),
+		extractor: ex,
 		seed: `{"interface": [
 			{"name": "F", "impact": "additive", "new": {"path": "a.go", "start": 3, "end": 3}},
 			{"name": "notes", "impact": "breaking", "new": {"path": "notes.txt", "start": 1, "end": 1}}
@@ -120,42 +135,41 @@ func TestDerivedInterface(t *testing.T) {
 	if !sess.Derives {
 		t.Error("session derives = false; want true with a changed Go file")
 	}
+	f.loadSession()
 	select {
-	case files := <-ex.asked:
-		if paths := filePaths(files); !slices.Equal(paths, []string{"a.go"}) {
-			t.Errorf("extractor asked about %q; want a.go alone", paths)
+	case dirs := <-asked:
+		if !slices.Equal(dirs, []string{"."}) {
+			t.Fatalf("unexpected candidates %q", dirs)
 		}
-	case <-time.After(30 * time.Second):
-		t.Fatal("the extractor was not called")
+	case <-time.After(5 * time.Second):
+		t.Fatal("no comparison after session")
 	}
-	if d := f.derivation(); d.State != "running" || len(d.Rows) != 2 || d.Rows[0].Derived != nil {
-		t.Errorf("derivation while running = %+v; want the two agent rows alone", d)
+	if d := f.page(""); d.State != "running" || len(d.Rows) != 2 || d.Rows[0].Kind != "agent" || f.statusDerivation() != "running" {
+		t.Fatalf("pending %+v", d)
 	}
-	if got := f.statusDerivation(); got != "running" {
-		t.Errorf("status derivation = %q; want running", got)
-	}
-	close(ex.release)
+	close(release)
 	d := waitDerived(t, f)
-	one := 0
-	want := []rowDTO{
-		{Derived: &derivedDTO{
-			Package: "m", Name: "F", Status: "modified", Impact: "breaking", Messages: []string{"changed type"},
-			Old: &derivedRangeDTO{File: &one, Path: "a.go", Start: 2, End: 3, Changed: []bool{false, true}},
-			New: &derivedRangeDTO{File: &one, Path: "a.go", Start: 2, End: 3, Changed: []bool{false, true}},
-		}, Agent: []int{0}, Disagrees: []int{0}},
-		{Derived: &derivedDTO{
-			Package: "m", Name: "U", Status: "removed", Impact: "breaking", Messages: []string{},
-			Old: &derivedRangeDTO{Path: "untouched.go", Start: 1, End: 1},
-		}, Agent: []int{}},
-		{Agent: []int{1}},
+	if d.State != "partial" || d.Agent != 2 || d.Breaking != 2 || d.All != 4 || d.Unchecked != 1 || len(d.Rows) != 4 {
+		t.Fatalf("report %+v", d)
 	}
-	if !reflect.DeepEqual(d.Rows, want) {
-		t.Errorf("derived rows =\n%s\nwant\n%s", mustJSON(t, d.Rows), mustJSON(t, want))
+	if a, b, c, last := d.Rows[0], d.Rows[1], d.Rows[2], d.Rows[3]; a.Name != "F" || a.Matches != 1 || !slices.Equal(a.Old.Changed, []bool{false, true}) || b.Name != "U" || b.Old.File != nil || b.Old.Path != "untouched.go" || c.Kind != "diagnostic" || c.Old != nil || last.Kind != "agent" || last.Index != 1 {
+		t.Fatalf("rows %+v", d.Rows)
 	}
-	if len(d.NotDerived) != 1 || d.NotDerived[0].Package != "m/b" {
-		t.Errorf("not derived = %+v; want m/b", d.NotDerived)
+	if m := f.page("?filter=matches&row=0"); m.Total != 1 || !m.Rows[0].Different || m.Rows[0].Index != 0 {
+		t.Fatalf("overlap %+v", m)
 	}
-
+	if a := f.page("?filter=agent&limit=1"); a.Next == nil || *a.Next != 1 || a.Rows[0].Matches != 1 {
+		t.Fatalf("agent %+v", a)
+	}
+	if b := f.page("?filter=breaking&package=m&offset=1"); b.Total != 2 || b.All != 4 || b.Rows[0].Kind != "diagnostic" || b.Next != nil {
+		t.Fatalf("breaking %+v", b)
+	}
+	if u := f.page("?filter=unchecked"); u.Total != 1 || u.Rows[0].Subject != "m/b" || u.Rows[0].Scope != "directory" {
+		t.Fatalf("unchecked %+v", u)
+	}
+	for _, q := range []string{"?filter=bogus", "?offset=5", "?offset=-1", "?limit=101", "?filter=matches", "?filter=matches&row=2", "?row=0", "?filter=agent&package=m", "?limit=1&limit=2", "?x=1"} {
+		f.mustStatus(f.do(http.MethodGet, reportURL+q, ""), http.StatusBadRequest, q)
+	}
 	type quoteDTO struct {
 		Code []string `json:"code"`
 	}
@@ -176,49 +190,26 @@ func TestDerivedInterface(t *testing.T) {
 	}
 }
 
-// TestDerivedNothingEligible covers REQ-SES-019: with no changed file an extractor reads, rvw
-// does not derive and the derivation is done at once.
 func TestDerivedNothingEligible(t *testing.T) {
-	t.Parallel()
-	r := newTestRepo(t)
-	r.write("notes.txt", "x\n")
-	r.commit("base")
-	r.write("notes.txt", "y\n")
-	r.commit("head")
-	ex := extractor{release: make(chan struct{}), asked: make(chan []iface.File, 1)}
-	f := newFixture(t, r, fixtureOptions{extractors: goOnly(t, ex)})
-	f.serveRun()
-	resp := f.do(http.MethodGet, "/api/session", "")
-	f.mustStatus(resp, http.StatusOK, "session")
-	if strings.Contains(string(resp.body), `"derives"`) {
-		t.Error("session has derives; want none")
+	for _, name := range []string{"notes.txt", "p/p_test.go", "go.mod", "p/X.GO"} {
+		t.Run(name, func(t *testing.T) {
+			r := newTestRepo(t)
+			r.write(name, "before\n")
+			r.commit("base")
+			r.write(name, "after\n")
+			r.commit("head")
+			f := newFixture(t, r, fixtureOptions{extractor: extractFunc(func(context.Context, iface.Request) (iface.Outcome, error) {
+				t.Error("unexpected load")
+				return iface.Outcome{}, nil
+			})})
+			f.serveRun()
+			resp := f.do(http.MethodGet, "/api/session", "")
+			f.mustStatus(resp, http.StatusOK, "session")
+			if strings.Contains(string(resp.body), `"derives"`) || f.page("").State != "none" {
+				t.Fatal("scheduled analysis without a candidate")
+			}
+		})
 	}
-	if d := f.derivation(); d.State != "done" || len(d.Rows) != 0 {
-		t.Errorf("derivation = %+v; want done with no rows", d)
-	}
-}
-
-// extractFunc is a Go extractor that calls itself, naming packages as the real one does.
-type extractFunc func(ctx context.Context, req iface.Request) ([]iface.Extracted, []iface.NotDerived, error)
-
-func (extractFunc) Language() language.ID { return language.Go }
-
-func (extractFunc) Packages(files []iface.File) []string {
-	return interfaces.Extractor{}.Packages(files)
-}
-
-func (e extractFunc) Extract(ctx context.Context, req iface.Request) ([]iface.Extracted, []iface.NotDerived, error) {
-	return e(ctx, req)
-}
-
-// goOnly is the extractors of a fixture whose one extractor derives Go.
-func goOnly(t *testing.T, e iface.Extractor) iface.Extractors {
-	t.Helper()
-	x, err := iface.NewExtractors(e)
-	if err != nil {
-		t.Fatal(err)
-	}
-	return x
 }
 
 // spreadRepo is a change to a Go file at the root, a test-only Go package p, and a Go file in q
@@ -242,120 +233,108 @@ func spreadRepo(t *testing.T) *testRepo {
 	return r
 }
 
-// TestDerivedTimedOut covers REQ-API-005: when derivation runs out of time, it is done with no
-// derived change, and names as not derived the directory of every old and new path of the eligible
-// files, test-only and renamed-away directories included.
 func TestDerivedTimedOut(t *testing.T) {
-	t.Parallel()
-	var asked []iface.File
-	ex := extractFunc(func(_ context.Context, req iface.Request) ([]iface.Extracted, []iface.NotDerived, error) {
-		asked = req.Files
-		return nil, nil, fmt.Errorf("load: %w", context.DeadlineExceeded)
+	ex := extractFunc(func(_ context.Context, req iface.Request) (iface.Outcome, error) {
+		req.Emit("m", []iface.Extracted{{Package: "m", Name: "F"}})
+		return iface.Outcome{}, fmt.Errorf("load: %w", context.DeadlineExceeded)
 	})
-	f := newFixture(t, spreadRepo(t), fixtureOptions{extractors: goOnly(t, ex)})
+	f := newFixture(t, spreadRepo(t), fixtureOptions{extractor: ex})
 	f.serveRun()
+	f.loadSession()
 	d := waitDerived(t, f)
-	type notDTO = struct {
-		Package string `json:"package"`
-		Reason  string `json:"reason"`
-	}
-	const reason = "derivation did not finish within 2m0s"
-	want := []notDTO{{".", reason}, {"p", reason}, {"q", reason}, {"r", reason}}
-	if len(d.Rows) != 0 || d.Error != "" || !reflect.DeepEqual(d.NotDerived, want) {
-		t.Errorf("derivation = %+v; want done, no rows, not derived %+v (extractor asked about %+v)", d, want, asked)
+	u := f.page("?filter=unchecked")
+	if d.State != "unavailable" || d.All != 0 || len(u.Rows) != 2 || u.Rows[0].Subject != "." || u.Rows[1].Subject != "q" || !strings.Contains(u.Rows[1].Reason, "2m0s") {
+		t.Fatalf("timeout %+v %+v", d, u)
 	}
 }
 
-// TestDerivedFailed covers REQ-API-005: an extractor failure fails the derivation with the
-// language named in the error.
 func TestDerivedFailed(t *testing.T) {
-	t.Parallel()
-	ex := extractFunc(func(context.Context, iface.Request) ([]iface.Extracted, []iface.NotDerived, error) {
-		return nil, nil, errors.New("read tree: boom")
+	ex := extractFunc(func(context.Context, iface.Request) (iface.Outcome, error) {
+		return iface.Outcome{}, errors.New("read tree: boom")
 	})
-	f := newFixture(t, spreadRepo(t), fixtureOptions{extractors: goOnly(t, ex)})
+	f := newFixture(t, spreadRepo(t), fixtureOptions{extractor: ex, seed: `{"interface":[{"name":"entry","new":{"path":"a.go","start":3,"end":3}}]}`})
 	f.serveRun()
-	deadline := time.Now().Add(30 * time.Second)
-	d := f.derivation()
-	for d.State == "running" && time.Now().Before(deadline) {
-		time.Sleep(10 * time.Millisecond)
-		d = f.derivation()
-	}
-	if d.State != "failed" || d.Error != "derive go interface changes: read tree: boom" || len(d.Rows) != 0 {
-		t.Errorf("derivation = %+v; want failed with the go extractor's error and no rows", d)
-	}
-	if got := f.statusDerivation(); got != "failed" {
-		t.Errorf("status derivation = %q; want failed", got)
+	f.loadSession()
+	if d := waitDerived(t, f); d.State != "failed" || !strings.Contains(d.Error, "read tree: boom") || d.Agent != 1 || f.page("?filter=agent").Rows[0].Index != 0 || f.statusDerivation() != "failed" {
+		t.Fatalf("failure %+v", d)
 	}
 }
 
-// TestDerivesTestOnlyChange records that a change to Go test files alone makes rvw derive: the
-// server selects files by language, and the extractor decides what a package is.
-func TestDerivesTestOnlyChange(t *testing.T) {
-	t.Parallel()
-	r := newTestRepo(t)
-	r.write("p/p_test.go", "package p\n")
-	r.commit("base")
-	r.write("p/p_test.go", "package p\n\nfunc helper() {}\n")
-	r.commit("head")
-	ex := extractFunc(func(context.Context, iface.Request) ([]iface.Extracted, []iface.NotDerived, error) {
-		return nil, nil, nil
-	})
-	f := newFixture(t, r, fixtureOptions{extractors: goOnly(t, ex)})
-	f.serveRun()
-	var sess struct {
-		Derives bool `json:"derives"`
-	}
-	resp := f.do(http.MethodGet, "/api/session", "")
-	f.mustStatus(resp, http.StatusOK, "session")
-	decode(t, resp.body, &sess)
-	if !sess.Derives {
-		t.Error("session derives = false; want true for a change to p/p_test.go")
-	}
-}
-
-// TestRefreshStopsDerivation covers REQ-API-005: a refresh to another file list stops the running
-// derivation, and the new generation's derivation runs.
 func TestRefreshStopsDerivation(t *testing.T) {
-	t.Parallel()
 	r := newTestRepo(t)
 	r.write("a.go", "package m\n")
 	r.commit("base")
-	r.write("a.go", "package m\n\nfunc F() {}\n")
-	asked := make(chan []iface.File, 2)
-	stopped := make(chan struct{}, 2)
-	ex := extractFunc(func(ctx context.Context, req iface.Request) ([]iface.Extracted, []iface.NotDerived, error) {
-		asked <- req.Files
-		<-ctx.Done()
-		stopped <- struct{}{}
-		return nil, nil, ctx.Err()
+	r.write("a.go", "package m\nfunc F() {}\n")
+	asked := make(chan []string, 5)
+	stopped := make(chan struct{})
+	release := make(chan struct{})
+	released := false
+	defer func() {
+		if !released {
+			close(release)
+		}
+	}()
+	ex := extractFunc(func(ctx context.Context, req iface.Request) (iface.Outcome, error) {
+		asked <- req.Dirs
+		if len(req.Dirs) == 1 {
+			<-ctx.Done()
+			close(stopped)
+			<-release
+		}
+		req.Emit("m", nil)
+		return iface.Outcome{}, nil
 	})
-	f := newFixture(t, r, fixtureOptions{src: source.Uncommitted(), extractors: goOnly(t, ex)})
+	f := newFixture(t, r, fixtureOptions{src: source.Uncommitted(), extractor: ex})
 	f.serveRun()
+	if d := f.page(""); d.State != "running" {
+		t.Fatal(d)
+	}
 	select {
 	case <-asked:
-	case <-time.After(30 * time.Second):
-		t.Fatal("the first derivation did not start")
+		t.Fatal("work before session")
+	default:
 	}
-	r.write("b.go", "package m\n")
-	if out := f.refresh(); out.Unchanged {
-		t.Fatal("refresh after adding b.go = unchanged; want a new generation")
+	f.loadSession()
+	select {
+	case <-asked:
+	case <-time.After(5 * time.Second):
+		t.Fatal("no initial load")
+	}
+	if !f.refresh().Unchanged {
+		t.Fatal("unchanged refresh replaced generation")
+	}
+	f.loadSession()
+	for _, path := range []string{"b/b.go", "c/c.go"} {
+		r.write(path, "package m\n")
+		if f.refresh().Unchanged {
+			t.Fatal("no replacement")
+		}
 	}
 	select {
 	case <-stopped:
-	case <-time.After(30 * time.Second):
-		t.Fatal("the refresh did not stop the first derivation")
+	case <-time.After(5 * time.Second):
+		t.Fatal("no cancellation")
 	}
 	select {
-	case files := <-asked:
-		if paths := filePaths(files); !slices.Equal(paths, []string{"a.go", "b.go"}) {
-			t.Errorf("second derivation asked about %q; want a.go and b.go", paths)
-		}
-	case <-time.After(30 * time.Second):
-		t.Fatal("the new generation's derivation did not start")
+	case <-asked:
+		t.Fatal("overlapping analysis")
+	default:
 	}
-	if d := f.derivation(); d.State != "running" {
-		t.Errorf("derivation after refresh = %+v; want running", d)
+	close(release)
+	released = true
+	select {
+	case dirs := <-asked:
+		if !slices.Equal(dirs, []string{".", "b", "c"}) {
+			t.Fatalf("ran stale generation %q", dirs)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("latest analysis never started")
+	}
+	if d := waitDerived(t, f); d.State != "complete" || d.All != 0 {
+		t.Fatalf("empty successful comparison %+v", d)
+	}
+	for _, path := range []string{reportURL, reportURL + "/quotes?d=0"} {
+		f.mustStatus(f.do(http.MethodGet, path, "", withHeader("Rvw-Generation", "1")), http.StatusConflict, path)
 	}
 }
 
@@ -370,28 +349,116 @@ func (f *fixture) statusDerivation() string {
 	return s.Derivation
 }
 
-func filePaths(files []iface.File) []string {
-	var out []string
-	for _, f := range files {
-		out = append(out, f.NewPath)
+func TestManyUncheckedDirectories(t *testing.T) {
+	r := spreadRepo(t)
+	ex := extractFunc(func(context.Context, iface.Request) (iface.Outcome, error) {
+		var out iface.Outcome
+		for i := range 1000 {
+			out.Unchecked = append(out.Unchecked, iface.NotDerived{Scope: iface.ScopeDirectory, Subject: fmt.Sprintf("p%d", i), Reason: "new: " + strings.Repeat("\x01", 1000)})
+		}
+		return out, nil
+	})
+	f := newFixture(t, r, fixtureOptions{extractor: ex})
+	f.serveRun()
+	f.loadSession()
+	if d := waitDerived(t, f); d.State != "unavailable" || d.Unchecked != 1000 {
+		t.Fatal("unexpected unchecked count", d)
 	}
-	return out
+	seen := 0
+	for seen < 1000 {
+		d := f.page(fmt.Sprintf("?filter=unchecked&offset=%d", seen))
+		if len(d.Rows) == 0 || len(d.Rows) > 100 {
+			t.Fatalf("invalid page of %d", len(d.Rows))
+		}
+		for _, item := range d.Rows {
+			if item.Index != seen || item.Subject != fmt.Sprintf("p%d", seen) {
+				t.Fatalf("bad index %d at %d", item.Index, seen)
+			}
+			seen++
+		}
+		if (d.Next == nil) != (seen == 1000) || d.Next != nil && *d.Next != seen {
+			t.Fatalf("invalid cursor after %d", seen)
+		}
+	}
 }
 
-func waitDerived(t *testing.T, f *fixture) derivationDTO {
-	t.Helper()
-	deadline := time.Now().Add(30 * time.Second)
-	for {
-		d := f.derivation()
-		if d.State != "running" {
-			if d.State != "done" {
-				t.Fatalf("derivation = %+v; want done", d)
-			}
-			return d
+type brokenResponse struct{ *httptest.ResponseRecorder }
+
+func (brokenResponse) Write([]byte) (int, error) { return 0, io.ErrClosedPipe }
+
+func TestSessionWriteFailureStillStartsAnalysis(t *testing.T) {
+	ex := extractFunc(func(_ context.Context, req iface.Request) (iface.Outcome, error) {
+		req.Emit("m", nil)
+		return iface.Outcome{}, nil
+	})
+	f := newFixture(t, spreadRepo(t), fixtureOptions{extractor: ex})
+	f.serveRun()
+	f.page("")
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "http://"+f.addr+"/api/session", nil)
+	req.Header.Set("Authorization", "Bearer "+f.token)
+	req.Header.Set("Rvw-Page", testPage)
+	w := brokenResponse{httptest.NewRecorder()}
+	f.srv.HandlerForTest(f.addr).ServeHTTP(w, req)
+	if w.Code != http.StatusOK || waitDerived(t, f).State != "complete" {
+		t.Fatal("analysis depends on a successful session write")
+	}
+}
+
+func TestAbandonDoesNotWaitForAnalysis(t *testing.T) {
+	started, release := make(chan struct{}), make(chan struct{})
+	defer close(release)
+	ex := extractFunc(func(ctx context.Context, _ iface.Request) (iface.Outcome, error) {
+		close(started)
+		<-ctx.Done()
+		<-release
+		return iface.Outcome{}, ctx.Err()
+	})
+	f := newFixture(t, spreadRepo(t), fixtureOptions{extractor: ex})
+	f.serveRun()
+	f.loadSession()
+	select {
+	case <-started:
+	case <-time.After(5 * time.Second):
+		t.Fatal("analysis did not start")
+	}
+	done := make(chan server.Outcome, 1)
+	go func() { done <- f.srv.Abandon() }()
+	select {
+	case got := <-done:
+		if got != server.Interrupted {
+			t.Errorf("abandon returned %v", got)
 		}
-		if time.Now().After(deadline) {
-			t.Fatal("derivation still running")
+	case <-time.After(time.Second):
+		t.Fatal("abandon waited for analysis cleanup")
+	}
+}
+
+func TestReportWireBudgetWithFalseMarks(t *testing.T) {
+	r := newTestRepo(t)
+	lines := "package p\n" + strings.Repeat("// unchanged\n", 20)
+	r.write("p.go", lines+"var V = 0\n")
+	r.commit("base")
+	r.write("p.go", lines+"var V = 1\n")
+	r.commit("head")
+	ex := extractFunc(func(_ context.Context, req iface.Request) (iface.Outcome, error) {
+		site := &iface.Site{Path: "p.go", Lines: source.LineRange{Start: 1, End: 20}}
+		rows := make([]iface.Extracted, 100)
+		for i := range rows {
+			rows[i] = iface.Extracted{Package: "p", Name: fmt.Sprintf("N%d", i), Status: iface.Modified, Verdict: iface.VerdictBreaking,
+				Old: site, New: site, OldCause: site, NewCause: site, Messages: []string{strings.Repeat("\x01", 400)}}
 		}
-		time.Sleep(10 * time.Millisecond)
+		req.Emit("p", rows)
+		return iface.Outcome{Scope: strings.Repeat("\x01", 500)}, nil
+	})
+	f := newFixture(t, r, fixtureOptions{extractor: ex})
+	f.serveRun()
+	f.loadSession()
+	first := waitDerived(t, f)
+	if first.Total != 100 || first.Next == nil || len(first.Rows) == 0 || len(first.Rows[0].Old.Changed) != 20 || slices.Contains(first.Rows[0].Old.Changed, true) {
+		t.Fatal("expected a split page of unchanged marks")
+	}
+	last := f.page(fmt.Sprintf("?offset=%d", *first.Next))
+	if last.Next != nil || len(last.Rows)+len(first.Rows) != 100 {
+		t.Fatal("lost findings across page boundary")
 	}
 }

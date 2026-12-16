@@ -158,9 +158,10 @@ func TestRenderMarkdownBackticks(t *testing.T) {
 func TestRenderMarkdownOmissionNote(t *testing.T) {
 	t.Parallel()
 	tests := []struct {
-		name         string
-		lines, bytes int
-		note         string
+		name  string
+		lines int
+		bytes int64
+		note  string
 	}{
 		{"one line and one byte", 1, 1, "… 1 more line; 1 byte cut from long lines not shown\n\n"},
 		{"lines", 10, 0, "… 10 more lines not shown\n\n"},

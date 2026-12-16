@@ -15,10 +15,10 @@ import (
 
 // Comment limits and the summary limit.
 const (
-	MaxComments    = 4096
-	MaxBodyBytes   = 64 << 10
-	MaxTotalBytes  = 4 << 20
-	MaxSummaryByte = 64 << 10
+	MaxComments          = 4096
+	MaxBodyBytes   int64 = 64 << 10
+	MaxTotalBytes  int64 = 4 << 20
+	MaxSummaryByte int64 = 64 << 10
 )
 
 // Author says whose words a comment holds.
@@ -230,7 +230,7 @@ func normalizeBody(body string) (string, error) {
 	if strings.TrimSpace(body) == "" {
 		return "", invalid("a comment cannot be empty or only whitespace")
 	}
-	if len(body) > MaxBodyBytes {
+	if int64(len(body)) > MaxBodyBytes {
 		return "", invalid("comment body exceeds %d bytes", MaxBodyBytes)
 	}
 	return body, nil

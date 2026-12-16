@@ -112,7 +112,7 @@ func (x *hclScanner) code(i int) int {
 	case isIdentStart(c):
 		e := hclIdentEnd(s, i)
 		w := s[i:e]
-		class := ""
+		class := ClassPlain
 		switch {
 		case hclKeywords[w]:
 			class = ClassKeyword

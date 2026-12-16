@@ -83,7 +83,7 @@ func sqlWord(o *out, s string, i int) int {
 		return end
 	}
 	qualified := i > 0 && s[i-1] == '.'
-	class := ""
+	class := ClassPlain
 	switch {
 	case !qualified && lookupFold(sqlKeywords, w):
 		class = ClassKeyword

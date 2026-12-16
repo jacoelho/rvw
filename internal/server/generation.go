@@ -180,8 +180,12 @@ func (s *Server) checkChanged(ctx context.Context, g *generation) {
 type factRuns struct {
 	ctx     context.Context //nolint:containedctx // Run's, for reads a refresh starts.
 	stop    context.CancelFunc
+	wake    chan struct{}
+	pending func(context.Context)
+	active  context.CancelFunc
 	wg      sync.WaitGroup
 	mu      sync.Mutex
+	served  bool
 	stopped bool
 }
 
@@ -189,7 +193,68 @@ type factRuns struct {
 func (f *factRuns) begin(ctx context.Context) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	if f.stopped {
+		return
+	}
 	f.ctx, f.stop = context.WithCancel(ctx)
+	f.wake = make(chan struct{}, 1)
+	f.wg.Go(func() { f.work(f.ctx) })
+}
+
+func (f *factRuns) work(ctx context.Context) {
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-f.wake:
+			f.mu.Lock()
+			run := f.pending
+			f.pending = nil
+			if run == nil || ctx.Err() != nil {
+				f.mu.Unlock()
+				continue
+			}
+			child, cancel := context.WithCancel(ctx)
+			f.active = cancel
+			f.mu.Unlock()
+			run(child)
+			cancel()
+			f.mu.Lock()
+			f.active = nil
+			f.mu.Unlock()
+		}
+	}
+}
+
+func (f *factRuns) replace(run func(context.Context)) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.stopped || f.ctx == nil {
+		return
+	}
+	if f.active != nil {
+		f.active()
+	}
+	f.pending = run
+	if f.served && run != nil {
+		f.notify()
+	}
+}
+
+func (f *factRuns) sessionServed() {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if !f.served && f.pending != nil {
+		f.notify()
+	}
+	f.served = true
+}
+
+func (f *factRuns) notify() {
+	select {
+	case f.wake <- struct{}{}:
+	default:
+	}
 }
 
 // start runs read and returns what cancels it and waits for it to end. After cancel it starts
@@ -234,23 +299,18 @@ func (f *factRuns) end() {
 type reads struct {
 	facts   *contentFacts
 	derived *derivation
-	// stop cancels the facts read and the derivation and waits for them; startReads sets it
-	// before the generation is served.
-	stop func()
+	stop    func()
 }
 
-// newReads returns snap's reads, none started.
 func (s *Server) newReads(snap *source.Snapshot) *reads {
-	return &reads{facts: newContentFacts(snap), derived: newDerivation(snap, s.cfg.Extractors)}
+	return &reads{facts: newContentFacts(snap), derived: newDerivation(snap, s.cfg.Extractor, s.cfg.Session.InterfaceChanges())}
 }
 
-// startReads starts g's facts read and derivation and sets g.reads.stop.
 func (s *Server) startReads(g *generation) {
-	r := g.reads
-	stopFacts := s.facts.start(func(ctx context.Context) { r.facts.run(ctx, g.snap) })
-	stopDerive := s.facts.start(func(ctx context.Context) { r.derived.run(ctx, g.snap, s.deriveSlot) })
-	r.stop = func() {
-		stopFacts()
-		stopDerive()
+	var run func(context.Context)
+	if d := g.reads.derived; d.eligible() {
+		run = func(ctx context.Context) { d.run(ctx, s.cfg.Extractor, g.snap) }
 	}
+	s.facts.replace(run)
+	g.reads.stop = s.facts.start(func(ctx context.Context) { g.reads.facts.run(ctx, g.snap) })
 }

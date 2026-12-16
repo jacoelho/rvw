@@ -5,309 +5,231 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"maps"
 	"slices"
 	"time"
 
-	"github.com/jacoelho/rvw/internal/language"
 	"github.com/jacoelho/rvw/internal/source"
 )
 
-// MaxTreeBytes bounds the bytes an extractor writes for one side (REQ-API-005).
-const MaxTreeBytes = 2 << 30
-
-// timeout bounds one derivation (REQ-API-005).
+// MaxTreeBytes bounds materialisation on one side.
+const MaxTreeBytes int64 = 2 << 30
 const timeout = 120 * time.Second
 
-// Extractor derives one language's interface changes from the two sides of a change
-// (REQ-API-001 to REQ-API-006).
+// Extractor prepares candidates without I/O and emits complete packages in import path order.
 type Extractor interface {
-	// Language is the language of the files the extractor derives.
-	Language() language.ID
-	// Packages names what the extractor derives files in, by the name a NotDerived gives it.
-	// Derivation names them all as not derived when it runs out of time.
-	Packages(files []File) []string
-	// Extract returns the changes, and the packages it could not derive with why; an error is a
-	// failure to read the trees or an ended ctx. Extract leaves nothing behind when it returns.
-	Extract(ctx context.Context, req Request) ([]Extracted, []NotDerived, error)
+	Candidates(files []File) []string
+	Extract(ctx context.Context, req Request) (Outcome, error)
 }
 
-// Extractors is a set of extractors, at most one per language. The zero value has none.
-type Extractors struct {
-	list []Extractor // sorted by language
-}
-
-// NewExtractors returns the set of xs; two extractors of one language are an error.
-func NewExtractors(xs ...Extractor) (Extractors, error) {
-	list := slices.SortedFunc(slices.Values(xs), func(a, b Extractor) int { return cmp.Compare(a.Language(), b.Language()) })
-	for k := 1; k < len(list); k++ {
-		if list[k].Language() == list[k-1].Language() {
-			return Extractors{}, fmt.Errorf("two extractors of %s", list[k].Language())
-		}
-	}
-	return Extractors{list: list}, nil
-}
-
-// Eligible returns the changed files of snap each extractor derives: those whose old or new path
-// is in its language, vendored files left out (REQ-API-001).
-func (x Extractors) Eligible(snap *source.Snapshot) Eligible {
-	files := make([][]File, len(x.list))
-	for i := range snap.FileCount() {
-		if snap.VendoredDir(i) != "" {
-			continue
-		}
-		f := snap.File(i)
-		old, nw := language.Of(f.OldPath), language.Of(f.NewPath)
-		for k, e := range x.list {
-			if l := e.Language(); l == old || l == nw {
-				files[k] = append(files[k], File{OldPath: f.OldPath, NewPath: f.NewPath})
-			}
-		}
-	}
-	var e Eligible
-	for k, fs := range files {
-		if len(fs) > 0 {
-			e.groups = append(e.groups, group{x: x.list[k], files: fs})
-		}
-	}
-	return e
-}
-
-// Eligible is the changed files of a snapshot each extractor derives. The zero value has none.
-type Eligible struct {
-	groups []group // by extractor language
-}
-
-type group struct {
-	x     Extractor
-	files []File
-}
-
-// Empty reports whether no extractor has a file to derive (REQ-NAV-019).
-func (e Eligible) Empty() bool { return len(e.groups) == 0 }
-
-// Derive runs each extractor, in language order, on its files of the trees old and new, and
-// places the changes with p (REQ-API-001 to REQ-API-006). Derivation is all or nothing: an
-// extractor's error fails it, and when it runs out of time (REQ-API-005) it derives no change
-// and names every package of the eligible files as not derived. When ctx ends first, it returns
-// ctx's error.
-func (e Eligible) Derive(ctx context.Context, old, nw Tree, p Placer) ([]Derived, []NotDerived, error) {
-	runCtx, cancel := context.WithTimeout(ctx, timeout)
-	defer cancel()
-	req := Request{Old: old, New: nw, Limit: MaxTreeBytes}
-	var extracted []Extracted
-	var not []NotDerived
-	for _, g := range e.groups {
-		req.Files = g.files
-		x, n, err := g.x.Extract(runCtx, req)
-		if ctxErr := ctx.Err(); ctxErr != nil {
-			return nil, nil, ctxErr
-		}
-		if errors.Is(err, context.DeadlineExceeded) {
-			return nil, e.timedOut(), nil
-		}
-		if err != nil {
-			return nil, nil, fmt.Errorf("derive %s interface changes: %w", g.x.Language(), err)
-		}
-		extracted, not = append(extracted, x...), append(not, n...)
-	}
-	derived, over, err := Place(runCtx, p, extracted)
-	if ctxErr := ctx.Err(); ctxErr != nil {
-		return nil, nil, ctxErr
-	}
-	if errors.Is(err, context.DeadlineExceeded) {
-		return nil, e.timedOut(), nil
-	}
-	return derived, append(not, over...), err
-}
-
-// timedOut names every package of the eligible files as not derived for REQ-API-005's time limit.
-func (e Eligible) timedOut() []NotDerived {
-	pkgs := map[string]bool{}
-	for _, g := range e.groups {
-		for _, p := range g.x.Packages(g.files) {
-			pkgs[p] = true
-		}
-	}
-	reason := fmt.Sprintf("derivation did not finish within %v", timeout)
-	out := make([]NotDerived, 0, len(pkgs))
-	for _, p := range slices.Sorted(maps.Keys(pkgs)) {
-		out = append(out, NotDerived{Package: p, Reason: reason})
-	}
-	return out
-}
-
-// Request is what an extractor derives from: the changed files of its language, each side's
-// tree, and the most bytes it may write for one side.
+// Request grants one run access to immutable trees. Emit returns false to stop comparison.
 type Request struct {
 	Old, New Tree
-	Files    []File
+	Emit     func(pkg string, rows []Extracted) bool
+	Dirs     []string
 	Limit    int64
 }
 
-// File is one changed file by its path on each side; "" is a side it is absent on.
-type File struct {
-	OldPath, NewPath string
+// Outcome describes the scope outside the successfully compared packages.
+type Outcome struct {
+	Scope     string
+	Overflow  string // first package too large to send to Emit
+	Unchecked []NotDerived
+	Excluded  []string
+	Remaining int // packages after a cutoff in the extractor or Emit
+	// Details the extractor left out under the byte limits.
+	OmittedUnchecked, OmittedExcluded int
 }
 
-// Tree reads one side of the snapshot.
+// File names the snapshot paths on each side.
+type File struct{ OldPath, NewPath string }
+
+// Tree reads one side of a snapshot.
 type Tree interface {
-	// Exists reports whether the tree holds a file at path.
 	Exists(ctx context.Context, path string) (bool, error)
-	// Write writes the files under directory root ("" for the whole tree) into dir, keeping
-	// their paths relative to the tree's root, and fails once more than limit bytes would be
-	// written. It returns the bytes written.
+	Files(ctx context.Context, dir string) ([]string, error)
 	Write(ctx context.Context, root, dir string, limit int64) (int64, error)
 }
 
-// Site is a declaration's lines in the file at Path on one side, as an extractor reports them.
+// Site is a physical declaration extent.
 type Site struct {
 	Path  string
 	Lines source.LineRange
 }
 
-// Extracted is one derived interface change as an extractor reports it: Old and New are its
-// declaration on each side it exists on, either nil when it lies outside the compared packages.
+// Verdict is apidiff's compatibility assessment.
+type Verdict string
+
+// Compatibility verdicts.
+const (
+	VerdictBreaking   Verdict = "breaking"
+	VerdictCompatible Verdict = "compatible"
+)
+
+// Extracted holds a symbol change or, when Name is empty, a package diagnostic.
 type Extracted struct {
-	Old, New *Site
-	Package  string
-	Name     string
-	Status   Status
-	Impact   Impact
-	Messages []string
+	Old, New, OldCause, NewCause *Site
+	Package, Name                string
+	Status                       Status
+	Verdict                      Verdict
+	Messages                     []string
 }
 
-// NotDerived is a package an extractor could not derive, and why (REQ-API-006).
+// ScopeKind distinguishes a snapshot directory from a package import path.
+type ScopeKind string
+
+// ScopeSummary identifies a truncation notice.
+const (
+	ScopeDirectory ScopeKind = "directory"
+	ScopePackage   ScopeKind = "package"
+	ScopeSummary   ScopeKind = "summary"
+)
+
+// NotDerived identifies unchecked work.
 type NotDerived struct {
-	Package string
-	Reason  string
+	Scope           ScopeKind
+	Subject, Reason string
 }
 
-// Derived is a derived interface change placed in the snapshot (Definitions: Derived interface
-// change). Its ranges are the whole declaration; their marks cover the lines a quote shows.
+// Derived holds snapshot placements for an affected symbol and its independently proven cause.
 type Derived struct {
-	Old, New *Range
-	Package  string
-	Name     string
-	Status   Status
-	Impact   Impact
-	Messages []string
+	Old, New, OldCause, NewCause *Range
+	Package, Name                string
+	Status                       Status
+	Verdict                      Verdict
+	Messages                     []string
 }
 
-// Placer places a derived range in the snapshot.
+// Placer returns changed-file marks, or nil for an unchanged file.
 type Placer interface {
-	// Marks returns the marks of lines in the file at path on side, or nil when the change does
-	// not touch that file. The marks cover the lines a quote of the range shows.
 	Marks(ctx context.Context, side source.Side, path string, lines source.LineRange) (*Marks, error)
 }
 
-// Place turns extracted changes into derived ones, sorted by package and name, with each range
-// marked by p. Long messages are cut. Past MaxDerived changes it keeps the packages whose changes
-// fit, in package order, and names the rest as not derived (REQ-API-006). It is Derive's last step.
-func Place(ctx context.Context, p Placer, extracted []Extracted) ([]Derived, []NotDerived, error) {
-	slices.SortStableFunc(extracted, func(a, b Extracted) int {
-		return cmp.Or(cmp.Compare(a.Package, b.Package), cmp.Compare(a.Name, b.Name))
-	})
-	extracted, over := keepPackages(extracted)
-	out := make([]Derived, 0, len(extracted))
-	for _, e := range extracted {
-		d := Derived{Package: e.Package, Name: e.Name, Status: e.Status, Impact: e.Impact, Messages: make([]string, len(e.Messages))}
-		for k, m := range e.Messages {
-			d.Messages[k] = cut(m, maxMessageBytes)
-		}
-		var err error
-		if d.Old, err = place(ctx, p, source.SideOld, e.Old); err != nil {
-			return nil, nil, err
-		}
-		if d.New, err = place(ctx, p, source.SideNew, e.New); err != nil {
-			return nil, nil, err
-		}
-		out = append(out, d)
+// Candidates is the sole scheduling and timeout input for one snapshot.
+func Candidates(x Extractor, snap *source.Snapshot) []string {
+	if x == nil {
+		return nil
 	}
-	return out, over, nil
-}
-
-// keepPackages returns the changes of the first packages of sorted whose changes total at most
-// MaxDerived, and the packages after them as not derived for that limit.
-func keepPackages(sorted []Extracted) ([]Extracted, []NotDerived) {
-	if len(sorted) <= MaxDerived {
-		return sorted, nil
-	}
-	cut := MaxDerived
-	for cut > 0 && sorted[cut-1].Package == sorted[cut].Package {
-		cut--
-	}
-	reason := fmt.Sprintf("the change has more than %d derived interface changes", MaxDerived)
-	var over []NotDerived
-	for k := cut; k < len(sorted); k++ {
-		if k == cut || sorted[k].Package != sorted[k-1].Package {
-			over = append(over, NotDerived{Package: sorted[k].Package, Reason: reason})
+	files := make([]File, 0, snap.FileCount())
+	for i := range snap.FileCount() {
+		if snap.VendoredDir(i) == "" {
+			f := snap.File(i)
+			files = append(files, File{OldPath: f.OldPath, NewPath: f.NewPath})
 		}
 	}
-	return sorted[:cut], over
+	return x.Candidates(files)
 }
 
-func place(ctx context.Context, p Placer, side source.Side, s *Site) (*Range, error) {
-	if s == nil {
-		return nil, nil //nolint:nilnil // a side the change has no declaration on has no range
-	}
-	marks, err := p.Marks(ctx, side, s.Path, s.Lines)
-	if err != nil {
-		return nil, err
-	}
-	return &Range{Path: s.Path, Lines: s.Lines, Marks: marks}, nil
-}
-
-func cut(s string, n int) string {
-	if len(s) <= n {
-		return s
-	}
-	for n > 0 && !isRuneStart(s[n]) {
-		n--
-	}
-	return s[:n] + "…"
-}
-
-func isRuneStart(b byte) bool { return b&0xC0 != 0x80 }
-
-// Row is one row of the Interface changes view (REQ-NAV-019): a derived change with the agent
-// entries whose range overlaps one of its ranges, or, with Derived nil, one agent entry that
-// overlaps none. Agent holds indexes into the agent's entries.
-type Row struct {
-	Derived *Derived
-	Agent   []int
-}
-
-// Join lists the derived changes in order, each with the agent entries overlapping it, then the
-// agent entries that overlap none, in their order. An entry may overlap several derived changes.
-func Join(derived []Derived, agent []Entry) []Row {
-	rows := make([]Row, 0, len(derived)+len(agent))
-	matched := make([]bool, len(agent))
-	for k := range derived {
-		row := Row{Derived: &derived[k]}
-		for j, e := range agent {
-			if overlaps(derived[k].Old, e.Old) || overlaps(derived[k].New, e.New) {
-				row.Agent = append(row.Agent, j)
-				matched[j] = true
+func place(ctx context.Context, p Placer, e Extracted) (Derived, error) {
+	d := Derived{Package: e.Package, Name: e.Name, Status: e.Status, Verdict: e.Verdict, Messages: e.Messages}
+	for _, v := range []struct {
+		site *Site
+		dst  **Range
+		side source.Side
+	}{
+		{e.Old, &d.Old, source.SideOld}, {e.New, &d.New, source.SideNew},
+		{e.OldCause, &d.OldCause, source.SideOld}, {e.NewCause, &d.NewCause, source.SideNew},
+	} {
+		if s := v.site; s != nil {
+			marks, err := p.Marks(ctx, v.side, s.Path, s.Lines)
+			if err != nil {
+				return Derived{}, fmt.Errorf("place %s.%s at %s: %w", e.Package, e.Name, s.Path, err)
 			}
-		}
-		rows = append(rows, row)
-	}
-	for j := range agent {
-		if !matched[j] {
-			rows = append(rows, Row{Agent: []int{j}})
+			*v.dst = &Range{Path: s.Path, Lines: s.Lines, Marks: marks}
 		}
 	}
-	return rows
+	return d, nil
 }
 
-func overlaps(a, b *Range) bool {
-	return a != nil && b != nil && a.Marks != nil && b.Marks != nil && a.Marks.File == b.Marks.File &&
-		a.Lines.Start <= b.Lines.End && b.Lines.Start <= a.Lines.End
+// Derive publishes only whole packages, with no provisional results on timeout or failure.
+func Derive(ctx context.Context, x Extractor, req Request, p Placer, agent []Entry) *Report {
+	run, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+	c := newCollector(agent)
+	req.Limit = MaxTreeBytes
+	req.Emit = func(pkg string, rows []Extracted) bool {
+		return c.accept(run, p, pkg, rows)
+	}
+	out, err := x.Extract(run, req)
+	err = errors.Join(err, c.err, run.Err())
+	if err == nil {
+		c.finish(out)
+		err = c.err
+	}
+	switch {
+	case errors.Is(err, context.DeadlineExceeded):
+		late := newCollector(agent)
+		for _, dir := range req.Dirs {
+			late.unchecked(NotDerived{Scope: ScopeDirectory, Subject: dir, Reason: fmt.Sprintf("derivation did not finish within %v", timeout)})
+		}
+		late.finish(Outcome{})
+		return late.report
+	case err != nil:
+		r := initial(agent)
+		r.State = StateFailed
+		r.Error = summaryText("derive Go interface changes: " + err.Error())
+		return r
+	default:
+		return c.report
+	}
 }
 
-// Disagrees reports whether the agent claims an impact and exactly one of it and the derived
-// impact is breaking (REQ-NAV-019).
-func Disagrees(agent, derived Impact) bool {
-	return agent != ImpactNone && (agent == ImpactBreaking) != (derived == ImpactBreaking)
+func newCollector(agent []Entry) collector {
+	return collector{report: initial(agent), left: MaxReportBytes - 4096 - 128*int64(len(agent))}
+}
+
+type collector struct {
+	report *Report
+	err    error
+	cutoff NotDerived
+	left   int64
+}
+
+func (c *collector) accept(ctx context.Context, p Placer, pkg string, rows []Extracted) bool {
+	if ctx.Err() != nil || c.err != nil {
+		return false
+	}
+	if pkg == "" {
+		c.err = errors.New("extractor emitted a package without an import path")
+		return false
+	}
+	r := c.report
+	if len(rows) > MaxDerived-len(r.Symbols)-len(r.Diagnostics) {
+		c.cutoff = NotDerived{Scope: ScopePackage, Subject: pkg, Reason: fmt.Sprintf("%d change limit", MaxDerived)}
+		return false
+	}
+	slices.SortStableFunc(rows, func(a, b Extracted) int { return cmp.Compare(a.Name, b.Name) })
+	staged := make([]Derived, 0, len(rows))
+	var size int64
+	for _, e := range rows {
+		if ctx.Err() != nil {
+			return false
+		}
+		e.Package = pkg
+		d, err := place(ctx, p, e)
+		if err != nil {
+			c.err = err
+			return false
+		}
+		n := rowSize(d)
+		if n > MaxRowBytes {
+			c.unchecked(NotDerived{Scope: ScopePackage, Subject: pkg, Reason: "a finding exceeds the 256 KiB page limit"})
+			return true
+		}
+		size += n
+		if size > c.left {
+			c.cutoff = NotDerived{Scope: ScopePackage, Subject: pkg, Reason: reportLimit}
+			return false
+		}
+		staged = append(staged, d)
+	}
+	c.left -= size
+	for _, d := range staged {
+		if d.Name == "" {
+			r.Diagnostics = append(r.Diagnostics, d)
+		} else {
+			r.Symbols = append(r.Symbols, d)
+		}
+	}
+	r.Compared++
+	return true
 }

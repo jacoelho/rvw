@@ -781,7 +781,7 @@ func TestEarlierCommentOnLargeFile(t *testing.T) {
 	ledger := newLedger(t, r1)
 	r1.recordRound(ledger, time.Now().UTC().Truncate(time.Second))
 
-	repo.write("a.txt", strings.Repeat("b", source.LargeBytes+1)+"\n")
+	repo.write("a.txt", strings.Repeat("b", int(source.LargeBytes+1))+"\n")
 	r2 := newFixture(t, repo, fixtureOptions{src: branchUncommitted, ledger: ledger})
 	r2.serveHandler()
 	all := r2.roundFile("i=0&scope=all")

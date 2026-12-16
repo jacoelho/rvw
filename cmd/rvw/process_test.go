@@ -1151,3 +1151,50 @@ func TestUnresolvableSource(t *testing.T) {
 		})
 	}
 }
+
+func TestSecondSignalDrainsAnalysis(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	w.write("go.mod", "module example.com/p\n\ngo 1.22\n")
+	w.write("p.go", "package p\nvar X = 1\n")
+	w.commit("base")
+	w.write("p.go", "package p\nvar X = 2\n")
+	bin, scratch := t.TempDir(), t.TempDir()
+	marker := filepath.Join(bin, "pid")
+	if err := os.WriteFile(filepath.Join(bin, "go"), []byte("#!/bin/sh\necho $$ > \"$PID_LOG\"\nexec /bin/sleep 60\n"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	p := w.start(procOptions{extra: []string{"PATH=" + fakeBin + ":" + bin + ":" + os.Getenv("PATH"), "PID_LOG=" + marker, "TMPDIR=" + scratch}}, "uncommitted")
+	p.waitURL()
+	p.session()
+	var pid int
+	p.waitFor("Go analysis to start", func() bool {
+		data, err := os.ReadFile(marker)
+		if err != nil {
+			return false
+		}
+		_, err = fmt.Sscan(string(data), &pid)
+		return err == nil && pid > 0
+	})
+	p.holdShutdown()
+	p.signal(syscall.SIGINT)
+	p.signal(syscall.SIGTERM)
+	if code := p.exitCode(); code != exitSIGINT && code != exitSIGTERM {
+		t.Fatalf("unexpected exit %d", code)
+	}
+	deadline := time.Now().Add(secondSignalLimit)
+	for {
+		paths, err := filepath.Glob(filepath.Join(scratch, "rvw-interfaces-*"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		alive := syscall.Kill(pid, 0)
+		if alive == syscall.ESRCH && len(paths) == 0 {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("cleanup after forced exit: analysis process %d: %v, scratch left: %v", pid, alive, paths)
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+}

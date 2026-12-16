@@ -200,8 +200,8 @@ type fixtureOptions struct {
 	log io.Writer
 	// checkInterval is Config.CheckInterval.
 	checkInterval time.Duration
-	// extractors is Config.Extractors.
-	extractors iface.Extractors
+	// extractor is Config.Extractor.
+	extractor iface.Extractor
 }
 
 // seedOf parses a seed document the way rvw's --seed does.
@@ -270,7 +270,7 @@ func newFixture(t *testing.T, repo *testRepo, opts fixtureOptions) *fixture {
 		Assets:  fstest.MapFS{"index.html": {Data: []byte(indexHTML)}},
 		Session: sess, Ledger: ledger, Token: token, Deliver: f.delivered.deliver,
 		Log: slog.New(slog.NewTextHandler(logOut, nil)), FinishWait: opts.finishWait, CloseGrace: opts.closeGrace,
-		Refresh: refresher(t, r, src, sess, draftDir), CheckInterval: opts.checkInterval, Extractors: opts.extractors,
+		Refresh: refresher(t, r, src, sess, draftDir), CheckInterval: opts.checkInterval, Extractor: opts.extractor,
 	})
 	return f
 }

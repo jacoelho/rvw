@@ -25,7 +25,7 @@ const draftTTL = 30 * 24 * time.Hour
 const tempDraftPrefix = ".draft-"
 
 // maxDraftBytes bounds a draft file read: the comment limits plus summary and viewed marks.
-const maxDraftBytes = 64 << 20
+const maxDraftBytes int64 = 64 << 20
 
 // DraftDir returns ~/Library/Application Support/rvw/drafts.
 func DraftDir() (string, error) {
@@ -216,7 +216,7 @@ func (s *Store) load() (draftFile, error) {
 	if err != nil {
 		return draftFile{}, fmt.Errorf("read draft: %w", err)
 	}
-	if len(data) > maxDraftBytes {
+	if int64(len(data)) > maxDraftBytes {
 		return draftFile{}, &unusableDraftError{fmt.Sprintf("it exceeds %d bytes", maxDraftBytes)}
 	}
 	var probe struct {

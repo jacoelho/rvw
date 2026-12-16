@@ -209,7 +209,7 @@ type procOptions struct {
 
 func (w *world) start(opts procOptions, args ...string) *proc {
 	w.t.Helper()
-	// A test that fails early still kills the child when its context ends.
+	// Give rvw a chance to drain its worker and remove scratch even when the test ends early.
 	cmd := exec.CommandContext(w.t.Context(), rvwBin, args...)
 	cmd.Dir = w.repo
 	cmd.Env = w.env(opts.extra...)
@@ -221,22 +221,22 @@ func (w *world) start(opts procOptions, args ...string) *proc {
 		p.stdout = &lockedBuffer{}
 		cmd.Stdout = p.stdout
 	}
-	if err := cmd.Start(); err != nil {
-		w.t.Fatal(err)
+	p.start()
+	return p
+}
+
+func (p *proc) start() {
+	p.t.Helper()
+	p.cmd.Cancel = func() error { return p.cmd.Process.Signal(os.Interrupt) }
+	p.cmd.WaitDelay = waitLimit
+	if err := p.cmd.Start(); err != nil {
+		p.t.Fatal(err)
 	}
 	go func() {
-		_ = cmd.Wait() // the exit status is read from ProcessState
+		_ = p.cmd.Wait()
 		close(p.done)
 	}()
-	w.t.Cleanup(func() {
-		select {
-		case <-p.done:
-		default:
-			_ = cmd.Process.Kill()
-			<-p.done
-		}
-	})
-	return p
+	p.t.Cleanup(func() { <-p.done })
 }
 
 // run starts rvw and waits for it to exit, for invocations that never serve.

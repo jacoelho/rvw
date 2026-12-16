@@ -22,7 +22,7 @@ type out struct {
 	err   error
 	keep  func(line int) bool // nil keeps every line
 	text  string
-	class string // the open span's class
+	class Class // the open span's class
 	lines [][]Span
 	// spans is the current chunk of span storage. The open line's spans are spans[lineStart:];
 	// earlier lines' spans are clipped sub-slices of this or earlier chunks, so a line costs no
@@ -61,19 +61,19 @@ func (o *out) stopped() bool { return o.err != nil }
 
 // tok classes text[a:e]. The part of it before the emitted end is ignored, so a scanner never
 // emits a byte twice.
-func (o *out) tok(a, e int, class string) {
+func (o *out) tok(a, e int, class Class) {
 	a = max(a, o.cur)
 	if e <= a {
 		return
 	}
 	if a > o.cur {
-		o.emit(o.cur, a, "")
+		o.emit(o.cur, a, ClassPlain)
 	}
 	o.emit(a, e, class)
 	o.cur = e
 }
 
-func (o *out) emit(a, e int, class string) {
+func (o *out) emit(a, e int, class Class) {
 	for a < e {
 		nl := strings.IndexByte(o.text[a:e], '\n')
 		if nl < 0 {
@@ -92,7 +92,7 @@ func (o *out) emit(a, e int, class string) {
 	}
 }
 
-func (o *out) piece(a, e int, class string) {
+func (o *out) piece(a, e int, class Class) {
 	if a == e || !o.keeping {
 		return
 	}
@@ -107,11 +107,11 @@ func (o *out) piece(a, e int, class string) {
 	}
 	if n == maxLineSpans-1 {
 		o.capped = true
-		if o.open && o.class == "" {
+		if o.open && o.class == ClassPlain {
 			o.end = e
 			return
 		}
-		class = ""
+		class = ClassPlain
 	}
 	o.flush()
 	o.open, o.start, o.end, o.class = true, a, e, class
@@ -144,7 +144,7 @@ func (o *out) endLine() {
 
 // finish emits the rest of the text as plain and returns the lines.
 func (o *out) finish() [][]Span {
-	o.emit(o.cur, len(o.text), "")
+	o.emit(o.cur, len(o.text), ClassPlain)
 	o.cur = len(o.text)
 	o.endLine()
 	return o.lines
