@@ -172,24 +172,24 @@ func (w *materialiser) write(root string) {
 }
 
 func (w *materialiser) remove(root string) error {
-	w.written -= w.sizes[root]
-	delete(w.writes, root)
-	delete(w.sizes, root)
 	if err := os.RemoveAll(filepath.Join(w.dir, filepath.FromSlash(root))); err != nil { //nolint:gosec // root is a validated snapshot path or an in-tree replacement checked for escapes
 		w.writes[root] = fmt.Errorf("module files could not be replaced: %w", err)
 		return w.writes[root]
 	}
+	w.written -= w.sizes[root]
+	delete(w.writes, root)
+	delete(w.sizes, root)
 	return nil
 }
 
 func (w *materialiser) copyRoot(root string) error {
-	if err, ok := w.refused[root]; ok {
-		return err
-	}
 	for existing, err := range w.writes {
 		if within(root, existing) {
 			return err
 		}
+	}
+	if err, ok := w.refused[root]; ok {
+		return err
 	}
 	var nested []string
 	for existing := range w.writes {
@@ -198,8 +198,11 @@ func (w *materialiser) copyRoot(root string) error {
 		}
 	}
 	slices.Sort(nested)
-	for _, r := range nested {
+	for i, r := range nested {
 		if err := w.remove(r); err != nil {
+			for _, gone := range nested[:i] {
+				w.writes[gone] = err
+			}
 			return err
 		}
 	}

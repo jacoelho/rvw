@@ -2,7 +2,9 @@ package interfaces_test
 
 import (
 	"bytes"
+	"context"
 	"encoding/gob"
+	"errors"
 	"fmt"
 	"strings"
 	"testing"
@@ -296,6 +298,40 @@ func TestWorkerSkipsOverBudgetModule(t *testing.T) {
 			if n.Subject != dirs[i] || !strings.Contains(n.Reason, "16 MiB") {
 				t.Fatalf("expected metadata limit for %s, got %.128s", dirs[i], n.Reason)
 			}
+		}
+	}
+}
+
+type failATree struct{ memTree }
+
+func (m failATree) Write(ctx context.Context, root, dir string, limit int64) (int64, error) {
+	if root == "a" {
+		return 0, errors.New("transient write failure")
+	}
+	return m.memTree.Write(ctx, root, dir, limit)
+}
+
+func TestRefusedParentIsReusedOnceAnOuterParentIsWritten(t *testing.T) {
+	needGo(t)
+	side := func(arg string) memTree {
+		return memTree{
+			"go.mod":     "module example.invalid/root\n\ngo 1.22\n",
+			"a/go.mod":   "module example.invalid/a\n\ngo 1.22\n",
+			"a/x/go.mod": "module example.invalid/x\n\ngo 1.22\n",
+			"a/x/x.go":   "package x\nfunc X(" + arg + ") {}\n",
+			"b/go.mod":   "module example.invalid/b\n\ngo 1.22\nrequire example.invalid/a v1.0.0\nreplace example.invalid/a => ../a\n",
+			"b/b.go":     "package b\nfunc B(" + arg + ") {}\n",
+			"c/go.mod":   "module example.invalid/c\n\ngo 1.22\nrequire example.invalid/root v1.0.0\nreplace example.invalid/root => ../\n",
+			"c/c.go":     "package c\nfunc C(" + arg + ") {}\n",
+			"d/go.mod":   "module example.invalid/d\n\ngo 1.22\nrequire example.invalid/a v1.0.0\nreplace example.invalid/a => ../a\n",
+			"d/d.go":     "package d\nfunc D(" + arg + ") {}\n",
+		}
+	}
+	old, nw := side("int"), side("string")
+	_, out := run(t, interfaces.Extractor{}, iface.MaxTreeBytes, failATree{old}, failATree{nw}, changed(old, nw))
+	for _, u := range out.Unchecked {
+		if u.Subject == "d" {
+			t.Fatalf("module d failed although a was written inside the root module copied for c: %s", u.Reason)
 		}
 	}
 }
