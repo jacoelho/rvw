@@ -24,11 +24,7 @@ import (
 func attach(ctx context.Context, msg *slog.Logger, id string) int {
 	running, err := findRunning(ctx, msg, id)
 	if err == nil {
-		err = show(ctx, running)
-	}
-	if errors.Is(err, tui.ErrNotSaved) {
-		msg.Warn(uiClosed, "err", err)
-		return exitOK
+		err = show(ctx, msg, running)
 	}
 	if err != nil {
 		return failed(ctx, msg, "cannot show a review in this terminal", err)
@@ -68,7 +64,7 @@ func findRunning(ctx context.Context, msg *slog.Logger, id string) ([]review.Run
 }
 
 // show runs the terminal UI on the controlling terminal, so that it works with stdin and stdout redirected.
-func show(ctx context.Context, running []review.Running) (err error) {
+func show(ctx context.Context, msg *slog.Logger, running []review.Running) (err error) {
 	file, err := openTTY()
 	if err != nil {
 		return fmt.Errorf("open the terminal: %w", err)
@@ -88,26 +84,33 @@ func show(ctx context.Context, running []review.Running) (err error) {
 	if running[choice].Build != buildVersion() {
 		return errors.New("this review was started by another version of rvw; finish it in the browser, or start it again with this version")
 	}
-	_, err = runTUI(ctx, file, running[choice].URL)
+	_, err = runTUI(ctx, msg, file, running[choice].URL)
 	return err
 }
 
 func terminalOf(file *os.File) tui.Terminal { return tui.Terminal{File: file, Environ: os.Environ()} }
 
-// runTUI shows the review at url on file until the terminal UI closes.
-func runTUI(ctx context.Context, file *os.File, url string) (tui.Outcome, error) {
+// runTUI shows the review at url on file until the terminal UI closes. It warns when the human quit and changes may
+// not be saved.
+func runTUI(ctx context.Context, msg *slog.Logger, file *os.File, url string) (tui.Outcome, error) {
 	client, err := reviewclient.New(url)
 	if err != nil {
 		return tui.Quit, err
 	}
 	browse := func(ctx context.Context) error {
-		if err := openURL(ctx, url); err != nil {
+		openErr := openURL(ctx, url)
+		if openErr != nil {
 			// The URL holds the session token, which must not reach the screen.
-			return errors.New(strings.ReplaceAll(err.Error(), url, "the review"))
+			return errors.New(strings.ReplaceAll(openErr.Error(), url, "the review"))
 		}
 		return nil
 	}
-	return tui.Run(ctx, tui.Config{Client: client, Copy: copyText, Browse: browse, Terminal: terminalOf(file)})
+	outcome, err := tui.Run(ctx, tui.Config{Client: client, Copy: copyText, Browse: browse, Terminal: terminalOf(file)})
+	if errors.Is(err, tui.ErrNotSaved) {
+		msg.Warn("the terminal UI was closed", "err", err)
+		return outcome, nil
+	}
+	return outcome, err
 }
 
 // copyText puts text on the clipboard.

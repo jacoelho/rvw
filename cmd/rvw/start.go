@@ -26,9 +26,6 @@ const notesKept = 1 << 20
 // restoreLimit is how long an exit at the second signal waits for the terminal UI to give the terminal back.
 const restoreLimit = 3 * time.Second
 
-// uiClosed is the message when the human closed the terminal UI.
-const uiClosed = "the terminal UI was closed"
-
 // paneLimit is how long the terminal UI may take to connect from a new pane before the browser opens.
 const paneLimit = 10 * time.Second
 
@@ -84,7 +81,6 @@ type startTerminal struct {
 	file     *os.File
 	notes    *held
 	result   *held
-	printed  func() error  // called when no result waits any more; set it before show
 	closed   chan struct{} // closed when the UI no longer uses the terminal
 	printErr error         // of result; read it after closed
 }
@@ -120,15 +116,13 @@ func isTerminal(w io.Writer) bool {
 }
 
 // show runs the terminal UI until it closes.
-func (t *startTerminal) show(ctx context.Context, url string) (tui.Outcome, error) {
+func (t *startTerminal) show(ctx context.Context, msg *slog.Logger, url string) (tui.Outcome, error) {
 	defer close(t.closed)
 	t.notes.hold()
 	t.result.hold()
-	outcome, err := runTUI(ctx, t.file, url)
+	outcome, err := runTUI(ctx, msg, t.file, url)
 	err = errors.Join(err, t.file.Close(), t.notes.release())
-	if t.printErr = t.result.release(); t.printErr == nil {
-		err = errors.Join(err, t.printed())
-	}
+	t.printErr = t.result.release()
 	return outcome, err
 }
 
@@ -161,17 +155,13 @@ func (o *opener) open(ctx, serving context.Context) {
 	switch host, inPane := pane.Detect(os.Getenv); {
 	case o.web:
 	case o.terminal != nil:
-		outcome, err := o.terminal.show(ctx, o.running.URL)
-		if errors.Is(err, tui.ErrNotSaved) {
-			msg.Warn(uiClosed, "err", err)
-			err = nil
-		}
+		outcome, err := o.terminal.show(ctx, msg, o.running.URL)
 		if serving.Err() != nil {
 			return
 		}
 		if err == nil {
 			if outcome == tui.Quit {
-				msg.Info(uiClosed + "; rvw ends in 10 seconds unless a review page is open")
+				msg.Info("the terminal UI was closed; rvw ends in 10 seconds unless a review page is open")
 			}
 			return
 		}

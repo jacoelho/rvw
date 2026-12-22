@@ -111,7 +111,7 @@ func (m *root) anchorEditor() {
 	switch {
 	case i >= 0:
 		e.aim(&m.session.Comments[i])
-	case e.version == 0 && !e.review && m.fileAt(e.path) == none:
+	case m.lostFile(e):
 		e.at = diffview.Lines{}
 		e.text.Notify("This comment cannot be saved: " + fileLeft)
 	case e.at != diffview.Lines{}:
@@ -119,6 +119,11 @@ func (m *root) anchorEditor() {
 		e.text.Notify("The review was refreshed and these lines may have changed. The comment is about the file now.")
 	}
 	e.text.Retitle(e.title())
+}
+
+// lostFile reports whether a new comment is about a file that is no longer part of the change.
+func (m *root) lostFile(e *editor) bool {
+	return e.version == 0 && !e.review && m.fileAt(e.path) == none
 }
 
 func (m *root) edit(e editor, body string) {
@@ -168,14 +173,13 @@ func (m *root) save() tea.Cmd {
 		m.closeEditor()
 		return nil
 	}
-	file := m.fileAt(e.path)
-	if file == none && e.version == 0 && !e.review {
+	if m.lostFile(e) {
 		e.text.Notify("Not saved: " + fileLeft)
 		return nil
 	}
 	at := reviewapi.Placement{Kind: reviewapi.TargetReview}
 	if !e.review {
-		at = placement(file, e.at)
+		at = placement(m.fileAt(e.path), e.at)
 	}
 	g, id, version := m.generation, e.id, e.version
 	cmd, ok := m.writes.add(func(ctx context.Context) reply {

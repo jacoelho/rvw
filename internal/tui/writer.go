@@ -1,7 +1,6 @@
 package tui
 
 import (
-	"cmp"
 	"context"
 	"fmt"
 	"sync"
@@ -59,12 +58,10 @@ func (w *writer) next() tea.Cmd {
 // the changes that failed.
 func (w *writer) finish(limit time.Duration, cancel context.CancelFunc) error {
 	defer time.AfterFunc(limit, cancel).Stop()
-	failed := 0
-	var first error
+	var failed []error
 	count := func(r reply) {
 		if err := r.lost(); err != nil {
-			failed++
-			first = cmp.Or(first, err)
+			failed = append(failed, err)
 		}
 	}
 	if w.running != nil {
@@ -73,10 +70,10 @@ func (w *writer) finish(limit time.Duration, cancel context.CancelFunc) error {
 	for _, send := range w.queue {
 		count(send(w.ctx))
 	}
-	if failed == 0 {
+	if len(failed) == 0 {
 		return nil
 	}
-	return fmt.Errorf("%d of the last changes failed: %w", failed, first)
+	return fmt.Errorf("%d of the last changes failed: %w", len(failed), failed[0])
 }
 
 func (m commentSaved) lost() error    { return m.err }

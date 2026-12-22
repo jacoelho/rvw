@@ -114,10 +114,8 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 				if o == server.DeliveryFailed {
 					cause = "a second signal ended the session before the review result was delivered"
 				}
-				if l.terminal != nil {
-					if err := l.terminal.waitClosed(); err != nil && o == server.Finished {
-						o, cause = server.DeliveryFailed, notPrinted(err)
-					}
+				if printErr := l.settlePrint(msg); printErr != nil && o == server.Finished {
+					o, cause = server.DeliveryFailed, printErr.Error()
 				}
 				if c := l.report(msg, o, cause); c != exitInterrupted {
 					code = c
@@ -148,8 +146,6 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	return code
 }
 
-func notPrinted(err error) string { return "print the review: " + err.Error() }
-
 func signalCode(sig os.Signal) int {
 	if sig == syscall.SIGTERM {
 		return exitSIGTERM
@@ -168,6 +164,20 @@ type live struct {
 	terminal *startTerminal  // nil unless a person started rvw in one
 	once     sync.Once
 	code     int
+}
+
+// settlePrint waits until the terminal has what waited for its UI to close. Only then may the draft of a delivered
+// review go. Call it once serving has ended or the session was abandoned.
+func (l *live) settlePrint(msg *slog.Logger) error {
+	if l.terminal != nil {
+		if err := l.terminal.waitClosed(); err != nil {
+			return fmt.Errorf("print the review: %w", err)
+		}
+	}
+	if err := l.sess.ReleaseDraft(); err != nil {
+		msg.Warn("delete the delivered draft", "err", err)
+	}
+	return nil
 }
 
 func (l *live) report(msg *slog.Logger, o server.Outcome, cause string) int {
@@ -326,7 +336,6 @@ func session(ctx context.Context, msg *slog.Logger, notes *held, cmd command, st
 	if !cmd.web {
 		if t, ok := findStartTerminal(notes, stdout); ok {
 			terminal = t
-			terminal.printed = sess.ReleaseDraft
 			if isTerminal(stdout) {
 				stdout = t.result
 				sess.HoldDraft()
@@ -356,8 +365,8 @@ func session(ctx context.Context, msg *slog.Logger, notes *held, cmd command, st
 	if err != nil {
 		msg.Error("serve the review", "err", err)
 	}
-	if terminal != nil && terminal.printErr != nil {
-		return l.report(msg, server.DeliveryFailed, notPrinted(terminal.printErr))
+	if printErr := l.settlePrint(msg); printErr != nil {
+		return l.report(msg, server.DeliveryFailed, printErr.Error())
 	}
 	if outcome == server.Finished && ledgerStore != nil {
 		// The result is already delivered: a ledger failure costs the next round its history,

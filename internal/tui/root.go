@@ -300,7 +300,7 @@ func (m *root) showReview(msg reviewLoaded) tea.Cmd {
 	m.session = msg.session
 	m.generation = m.client.At(msg.session.Generation)
 	m.countsNext, m.countsDone, m.wanted, m.draft = 0, false, none, 0
-	m.shown, m.placeholder = none, loadingText
+	m.showNoFile(loadingText)
 	m.outdated, m.movedClosed, m.scope = false, false, reviewapi.ScopeSince
 	m.whitespace, m.whitespaceDone = nil, false
 	for _, r := range []*read{&m.fileRead, &m.contextRead, &m.rowsRead, &m.searchRead, &m.pageRead, &m.quoteRead} {
@@ -316,11 +316,10 @@ func (m *root) showReview(msg reviewLoaded) tea.Cmd {
 	m.all = msg.arrangement.Rows
 	m.tree.SetRows(m.all)
 	m.anchorEditor()
-	at := m.fileAt(was)
 	if m.editor != nil && m.fileAt(m.editor.path) != none {
-		at = m.fileAt(m.editor.path)
+		was = m.editor.path
 	}
-	if at != none {
+	if at := m.fileAt(was); at != none {
 		m.tree.Select(at)
 	}
 	m.arrangement = msg.arrangement.Version
@@ -358,7 +357,7 @@ func (m *root) keepDialog() tea.Cmd {
 		m.search = palette.New(m.session.Files, m.wanted, m.session.Search)
 		m.search.Update(tea.PasteMsg{Content: text})
 		return m.find()
-	case dialogNodeFiles, dialogSymbols, dialogMoved:
+	case dialogNodeFiles, dialogMoved:
 		m.dialog = dialogNone
 	default:
 	}
@@ -728,7 +727,7 @@ func (m *root) move(n int) tea.Cmd {
 		m.symbols.row = rows.Clamp(m.symbols.row+n, len(m.file.Symbols.Entries))
 	case dialogNodeFiles:
 		m.diagrams.at = rows.Clamp(m.diagrams.at+n, len(m.diagrams.files))
-	default:
+	case dialogNone:
 		switch r := m.region(); {
 		case r == region(&m.diff) && m.diff.Selecting():
 			m.diff.Extend(n)
@@ -738,6 +737,7 @@ func (m *root) move(n int) tea.Cmd {
 		default:
 			r.Move(n)
 		}
+	default:
 	}
 	return nil
 }
