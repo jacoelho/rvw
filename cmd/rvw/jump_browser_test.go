@@ -47,9 +47,6 @@ func TestInFileJumpWhileCommentContextLoadsStillFoldsSidebar(t *testing.T) {
 	pg.frames()
 	pg.eval(`window.rvwContextHold = null; window.rvwContextRelease()`, nil)
 	pg.waitTrue("the gap comment shown", `document.querySelector(".d-comment") !== null`)
-	pg.frames()
-	if pg.bool(open) {
-		pg.fatalf("b.txt is shown but the sidebar stayed open after an in-file jump")
-	}
+	pg.waitTrue("the sidebar folded after the in-file jump", "!"+open)
 	pg.noPageErrors()
 }
