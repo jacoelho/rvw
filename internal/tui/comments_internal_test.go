@@ -201,3 +201,26 @@ func TestEditedCommentFollowsARefresh(t *testing.T) {
 	loadShown(m, diffOf("line"))
 	has(t, m, "after the refresh", "Edit comment  new 7", "first!")
 }
+
+func TestNewCommentSaysThatItsFileLeft(t *testing.T) {
+	t.Parallel()
+	m := reading(t, "a.go")
+	press(m, 'c', 'h', 'i')
+	m.Update(review(2, "b.go"))
+	loadShown(m, diffOf("other code"))
+	has(t, m, "after the refresh", "hi", "no longer part of the change")
+}
+
+func TestEditedCommentStaysOverItsFileAfterARefresh(t *testing.T) {
+	t.Parallel()
+	m := reading(t, "a.go", "b.go")
+	m.Update(draftWith(1, onFile("a", 0, 3, "first")))
+	press(m, ']', tea.KeyEnter, '!')
+	next, moved := review(2, "b.go", "renamed.go"), onFile("a", 1, 1, "first")
+	moved.Target.Path = "renamed.go"
+	next.session.Comments = []reviewapi.Comment{moved}
+	m.Update(next)
+	if m.wanted != 1 {
+		t.Errorf("the editor of the comment on renamed.go is over file %d, want 1", m.wanted)
+	}
+}

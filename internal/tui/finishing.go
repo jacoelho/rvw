@@ -160,7 +160,7 @@ func (m *root) settle(to goal) tea.Cmd {
 	}
 	g, copyText := m.generation, m.copyText
 	note := map[goal]string{goalClose: "Saving…", goalCopy: "Copying…", goalCopyAndSend: "Sending…", goalSend: "Sending…"}[to]
-	cmd, ok := m.request(note, func(ctx context.Context) tea.Msg {
+	cmd, ok := m.request(note, func(ctx context.Context) reply {
 		out := finishDone{goal: to}
 		if changed {
 			if err := g.SetSummary(ctx, summary); err != nil {
@@ -196,7 +196,7 @@ func (m *root) settle(to goal) tea.Cmd {
 
 // request queues what the human asked for on the Finish screen, which shows note until the reply. It returns false
 // when too many changes wait.
-func (m *root) request(note string, change func(context.Context) tea.Msg) (tea.Cmd, bool) {
+func (m *root) request(note string, change func(context.Context) reply) (tea.Cmd, bool) {
 	cmd, ok := m.writes.add(change)
 	if !ok {
 		m.finish.note = tooBusy
@@ -256,7 +256,7 @@ func (m *root) endedTitle() string {
 }
 
 func (m *root) discard() tea.Cmd {
-	cmd, _ := m.request("Discarding…", func(ctx context.Context) tea.Msg { return discarded{m.client.Cancel(ctx)} })
+	cmd, _ := m.request("Discarding…", func(ctx context.Context) reply { return discarded{m.client.Cancel(ctx)} })
 	return cmd
 }
 
@@ -279,7 +279,7 @@ func (m *root) deleteAll() tea.Cmd {
 	for i, c := range m.deletingAll {
 		list[i] = reviewapi.CommentVersion{ID: c.ID, Version: c.Version}
 	}
-	cmd, _ := m.request("Deleting…", func(ctx context.Context) tea.Msg { return allDeleted{g.DeleteComments(ctx, list)} })
+	cmd, _ := m.request("Deleting…", func(ctx context.Context) reply { return allDeleted{g.DeleteComments(ctx, list)} })
 	return cmd
 }
 

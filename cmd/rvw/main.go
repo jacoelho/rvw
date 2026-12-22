@@ -114,11 +114,13 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 				if o == server.DeliveryFailed {
 					cause = "a second signal ended the session before the review result was delivered"
 				}
+				if l.terminal != nil {
+					if err := l.terminal.waitClosed(); err != nil && o == server.Finished {
+						o, cause = server.DeliveryFailed, notPrinted(err)
+					}
+				}
 				if c := l.report(msg, o, cause); c != exitInterrupted {
 					code = c
-				}
-				if l.terminal != nil {
-					l.terminal.waitClosed()
 				}
 			}
 			os.Exit(code)
@@ -145,6 +147,8 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	}
 	return code
 }
+
+func notPrinted(err error) string { return "print the review: " + err.Error() }
 
 func signalCode(sig os.Signal) int {
 	if sig == syscall.SIGTERM {
@@ -322,8 +326,10 @@ func session(ctx context.Context, msg *slog.Logger, notes *held, cmd command, st
 	if !cmd.web {
 		if t, ok := findStartTerminal(notes, stdout); ok {
 			terminal = t
+			terminal.printed = sess.ReleaseDraft
 			if isTerminal(stdout) {
 				stdout = t.result
+				sess.HoldDraft()
 			}
 		}
 	}
@@ -351,7 +357,7 @@ func session(ctx context.Context, msg *slog.Logger, notes *held, cmd command, st
 		msg.Error("serve the review", "err", err)
 	}
 	if terminal != nil && terminal.printErr != nil {
-		return l.report(msg, server.DeliveryFailed, "print the review: "+terminal.printErr.Error())
+		return l.report(msg, server.DeliveryFailed, notPrinted(terminal.printErr))
 	}
 	if outcome == server.Finished && ledgerStore != nil {
 		// The result is already delivered: a ledger failure costs the next round its history,

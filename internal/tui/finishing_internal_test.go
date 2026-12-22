@@ -338,3 +338,13 @@ func TestFinishWithASummaryThatTheTerminalCannotEdit(t *testing.T) {
 		}
 	}
 }
+
+func TestFinishListsEarlierCommentsAfterARefresh(t *testing.T) {
+	t.Parallel()
+	m, _ := finishingReview(t, deliver(t, reviewapi.Delivery{}))
+	send(m, ctrl('s'))
+	next := review(2, "a.go")
+	next.session.Earlier = []reviewapi.EarlierComment{{Body: "about a file that left", Target: reviewapi.Target{Path: "b.go", Kind: reviewapi.TargetFile}}}
+	m.Update(next)
+	has(t, m, "after the refresh", "about a file that left")
+}

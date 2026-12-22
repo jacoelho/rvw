@@ -47,22 +47,30 @@ const (
 // saveLimit is how long Run waits for the changes that the server has not confirmed when the user quits.
 const saveLimit = 2 * time.Second
 
+// ErrNotSaved reports that the user quit and changes may not have reached the review.
+var ErrNotSaved = errors.New("the last changes may not be saved")
+
 // Run shows the review until the user quits or the review ends. It restores Terminal before it returns.
-// Its error is ctx's when ctx ended first.
+// Its error is ctx's when ctx ended first, and ErrNotSaved when the user quit and the server did not confirm the
+// changes in time.
 func Run(ctx context.Context, c Config) (Outcome, error) {
 	reads, cancel := context.WithCancel(ctx)
 	defer cancel()
 	m := newRoot(reads, c.Client)
 	m.copyText, m.browse = c.Copy, c.Browse
 	err := runProgram(ctx, c.Terminal, m)
-	m.writes.finish(saveLimit, cancel)
-	if err != nil {
-		return Quit, err
-	}
-	if errors.Is(m.failure, reviewclient.ErrEnded) {
+	lost := m.writes.finish(saveLimit, cancel)
+	switch {
+	case err != nil:
+		return Quit, errors.Join(err, lost)
+	case errors.Is(m.failure, reviewclient.ErrEnded):
 		return Ended, nil
+	case m.failure != nil:
+		return Quit, errors.Join(m.failure, lost)
+	case lost != nil:
+		return Quit, fmt.Errorf("%w: %w", ErrNotSaved, lost)
 	}
-	return Quit, m.failure
+	return Quit, nil
 }
 
 func runProgram(ctx context.Context, t Terminal, m tea.Model) error {

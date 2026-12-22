@@ -210,3 +210,19 @@ func TestSearchForALineOfTheShownFileAfterARefresh(t *testing.T) {
 		t.Errorf("after :1 the cursor is on line %d, dialog %d", at.Start, m.dialog)
 	}
 }
+
+func TestSymbolsCloseWhileTheirFileLoadsAgain(t *testing.T) {
+	t.Parallel()
+	m := started(t, 120, 24, "a.go", "b.go")
+	d := gapDiff()
+	d.Symbols = &reviewapi.Symbols{Entries: []reviewapi.Symbol{{Name: "Gone", Old: &reviewapi.SymbolSite{Header: [2]int{1, 1}, First: 1}, Body: true}}}
+	loadShown(m, d)
+	press(m, tea.KeyTab, 'S')
+	has(t, m, "the symbols", symbolsTitle)
+	reload := draftWith(1)
+	reload.draft.HideWhitespace = true
+	m.Update(reload)
+	m.Update(loadingShown{request: m.fileRead.number})
+	lacks(t, m, "while the file loads", symbolsTitle)
+	press(m, tea.KeyEnter)
+}

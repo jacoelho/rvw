@@ -132,3 +132,15 @@ func TestClickOnAViewLeavesTheFilter(t *testing.T) {
 		t.Errorf("after the click the view is %d, mode %d", m.view, m.mode())
 	}
 }
+
+func TestWheelUnderAQuestionKeepsTheFile(t *testing.T) {
+	t.Parallel()
+	m := started(t, 120, 24, "a.go", "b.go")
+	loadShown(m, diffOf("first"))
+	press(m, 'q')
+	m.Update(tea.MouseWheelMsg{X: 2, Y: 5, Button: tea.MouseWheelDown})
+	press(m, 'n')
+	if m.wanted != 0 || m.shown != 0 {
+		t.Errorf("after the wheel over the question file %d is wanted and %d shown, want 0 and 0", m.wanted, m.shown)
+	}
+}

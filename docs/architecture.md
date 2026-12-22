@@ -163,7 +163,9 @@ Inside a boundary, values are trusted; there is no re-validation.
   overwritten. At start, drafts unused for 30 days, and moved-aside drafts and temporary draft files older than
   30 days, are deleted.
 - **Session end.** Exactly one outcome: finished, delivery failed, cancelled, interrupted, page closed or failed. Once finishing
-  starts, mutations are refused. Of the outcomes, only a delivered result or a cancel deletes the draft. The finish
+  starts, mutations are refused. Of the outcomes, only a delivered result or a cancel deletes the draft. A result that
+  waits for the terminal is printed first: `Session.HoldDraft` keeps the draft and `ReleaseDraft` deletes it after
+  the print. The finish
   request is detached from request cancellation, so a closing browser cannot abort delivery. Three owners:
   - `review.Session` owns the phase changes and the draft's fate. `Finish` returns a typed result: delivered (with a
     failed draft delete only as a warning), a `*DeliveryError` (ended, draft kept), `ErrEnded`, or a build error that
@@ -452,7 +454,8 @@ Designed for at least 1,000 changed files of 10,000 lines each and up to 4,096 c
   the one before it, and a late reply is dropped. The client asks the server to check for a newer change only after the
   line counts are complete, because that check delays them.
 - **Writes.** Changes of the draft, and reads of it, run one at a time and in order, from a queue of at most 64. So a
-  reply never shows an older draft than the reply before it. After the human quits, the queue has 2 s to finish.
+  reply never shows an older draft than the reply before it. After the human quits, the queue has 2 s to finish. `Run` then
+  returns `ErrNotSaved` when a change failed, and rvw says so on stderr.
 - **Launch.** `cmd/rvw` chooses where the review opens: its own controlling terminal when it runs in the foreground
   there, else a new pane through `internal/pane` when Rex or herdr is around it, else the browser. The pane runs
   `rvw attach <id>`; the id grants nothing, and the token stays in the lock file. When no client holds a presence

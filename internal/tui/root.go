@@ -3,6 +3,7 @@ package tui
 import (
 	"context"
 	"errors"
+	"slices"
 	"time"
 
 	tea "charm.land/bubbletea/v2"
@@ -186,7 +187,7 @@ func (m *root) update(msg tea.Msg) tea.Cmd {
 		return m.showFile(msg)
 	case loadingShown:
 		if m.fileRead.waiting && msg.request == m.fileRead.number {
-			m.shown, m.placeholder = none, loadingText
+			m.showNoFile(loadingText)
 		}
 	case contextLoaded:
 		return m.contextLoaded(msg)
@@ -314,18 +315,22 @@ func (m *root) showReview(msg reviewLoaded) tea.Cmd {
 	m.setRounds()
 	m.all = msg.arrangement.Rows
 	m.tree.SetRows(m.all)
-	for i, f := range msg.session.Files {
-		if was != "" && f.Path() == was {
-			m.tree.Select(i)
-			break
-		}
+	m.anchorEditor()
+	at := m.fileAt(was)
+	if m.editor != nil && m.fileAt(m.editor.path) != none {
+		at = m.fileAt(m.editor.path)
+	}
+	if at != none {
+		m.tree.Select(at)
 	}
 	m.arrangement = msg.arrangement.Version
 	m.setDiagrams()
 	if m.view == viewInterface && m.has()&hasInterface == 0 {
 		m.view = viewFiles
 	}
-	m.anchorEditor()
+	if m.finish != nil {
+		m.finish.view.SetEarlier(m.withoutFile())
+	}
 	var next []tea.Cmd
 	if m.filter != "" {
 		next = append(next, m.loadRows())
@@ -337,6 +342,11 @@ func (m *root) showReview(msg reviewLoaded) tea.Cmd {
 		next = append(next, m.loadStatus())
 	}
 	return tea.Batch(append(next, m.follow(), m.keepDialog())...)
+}
+
+// fileAt returns the file with a path, or none.
+func (m *root) fileAt(path string) int {
+	return slices.IndexFunc(m.session.Files, func(f reviewapi.File) bool { return f.Path() == path })
 }
 
 // keepDialog closes the windows about the files of the snapshot before, except the search, which starts again
@@ -364,13 +374,21 @@ func (m *root) follow() tea.Cmd {
 	return m.loadFile(file)
 }
 
+// showNoFile puts a text where the file was, and closes the window about the file.
+func (m *root) showNoFile(text string) {
+	m.shown, m.placeholder = none, text
+	if m.dialog == dialogSymbols {
+		m.dialog = dialogNone
+	}
+}
+
 func (m *root) showFile(msg fileLoaded) tea.Cmd {
 	if !m.fileRead.ends(msg.request) {
 		return nil
 	}
 	m.dragging = false
 	if msg.err != nil {
-		m.shown, m.placeholder = none, "This file could not be loaded: "+msg.err.Error()
+		m.showNoFile("This file could not be loaded: " + msg.err.Error())
 		return m.readFailed(msg.err)
 	}
 	m.shown, m.file = m.wanted, msg.diff

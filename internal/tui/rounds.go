@@ -45,7 +45,7 @@ type (
 )
 
 // send queues a change, and says so when too many wait.
-func (m *root) send(change func(context.Context) tea.Msg) tea.Cmd {
+func (m *root) send(change func(context.Context) reply) tea.Cmd {
 	cmd, ok := m.writes.add(change)
 	if !ok {
 		m.flash = tooBusy
@@ -64,7 +64,7 @@ func (m *root) toggleViewed() tea.Cmd {
 	}
 	msg.viewed = slices.ContainsFunc(msg.files, func(i int) bool { return !m.facts.Viewed[i] })
 	g := m.generation
-	return m.send(func(ctx context.Context) tea.Msg {
+	return m.send(func(ctx context.Context) reply {
 		msg.err = g.SetViewed(ctx, msg.files, msg.viewed)
 		return msg
 	})
@@ -97,7 +97,7 @@ func (m *root) viewedSaved(msg viewedSaved) tea.Cmd {
 func (m *root) refresh() tea.Cmd {
 	g := m.generation
 	m.flash = "Refreshing…"
-	return m.send(func(ctx context.Context) tea.Msg {
+	return m.send(func(ctx context.Context) reply {
 		reply, err := g.Refresh(ctx)
 		return refreshed{err: err, reply: reply}
 	})
@@ -120,7 +120,7 @@ func (m *root) refreshed(msg refreshed) tea.Cmd {
 func (m *root) toggleWhitespace() tea.Cmd {
 	msg := whitespaceSaved{generation: m.generation.ID(), hide: !m.session.HideWhitespace}
 	g := m.generation
-	return m.send(func(ctx context.Context) tea.Msg {
+	return m.send(func(ctx context.Context) reply {
 		msg.err = g.SetHideWhitespace(ctx, msg.hide)
 		return msg
 	})
@@ -394,7 +394,7 @@ func (m *root) copyEarlier() tea.Cmd {
 		return nil
 	}
 	g, id := m.generation, "t-"+rand.Text()
-	return m.send(func(ctx context.Context) tea.Msg {
+	return m.send(func(ctx context.Context) reply {
 		c, err := g.CopyEarlier(ctx, earlier, id)
 		return earlierCopied{err: err, comment: c, generation: g.ID()}
 	})

@@ -3,8 +3,11 @@
 package main
 
 import (
+	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
+	"time"
 
 	"github.com/jacoelho/rvw/acceptance/support"
 )
@@ -102,6 +105,59 @@ func TestAttachToAnUnknownReviewNamesIt(t *testing.T) {
 	}
 	if !terminal.Screen().Contains("NOSUCHID") {
 		t.Errorf("the terminal does not name the ID:\n%s", terminal.Screen())
+	}
+}
+
+func TestAttachWarnsWhenAChangeMayNotBeSaved(t *testing.T) {
+	t.Parallel()
+	w := terminalWorld(t)
+	server := w.Start(rvwBin, "last", "--web")
+	terminal := w.StartTerminal(support.TerminalOptions{}, rvwBin, "attach")
+	terminal.WaitFor("the diff", func(s support.Screen) bool { return s.Contains("tea") })
+	server.Signal(syscall.SIGSTOP)
+	terminal.Send("vq")
+	terminal.WaitFor("a question", func(s support.Screen) bool { return s.Contains("Quit") })
+	terminal.Send("y")
+	if code := terminal.WaitExit(); code != exitOK {
+		t.Errorf("exit %d, want %d", code, exitOK)
+	}
+	if screen := terminal.Screen(); !screen.Contains("may not be saved") || strings.Contains(screen.String(), server.Token) {
+		t.Errorf("want a warning about the change, without the session token:\n%s", screen)
+	}
+}
+
+func TestDraftIsKeptUntilTheReviewIsPrinted(t *testing.T) {
+	t.Parallel()
+	w := terminalWorld(t)
+	drafts := func() []string {
+		names, err := filepath.Glob(filepath.Join(w.Home, "Library/Application Support/rvw/drafts/*.json"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return names
+	}
+	terminal := w.StartTerminal(support.TerminalOptions{}, rvwBin, "last")
+	terminal.WaitFor("the diff", func(s support.Screen) bool { return s.Contains("tea") })
+	terminal.Send(support.KeyTab + "C")
+	terminal.WaitFor("the editor", func(s support.Screen) bool { return s.Contains("New comment") })
+	terminal.Send("precious" + support.KeyCtrlS)
+	terminal.WaitFor("the saved comment", func(s support.Screen) bool { return s.Contains("1 comment") })
+	terminal.Send(support.KeyCtrlS)
+	terminal.WaitFor("the Finish screen", func(s support.Screen) bool { return s.Contains("Finish review") })
+	if len(drafts()) != 1 {
+		t.Fatalf("drafts before the review is sent: %q, want one", drafts())
+	}
+	terminal.Send(support.KeyCtrlS)
+	for terminal.Running() && len(drafts()) == 1 {
+		time.Sleep(time.Millisecond)
+	}
+	terminal.Kill()
+	terminal.WaitExit()
+	if len(drafts()) != 0 {
+		t.Errorf("a sent review leaves the draft %q", drafts())
+	}
+	if _, printed, _ := strings.Cut(terminal.Raw(), "\x1b[?1049l"); !strings.Contains(printed, "precious") {
+		t.Error("the draft is gone and the review was not printed")
 	}
 }
 

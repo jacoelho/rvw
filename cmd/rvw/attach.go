@@ -26,6 +26,10 @@ func attach(ctx context.Context, msg *slog.Logger, id string) int {
 	if err == nil {
 		err = show(ctx, running)
 	}
+	if errors.Is(err, tui.ErrNotSaved) {
+		msg.Warn(uiClosed, "err", err)
+		return exitOK
+	}
 	if err != nil {
 		return failed(ctx, msg, "cannot show a review in this terminal", err)
 	}

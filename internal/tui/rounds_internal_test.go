@@ -249,10 +249,10 @@ func TestViewedOnAHeadingIsForAllItsFiles(t *testing.T) {
 		viewed bool
 	}{{"2/2 viewed", true}, {"0/2 viewed", false}} {
 		press(m, 'v')
-		reply, ok := m.writes.running().(written)
-		saved, isViewed := reply.msg.(viewedSaved)
-		if !ok || !isViewed || saved.viewed != want.viewed || !slices.Equal(saved.files, []int{0, 1}) {
-			t.Fatalf("v on the heading sends %+v, want both files with viewed %v", reply.msg, want.viewed)
+		reply := m.writes.running()
+		saved, ok := reply.(viewedSaved)
+		if !ok || saved.viewed != want.viewed || !slices.Equal(saved.files, []int{0, 1}) {
+			t.Fatalf("v on the heading sends %+v, want both files with viewed %v", reply, want.viewed)
 		}
 		saved.err = nil
 		m.Update(written{saved})

@@ -26,6 +26,9 @@ const notesKept = 1 << 20
 // restoreLimit is how long an exit at the second signal waits for the terminal UI to give the terminal back.
 const restoreLimit = 3 * time.Second
 
+// uiClosed is the message when the human closed the terminal UI.
+const uiClosed = "the terminal UI was closed"
+
 // paneLimit is how long the terminal UI may take to connect from a new pane before the browser opens.
 const paneLimit = 10 * time.Second
 
@@ -81,6 +84,7 @@ type startTerminal struct {
 	file     *os.File
 	notes    *held
 	result   *held
+	printed  func() error  // called when no result waits any more; set it before show
 	closed   chan struct{} // closed when the UI no longer uses the terminal
 	printErr error         // of result; read it after closed
 }
@@ -122,15 +126,20 @@ func (t *startTerminal) show(ctx context.Context, url string) (tui.Outcome, erro
 	t.result.hold()
 	outcome, err := runTUI(ctx, t.file, url)
 	err = errors.Join(err, t.file.Close(), t.notes.release())
-	t.printErr = t.result.release()
+	if t.printErr = t.result.release(); t.printErr == nil {
+		err = errors.Join(err, t.printed())
+	}
 	return outcome, err
 }
 
-// waitClosed waits a limited time for the UI to give the terminal back.
-func (t *startTerminal) waitClosed() {
+// waitClosed waits a limited time for the UI to give the terminal back. Its error says why a result that waited for
+// that is not printed.
+func (t *startTerminal) waitClosed() error {
 	select {
 	case <-t.closed:
+		return t.printErr
 	case <-time.After(restoreLimit):
+		return errors.New("the terminal UI did not close")
 	}
 }
 
@@ -153,12 +162,16 @@ func (o *opener) open(ctx, serving context.Context) {
 	case o.web:
 	case o.terminal != nil:
 		outcome, err := o.terminal.show(ctx, o.running.URL)
+		if errors.Is(err, tui.ErrNotSaved) {
+			msg.Warn(uiClosed, "err", err)
+			err = nil
+		}
 		if serving.Err() != nil {
 			return
 		}
 		if err == nil {
 			if outcome == tui.Quit {
-				msg.Info("the terminal UI was closed; rvw ends in 10 seconds unless a review page is open")
+				msg.Info(uiClosed + "; rvw ends in 10 seconds unless a review page is open")
 			}
 			return
 		}

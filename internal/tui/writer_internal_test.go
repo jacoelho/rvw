@@ -2,22 +2,21 @@ package tui
 
 import (
 	"context"
+	"errors"
 	"slices"
 	"testing"
 	"testing/synctest"
 	"time"
-
-	tea "charm.land/bubbletea/v2"
 )
 
 func TestWritesRunOneAtATimeInOrder(t *testing.T) {
 	t.Parallel()
 	var got []int
 	w := writer{ctx: t.Context()}
-	send := func(n int) func(context.Context) tea.Msg {
-		return func(context.Context) tea.Msg {
+	send := func(n int) func(context.Context) reply {
+		return func(context.Context) reply {
 			got = append(got, n)
-			return n
+			return draftLoaded{}
 		}
 	}
 	first, _ := w.add(send(1))
@@ -37,7 +36,7 @@ func TestWritesRunOneAtATimeInOrder(t *testing.T) {
 func TestTooManyWritesAreRefused(t *testing.T) {
 	t.Parallel()
 	w := writer{ctx: t.Context()}
-	send := func(context.Context) tea.Msg { return nil }
+	send := func(context.Context) reply { return draftLoaded{} }
 	w.add(send)
 	for range maxWrites {
 		if _, ok := w.add(send); !ok {
@@ -54,10 +53,10 @@ func TestFinishRunsEachPendingWriteOnce(t *testing.T) {
 	for _, begun := range []bool{false, true} {
 		ran := [2]int{}
 		w := writer{ctx: t.Context()}
-		send := func(i int) func(context.Context) tea.Msg {
-			return func(context.Context) tea.Msg {
+		send := func(i int) func(context.Context) reply {
+			return func(context.Context) reply {
 				ran[i]++
-				return nil
+				return draftLoaded{}
 			}
 		}
 		cmd, _ := w.add(send(0))
@@ -65,7 +64,9 @@ func TestFinishRunsEachPendingWriteOnce(t *testing.T) {
 		if begun {
 			cmd()
 		}
-		w.finish(time.Minute, func() {})
+		if err := w.finish(time.Minute, func() {}); err != nil {
+			t.Errorf("begun %v: finish = %v", begun, err)
+		}
 		if want := [2]int{1, 1}; ran != want {
 			t.Errorf("begun %v: writes ran %v times, want %v", begun, ran, want)
 		}
@@ -77,12 +78,14 @@ func TestFinishGivesUpAtItsLimit(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		ctx, cancel := context.WithCancel(t.Context())
 		w := writer{ctx: ctx}
-		w.add(func(ctx context.Context) tea.Msg {
+		w.add(func(ctx context.Context) reply {
 			<-ctx.Done()
-			return nil
+			return allDeleted{ctx.Err()}
 		})
 		began := time.Now()
-		w.finish(saveLimit, cancel)
+		if err := w.finish(saveLimit, cancel); !errors.Is(err, context.Canceled) {
+			t.Errorf("finish = %v, want the error of the change that failed", err)
+		}
 		if took := time.Since(began); took != saveLimit {
 			t.Errorf("finish took %v with a server that does not answer, want %v", took, saveLimit)
 		}

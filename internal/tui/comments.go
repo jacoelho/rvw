@@ -46,8 +46,9 @@ type editor struct {
 }
 
 const (
-	noLine  = "No line of code here to comment on. C comments on the file."
-	tooBusy = "Not done: rvw is still saving the changes before it."
+	noLine   = "No line of code here to comment on. C comments on the file."
+	fileLeft = "this file is no longer part of the change."
+	tooBusy  = "Not done: rvw is still saving the changes before it."
 )
 
 // addComment opens an editor for a comment on the selected lines or the line at the cursor.
@@ -110,6 +111,9 @@ func (m *root) anchorEditor() {
 	switch {
 	case i >= 0:
 		e.aim(&m.session.Comments[i])
+	case e.version == 0 && !e.review && m.fileAt(e.path) == none:
+		e.at = diffview.Lines{}
+		e.text.Notify("This comment cannot be saved: " + fileLeft)
 	case e.at != diffview.Lines{}:
 		e.at = diffview.Lines{}
 		e.text.Notify("The review was refreshed and these lines may have changed. The comment is about the file now.")
@@ -164,9 +168,9 @@ func (m *root) save() tea.Cmd {
 		m.closeEditor()
 		return nil
 	}
-	file := slices.IndexFunc(m.session.Files, func(f reviewapi.File) bool { return f.Path() == e.path })
-	if file < 0 && e.version == 0 && !e.review {
-		e.text.Notify("Not saved: this file is no longer part of the change.")
+	file := m.fileAt(e.path)
+	if file == none && e.version == 0 && !e.review {
+		e.text.Notify("Not saved: " + fileLeft)
 		return nil
 	}
 	at := reviewapi.Placement{Kind: reviewapi.TargetReview}
@@ -174,7 +178,7 @@ func (m *root) save() tea.Cmd {
 		at = placement(file, e.at)
 	}
 	g, id, version := m.generation, e.id, e.version
-	cmd, ok := m.writes.add(func(ctx context.Context) tea.Msg {
+	cmd, ok := m.writes.add(func(ctx context.Context) reply {
 		out := commentSaved{generation: g.ID()}
 		if version == 0 {
 			out.comment, out.err = g.CreateComment(ctx, id, at, body)
@@ -253,7 +257,7 @@ func (m *root) askDelete() {
 
 func (m *root) deleteComment() tea.Cmd {
 	g, id, version := m.generation, m.deleting.ID, m.deleting.Version
-	return m.send(func(ctx context.Context) tea.Msg {
+	return m.send(func(ctx context.Context) reply {
 		return commentDeleted{id: id, err: g.DeleteComment(ctx, id, version)}
 	})
 }
@@ -275,7 +279,7 @@ func (m *root) commentDeleted(msg commentDeleted) tea.Cmd {
 // readDraft loads the draft after the writes that are queued. When too many are, the next status asks again.
 func (m *root) readDraft() tea.Cmd {
 	g := m.generation
-	cmd, ok := m.writes.add(func(ctx context.Context) tea.Msg {
+	cmd, ok := m.writes.add(func(ctx context.Context) reply {
 		d, err := g.Draft(ctx)
 		return draftLoaded{err: err, draft: d, generation: g.ID()}
 	})
