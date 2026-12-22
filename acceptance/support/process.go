@@ -47,12 +47,34 @@ func (w *World) Start(binary string, args ...string) *Process {
 // StartIn is Start in another directory, such as a linked worktree.
 func (w *World) StartIn(dir, binary string, args ...string) *Process {
 	w.t.Helper()
+	stdout := &output{}
+	return w.start(dir, stdout, stdout, binary, args...)
+}
+
+// StartWithPipe is Start with a pipe as the process's standard output, as an agent reads it. The caller
+// closes read, and Process.Stdout stays empty.
+func (w *World) StartWithPipe(binary string, args ...string) (p *Process, read *os.File) {
+	w.t.Helper()
+	read, write, err := os.Pipe()
+	if err != nil {
+		w.t.Fatal(err)
+	}
+	p = w.start(w.Repo, write, &output{}, binary, args...)
+	if err := write.Close(); err != nil {
+		w.t.Fatal(err)
+	}
+	return p, read
+}
+
+// start gives the process stdout as its standard output; Process.Stdout reads collected.
+func (w *World) start(dir string, stdout io.Writer, collected *output, binary string, args ...string) *Process {
+	w.t.Helper()
 	p := &Process{
-		t: w.t, stdout: &output{}, stderr: &output{}, done: make(chan struct{}),
+		t: w.t, stdout: collected, stderr: &output{}, done: make(chan struct{}),
 		client: &http.Client{Timeout: waitLimit, Transport: &http.Transport{}},
 	}
 	p.cmd = exec.CommandContext(w.t.Context(), binary, args...) //nolint:gosec // The tests build the binary and name the arguments.
-	p.cmd.Dir, p.cmd.Env, p.cmd.Stdout, p.cmd.Stderr = dir, w.environment(), p.stdout, p.stderr
+	p.cmd.Dir, p.cmd.Env, p.cmd.Stdout, p.cmd.Stderr = dir, w.environment(), stdout, p.stderr
 	p.cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
 	p.cmd.Cancel = func() error { return p.cmd.Process.Signal(os.Interrupt) }
 	p.cmd.WaitDelay = waitLimit
