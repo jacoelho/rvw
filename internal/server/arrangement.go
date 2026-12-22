@@ -29,15 +29,9 @@ func (s *Server) newGeneration(id uint64, snap *source.Snapshot, rd *reads, move
 
 func (s *Server) getArrangement(w http.ResponseWriter, r *http.Request, g *generation) {
 	q := r.URL.Query()
-	var steps []arrangement.Step
-	switch order := reviewapi.Order(q.Get("order")); order {
-	case reviewapi.OrderAgent:
-		for _, st := range s.cfg.Session.Steps() {
-			steps = append(steps, arrangement.Step{Title: st.Title, Files: st.Files})
-		}
-	case reviewapi.OrderTree:
-	default:
-		http.Error(w, `order must be "agent" or "tree"`, http.StatusBadRequest)
+	steps, ok := s.orderSteps(reviewapi.Order(q.Get("order")))
+	if !ok {
+		http.Error(w, orderRefusal, http.StatusBadRequest)
 		return
 	}
 	// The version is read before the facts: a fact that lands in between is in the reply, and the
@@ -52,6 +46,48 @@ func (s *Server) getArrangement(w http.ResponseWriter, r *http.Request, g *gener
 	out.Rows = make([]reviewapi.ArrangementRow, len(rows))
 	for k, row := range rows {
 		out.Rows[k] = toRowJSON(row)
+	}
+	s.writeJSON(w, out)
+}
+
+const orderRefusal = `order must be "agent" or "tree"`
+
+// orderSteps returns the steps that order puts first, and false for an unknown order.
+func (s *Server) orderSteps(order reviewapi.Order) (steps []arrangement.Step, ok bool) {
+	switch order {
+	case reviewapi.OrderAgent:
+		for _, st := range s.cfg.Session.Steps() {
+			steps = append(steps, arrangement.Step{Title: st.Title, Files: st.Files})
+		}
+		return steps, true
+	case reviewapi.OrderTree:
+		return nil, true
+	default:
+		return nil, false
+	}
+}
+
+// rankLimit bounds the files of one file search (TUR-34).
+const rankLimit = 50
+
+// getFiles serves the file search. Equal matches keep the shown order; a request that names no
+// order gets the agent's.
+func (s *Server) getFiles(w http.ResponseWriter, r *http.Request, g *generation) {
+	q := r.URL.Query()
+	order := reviewapi.OrderAgent
+	if q.Has("order") {
+		order = reviewapi.Order(q.Get("order"))
+	}
+	steps, ok := s.orderSteps(order)
+	if !ok {
+		http.Error(w, orderRefusal, http.StatusBadRequest)
+		return
+	}
+	files := s.arrangementFiles(g)
+	ranked := arrangement.Rank(files, arrangement.Order(arrangement.Arrange(files, steps, "")), q.Get("q"), rankLimit)
+	out := reviewapi.Files{Files: make([]reviewapi.RankedFile, len(ranked))}
+	for k, m := range ranked {
+		out.Files[k] = reviewapi.RankedFile{File: m.File, Old: m.OnOldPath, Ranges: m.Ranges}
 	}
 	s.writeJSON(w, out)
 }

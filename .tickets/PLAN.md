@@ -30,7 +30,7 @@ Tickets 01 to 03 change the server and the web UI only, so the TUI starts on one
 
 - [x] [Give the API reply shapes one Go owner](01-wire-types.md)
 - [x] [Show the same file order and groups in every client](02-server-file-order.md)
-- [ ] [Rank file names for the file search on the server](03-server-file-ranking.md)
+- [x] [Rank file names for the file search on the server](03-server-file-ranking.md)
 - [ ] [Review a running review with rvw attach](04-attach.md)
 - [ ] [Handle several reviews, lost terminals and other versions](05-several-clients.md)
 - [ ] [Fit the screen to the terminal](06-layout-and-colour.md)
@@ -113,3 +113,4 @@ Tickets 01 to 03 change the server and the web UI only, so the TUI starts on one
 - TUR-39 Missing
 - TUR-40 Missing
 - TUR-41 Missing
+- TUR-42 Tested: internal/server/files_test.go TestFileSearchKeepsTheRequestedOrder

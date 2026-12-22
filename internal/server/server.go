@@ -275,6 +275,7 @@ func (s *Server) handler(addr string) http.Handler {
 	// close notice are not: they work while a refresh runs and from a page showing any generation.
 	api.HandleFunc("GET /api/session", s.loading(s.getSession))
 	api.HandleFunc("GET /api/arrangement", s.bound(s.getArrangement))
+	api.HandleFunc("GET /api/files", s.bound(s.getFiles))
 	api.HandleFunc("GET /api/file", s.bound(s.getFile))
 	api.HandleFunc("GET /api/file/context", s.bound(s.getContext))
 	api.HandleFunc("GET /api/quotes", s.bound(draftOnly(s.getQuotes)))

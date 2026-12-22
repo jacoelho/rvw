@@ -207,3 +207,8 @@ Case: `X` deletes all comments in Finish.
 
 Rule: The cursor line has a text style besides its `▸` sign.
 Case: `NO_COLOR=1 rvw attach`.
+
+## TUR-42 Order of equal search results
+
+Assumed: Equal results and an empty search follow the file order the human chose.
+Case: a change with review steps, and the human has switched the file list to Tree.

@@ -298,7 +298,7 @@ class Page {
     this.palette = new Palette(state, api, {
       go: (t) => this.run(this.goTo(t)),
       current: () => this.fileView.file,
-      order: () => this.tree.fullOrder(),
+      rank: (text, signal) => this.api.rankFiles(text, chosenOrder(), this.state.files, signal),
       failed,
     });
     app.append(this.finish.el, this.palette.el);

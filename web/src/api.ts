@@ -366,6 +366,15 @@ export interface Arrangement {
   readonly rows: readonly ArrangementRow[];
 }
 
+/** A file the file search found. */
+export interface RankedFile {
+  readonly file: number;
+  /** Whether the query matched the file's old path rather than its path. */
+  readonly old: boolean;
+  /** The matched parts of that path: UTF-16 offsets, each a start and an exclusive end. */
+  readonly ranges: readonly (readonly [number, number])[];
+}
+
 /** One reply of the status poll. */
 export interface StatusReply {
   /** The current generation; a page showing another reloads. */
@@ -721,6 +730,16 @@ export class Api {
 
   async cancel(): Promise<void> {
     await this.send("POST", "/api/cancel");
+  }
+
+  /**
+   * The files a query matches, best first; order puts equal matches and an empty query's files in
+   * their shown order.
+   */
+  async rankFiles(query: string, order: FileOrder, files: readonly ChangedFile[], signal: AbortSignal): Promise<RankedFile[]> {
+    const params = new URLSearchParams({ q: query, order });
+    const o = obj(await this.json("GET", `/api/files?${params}`, undefined, signal), "file search");
+    return arr(o["files"], "ranked files").map((v) => toRankedFile(v, files));
   }
 
   /**
@@ -1164,13 +1183,33 @@ function toSteps(v: unknown, files: number): ReviewStep[] {
   });
 }
 
+function toFileIndex(v: unknown, files: number): number {
+  const n = num(v, "file index");
+  if (!Number.isInteger(n) || n < 0 || n >= files) throw new BadReply(`file index ${n}`);
+  return n;
+}
+
+function toRankedFile(v: unknown, files: readonly ChangedFile[]): RankedFile {
+  const o = obj(v, "ranked file");
+  const file = toFileIndex(o["file"], files.length);
+  const old = o["old"] !== undefined && bool(o["old"], "ranked old path");
+  const path = old ? files[file]!.renamedFrom : files[file]!.path;
+  if (path === undefined) throw new BadReply(`file ${file} has no old path`);
+  let at = 0;
+  const ranges = arr(o["ranges"], "ranked ranges").map((r): [number, number] => {
+    const pair = arr(r, "ranked range");
+    const start = num(pair[0], "range start");
+    const end = num(pair[1], "range end");
+    if (start < at || end <= start || end > path.length) throw new BadReply(`ranked range ${start}, ${end}`);
+    at = end;
+    return [start, end];
+  });
+  return { file, old, ranges };
+}
+
 function toArrangement(v: unknown, files: number): Arrangement {
   const o = obj(v, "arrangement");
-  const file = (f: unknown): number => {
-    const n = num(f, "arranged file");
-    if (n < 0 || n >= files) throw new BadReply(`arranged file ${n}`);
-    return n;
-  };
+  const file = (f: unknown): number => toFileIndex(f, files);
   return {
     version: num(o["version"], "arrangement version"),
     order: arr(o["order"], "arrangement order").map(file),
