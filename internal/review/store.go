@@ -20,6 +20,8 @@ import (
 // draftTTL is how long an unused draft is kept.
 const draftTTL = 30 * 24 * time.Hour
 
+const lockSuffix = ".lock"
+
 // tempDraftPrefix starts the name of a draft being written. A process killed between creating
 // such a file and renaming it leaves the file behind; ExpireDrafts removes it.
 const tempDraftPrefix = ".draft-"
@@ -78,7 +80,7 @@ func OpenStore(dir, key string) (*Store, error) {
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return nil, fmt.Errorf("create draft directory: %w", err)
 	}
-	lockPath := filepath.Join(dir, key+".lock")
+	lockPath := filepath.Join(dir, key+lockSuffix)
 	lock, err := lockFile(lockPath)
 	if err != nil {
 		return nil, err
@@ -162,32 +164,31 @@ func flockWithin(f *os.File, wait time.Duration) error {
 	}
 }
 
-// lockedURL reads the URL another session recorded in its lock file. An unreadable URL reads as
+// lockedURL reads the URL another session recorded in its lock file. An unreadable record reads as
 // empty, which reports that session as still starting.
 func lockedURL(f *os.File) string {
-	data, err := io.ReadAll(io.NewSectionReader(f, 0, 4<<10))
-	if err != nil {
-		return ""
-	}
-	return strings.TrimSpace(string(data))
+	r, _ := recorded(f)
+	return r.URL
 }
 
-// SetURL records the session URL in the lock file for a second instance to print.
-func (s *Store) SetURL(url string) error {
-	if err := s.lock.Truncate(0); err != nil {
-		return fmt.Errorf("record session URL: %w", err)
+// SetRunning records the session in the lock file, for RunningReviews and for a second rvw on the
+// same snapshot. Call it once per store.
+func (s *Store) SetRunning(r Running) error {
+	data, err := json.Marshal(r)
+	if err != nil {
+		return fmt.Errorf("record the session: %w", err)
 	}
-	if _, err := s.lock.WriteAt([]byte(url+"\n"), 0); err != nil {
-		return fmt.Errorf("record session URL: %w", err)
+	if _, err := s.lock.WriteAt(append(data, '\n'), 0); err != nil {
+		return fmt.Errorf("record the session: %w", err)
 	}
 	return nil
 }
 
-// Close clears the recorded URL and releases the lock.
+// Close clears the session's record and releases the lock.
 func (s *Store) Close() error {
 	var errs []error
 	if err := s.lock.Truncate(0); err != nil {
-		errs = append(errs, fmt.Errorf("clear session URL: %w", err))
+		errs = append(errs, fmt.Errorf("clear the session record: %w", err))
 	}
 	if err := s.lock.Close(); err != nil {
 		errs = append(errs, fmt.Errorf("release draft lock: %w", err))
@@ -369,7 +370,7 @@ func ExpireDrafts(dir string, now time.Time) error {
 			}
 			continue
 		}
-		key, ok := strings.CutSuffix(e.Name(), ".lock")
+		key, ok := strings.CutSuffix(e.Name(), lockSuffix)
 		if !ok {
 			continue
 		}

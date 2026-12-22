@@ -1,10 +1,9 @@
 // The search palette (⌘K, REQ-NAV-006/007): files by fuzzy path, path:line, :line in the shown
 // file, and #text over the changed files' contents. Its query and results are transient UI state.
 
-import { type Api, BadReply, HttpError, isGone, type SearchMatch, type Side } from "./api";
+import { type Api, BadReply, HttpError, isGone, type RankedFile, type SearchMatch, type Side } from "./api";
 import { appendText, h, setText } from "./dom";
 import { fileIcon } from "./fileicon";
-import { type Ranked, rankFiles } from "./fuzzy";
 import { VirtualList } from "./scroller";
 import type { State } from "./state";
 
@@ -41,8 +40,8 @@ export interface PaletteHooks {
   go(t: GoTarget): void;
   /** The shown file's index, or -1. */
   current(): number;
-  /** Every file index in tree order. */
-  order(): readonly number[];
+  /** Ranks the changed files for text, in the shown order where matches are equal. */
+  rank(text: string, signal: AbortSignal): Promise<RankedFile[]>;
   failed(err: unknown): void;
 }
 
@@ -51,7 +50,7 @@ export type SearchApi = Pick<Api, "search">;
 const DEBOUNCE_MS = 200;
 const ROW_HEIGHT = 26;
 
-type Row = { k: "file"; r: Ranked } | { k: "match"; m: SearchMatch };
+type Row = { k: "file"; r: RankedFile } | { k: "match"; m: SearchMatch };
 
 export class Palette {
   readonly el: HTMLDialogElement;
@@ -62,7 +61,7 @@ export class Palette {
   private query: Query = { kind: "files", text: "" };
   private rows: Row[] = [];
   private sel = 0;
-  /** The content search in flight or debouncing; a reply is applied only while it is this one. */
+  /** The search in flight or debouncing; a reply is applied only while it is this one. */
   private search: AbortController | null = null;
   private timer = 0;
   private returnTo: Element | null = null;
@@ -178,20 +177,18 @@ export class Palette {
     this.stopSearch();
     const q = parseQuery(this.input.value);
     this.query = q;
-    this.rows = [];
     this.sel = 0;
+    if (q.kind === "files" || q.kind === "fileLine") {
+      setText(this.mode, q.kind === "files" ? "Files" : `Go to line ${q.line} of a file`);
+      // The earlier files stay shown until the reply, so typing does not flash an empty list.
+      if (this.rows.some((r) => r.k === "match")) this.rows = [];
+      void this.rankFiles(q.kind === "files" ? q.text : q.path, q.kind === "files" ? "No matching files" : "No matching file");
+      this.list.setSource(this.source());
+      return;
+    }
+    this.rows = [];
     let status = "";
     switch (q.kind) {
-      case "files":
-        this.mode.textContent = "Files";
-        this.rows = this.rank(q.text);
-        if (this.rows.length === 0) status = "No matching files";
-        break;
-      case "fileLine":
-        setText(this.mode, `Go to line ${q.line} of a file`);
-        this.rows = this.rank(q.path);
-        if (this.rows.length === 0) status = "No matching file";
-        break;
       case "line": {
         const f = this.state.files[this.hooks.current()];
         setText(this.mode, `Go to line ${q.line} of the shown file`);
@@ -216,10 +213,33 @@ export class Palette {
     this.list.scrollToIndex(0, "start");
   }
 
-  private rank(text: string): Row[] {
-    const files = this.state.files;
-    const candidates = this.hooks.order().map((i) => ({ i, path: files[i]!.path, oldPath: files[i]!.renamedFrom }));
-    return rankFiles(candidates, text).map((r) => ({ k: "file", r }));
+  private async rankFiles(text: string, none: string): Promise<void> {
+    const ctl = new AbortController();
+    this.search = ctl;
+    try {
+      const ranked = await this.hooks.rank(text, ctl.signal);
+      if (this.search !== ctl) return;
+      this.search = null;
+      this.showRows(ranked.map((r) => ({ k: "file", r })), ranked.length === 0 ? none : "");
+    } catch (err) {
+      this.searchFailed(ctl, err);
+    }
+  }
+
+  private showRows(rows: Row[], status: string): void {
+    this.rows = rows;
+    this.sel = 0;
+    setText(this.status, status);
+    this.list.setSource(this.source());
+    this.list.scrollToIndex(0, "start");
+  }
+
+  /** Reports a failed search. A superseded one, aborted or not, shows nothing. */
+  private searchFailed(ctl: AbortController, err: unknown): void {
+    if (this.search !== ctl) return;
+    this.search = null;
+    this.showRows([], searchError(err));
+    if (isGone(err)) this.hooks.failed(err);
   }
 
   /** Sends a search for text after the debounce, unless a later keystroke or closing stops it. */
@@ -237,19 +257,12 @@ export class Palette {
       const reply = await this.api.search(text, this.state.files, ctl.signal);
       if (this.search !== ctl) return;
       this.search = null;
-      this.rows = reply.matches.map((m) => ({ k: "match", m }));
       const n = reply.matches.length;
       const count = `${n} ${n === 1 ? "match" : "matches"}`;
-      setText(this.status, reply.truncated ? `${count}. Search stopped early; some files may not be listed` : count);
-      this.sel = 0;
-      this.list.setSource(this.source());
-      this.list.scrollToIndex(0, "start");
+      const status = reply.truncated ? `${count}. Search stopped early; some files may not be listed` : count;
+      this.showRows(reply.matches.map((m) => ({ k: "match", m })), status);
     } catch (err) {
-      // A superseded search, aborted or not, shows nothing.
-      if (this.search !== ctl) return;
-      this.search = null;
-      setText(this.status, searchError(err));
-      if (isGone(err)) this.hooks.failed(err);
+      this.searchFailed(ctl, err);
     }
   }
 
@@ -261,7 +274,7 @@ export class Palette {
     this.search = null;
   }
 
-  /** Goes to the selected row. Ignored while a newer search is pending, so a stale row is never chosen. */
+  /** Goes to the selected row. While a newer search is pending the rows are stale, so it does nothing (REQ-NAV-006). */
   private choose(): void {
     if (this.search) return;
     const q = this.query;
@@ -271,7 +284,7 @@ export class Palette {
       if (cur >= 0) t = { file: cur, line: q.line };
     } else {
       const row = this.rows[this.sel];
-      if (row?.k === "file") t = q.kind === "fileLine" ? { file: row.r.i, line: q.line } : { file: row.r.i };
+      if (row?.k === "file") t = q.kind === "fileLine" ? { file: row.r.file, line: q.line } : { file: row.r.file };
       else if (row?.k === "match") t = { file: row.m.file, side: row.m.side, line: row.m.line };
     }
     if (!t) return;
@@ -296,10 +309,10 @@ export class Palette {
     const el = h("div", n === this.sel ? "pal-row sel" : "pal-row");
     el.dataset["row"] = String(n);
     if (row.k === "file") {
-      const f = this.state.files[row.r.i]!;
-      el.append(fileIcon(f.path), marked("pal-path", f.path, row.r.on === "path" ? row.r.positions : []));
+      const f = this.state.files[row.r.file]!;
+      el.append(fileIcon(f.path), marked("pal-path", f.path, row.r.old ? [] : row.r.ranges));
       if (f.renamedFrom !== undefined) {
-        el.append(h("span", "pal-from", " ← "), marked("pal-path old", f.renamedFrom, row.r.on === "oldPath" ? row.r.positions : []));
+        el.append(h("span", "pal-from", " ← "), marked("pal-path old", f.renamedFrom, row.r.old ? row.r.ranges : []));
       }
       return el;
     }
@@ -328,14 +341,11 @@ function mark(text: string, from: number, to: number): HTMLElement {
   return el;
 }
 
-/** text in a span, with the characters at positions in <mark>. */
-function marked(cls: string, text: string, positions: readonly number[]): HTMLElement {
+/** text in a span, with ranges of it in <mark>. */
+function marked(cls: string, text: string, ranges: RankedFile["ranges"]): HTMLElement {
   const el = h("span", cls);
   let at = 0;
-  for (let k = 0; k < positions.length; ) {
-    const start = positions[k]!;
-    let end = start + 1;
-    while (positions[++k] === end) end++;
+  for (const [start, end] of ranges) {
     if (start > at) appendText(el, text, at, start);
     el.append(mark(text, start, end));
     at = end;

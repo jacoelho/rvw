@@ -7,7 +7,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/jacoelho/rvw/internal/review"
+	"github.com/jacoelho/rvw/internal/reviewapi"
 	"github.com/jacoelho/rvw/internal/round"
 )
 
@@ -15,78 +15,58 @@ import (
 // comments and their placements, the interdiff and the whitespace-only marks. round owns
 // every decision; this file translates.
 
-// roundJSON is a reviewed file's round state; the zero value, omitted, is an unreviewed file's.
-type roundJSON struct { //nolint:govet // fieldalignment: field order is the JSON member order.
-	State      string    `json:"state"`
-	ReviewedWs bool      `json:"reviewed_ws"`
-	ReviewedAt time.Time `json:"reviewed_at"`
-}
-
-func stateName(st round.State) (string, error) {
+func stateName(st round.State) (reviewapi.RoundState, error) {
 	switch st {
 	case round.StateSame:
-		return "same", nil
+		return reviewapi.RoundSame, nil
 	case round.StateChanged:
-		return "changed", nil
+		return reviewapi.RoundChanged, nil
 	case round.StateBaseChanged:
-		return "base", nil
+		return reviewapi.RoundBaseChanged, nil
 	case round.StateChangedAndBase:
-		return "changed_base", nil
+		return reviewapi.RoundChangedAndBase, nil
 	case round.StateUnreviewed:
 	}
 	return "", fmt.Errorf("unknown round state %d", st)
 }
 
 // toRoundJSON returns file i's round state, the zero value when it is unreviewed.
-func toRoundJSON(p *round.Prior, i int) (roundJSON, error) {
+func toRoundJSON(p *round.Prior, i int) (reviewapi.Round, error) {
 	st, r := p.State(i)
 	if st == round.StateUnreviewed {
-		return roundJSON{}, nil
+		return reviewapi.Round{}, nil
 	}
 	name, err := stateName(st)
 	if err != nil {
-		return roundJSON{}, err
+		return reviewapi.Round{}, err
 	}
-	return roundJSON{State: name, ReviewedWs: r.Whitespace, ReviewedAt: r.At}, nil
+	return reviewapi.Round{State: name, ReviewedWs: r.Whitespace, ReviewedAt: r.At}, nil
 }
 
 // earlierStatusName returns an earlier comment's status on the wire; "" while it is pending, until
 // its file is requested.
-func earlierStatusName(st round.Status) (string, error) {
+func earlierStatusName(st round.Status) (reviewapi.EarlierStatus, error) {
 	switch st {
 	case round.StatusPending:
 		return "", nil
 	case round.StatusCurrent:
-		return "current", nil
+		return reviewapi.EarlierCurrent, nil
 	case round.StatusOutdated:
-		return "outdated", nil
+		return reviewapi.EarlierOutdated, nil
 	case round.StatusUnplaced:
-		return "unplaced", nil
+		return reviewapi.EarlierUnplaced, nil
 	default:
 		return "", fmt.Errorf("unknown earlier comment status %d", st)
 	}
 }
 
-// earlierJSON is an earlier comment as the session document lists it. File is the changed file
-// with the comment's file key, null for a review comment or a key no file has. Status is absent
-// while pending.
-type earlierJSON struct { //nolint:govet // fieldalignment: field order is the JSON member order.
-	ID     string        `json:"id"`
-	Author review.Author `json:"author"`
-	Body   string        `json:"body"`
-	At     time.Time     `json:"at"`
-	Target targetJSON    `json:"target"`
-	File   *int          `json:"file"`
-	Status string        `json:"status,omitzero"`
-}
-
-func toEarlierJSON(at time.Time, c round.PriorComment) (earlierJSON, error) {
+func toEarlierJSON(at time.Time, c round.PriorComment) (reviewapi.EarlierComment, error) {
 	status, err := earlierStatusName(c.Status)
 	if err != nil {
-		return earlierJSON{}, err
+		return reviewapi.EarlierComment{}, err
 	}
-	j := earlierJSON{
-		ID: c.ID, Author: c.Author, Body: c.Body, At: at, Target: toTargetJSON(c.Target), Status: status,
+	j := reviewapi.EarlierComment{
+		ID: c.ID, Author: reviewapi.Author(c.Author), Body: c.Body, At: at, Target: toTargetJSON(c.Target), Status: status,
 	}
 	if c.File >= 0 {
 		j.File = &c.File
@@ -94,21 +74,9 @@ func toEarlierJSON(at time.Time, c round.PriorComment) (earlierJSON, error) {
 	return j, nil
 }
 
-// placementOutJSON is an earlier line or range comment as file i's request places it: its placed
-// lines while current, its original lines and quote while outdated.
-type placementOutJSON struct { //nolint:govet // fieldalignment: field order is the JSON member order.
-	ID        string      `json:"id"`
-	Status    string      `json:"status"`
-	Side      review.Side `json:"side"`
-	Start     int         `json:"start"`
-	End       int         `json:"end"`
-	Quote     []string    `json:"quote,omitzero"`
-	QuoteNote string      `json:"quote_note,omitzero"`
-}
-
 // placementsJSON returns the earlier line and range comments of one file as placed in the snapshot.
-func placementsJSON(prior *round.Prior, placed []round.Placed) ([]placementOutJSON, error) {
-	out := make([]placementOutJSON, 0, len(placed))
+func placementsJSON(prior *round.Prior, placed []round.Placed) ([]reviewapi.EarlierPlacement, error) {
+	out := make([]reviewapi.EarlierPlacement, 0, len(placed))
 	for _, pl := range placed {
 		c, ok := prior.Find(pl.ID)
 		if !ok {
@@ -122,7 +90,7 @@ func placementsJSON(prior *round.Prior, placed []round.Placed) ([]placementOutJS
 		if pl.Status == round.StatusOutdated {
 			start, end = c.Target.Lines()
 		}
-		j := placementOutJSON{ID: pl.ID, Status: status, Side: c.Target.Side(), Start: start, End: end}
+		j := reviewapi.EarlierPlacement{ID: pl.ID, Status: status, Side: reviewapi.Side(c.Target.Side()), Start: start, End: end}
 		if pl.Quote != nil {
 			j.Quote = make([]string, len(pl.Quote.Code))
 			for k, l := range pl.Quote.Code {
@@ -137,14 +105,14 @@ func placementsJSON(prior *round.Prior, placed []round.Placed) ([]placementOutJS
 
 // fallbackName names why a file shows all its changes instead of its interdiff, "" when
 // it is shown or the reason is not one the UI shows.
-func fallbackName(f round.Fallback) (string, error) {
+func fallbackName(f round.Fallback) (reviewapi.SinceUnavailable, error) {
 	switch f {
 	case round.NoFallback, round.FallbackNotChanged:
 		return "", nil
 	case round.FallbackMissing:
-		return "missing", nil
+		return reviewapi.SinceMissing, nil
 	case round.FallbackNotText:
-		return "not_text", nil
+		return reviewapi.SinceNotText, nil
 	default:
 		return "", fmt.Errorf("unknown since-review fallback %d", f)
 	}
@@ -152,10 +120,7 @@ func fallbackName(f round.Fallback) (string, error) {
 
 // putViewed sets or clears the viewed marks of several files at once (REQ-NAV-010), all or none.
 func (s *Server) putViewed(w http.ResponseWriter, r *http.Request, g *generation) {
-	var req struct {
-		Files  []int `json:"files"`
-		Viewed bool  `json:"viewed"`
-	}
+	var req reviewapi.SetViewed
 	if !readJSON(w, r, &req) {
 		return
 	}
@@ -175,9 +140,7 @@ func (s *Server) putViewed(w http.ResponseWriter, r *http.Request, g *generation
 }
 
 func (s *Server) putHideWhitespace(w http.ResponseWriter, r *http.Request) {
-	var req struct {
-		Hide bool `json:"hide"`
-	}
+	var req reviewapi.SetHideWhitespace
 	if !readJSON(w, r, &req) {
 		return
 	}
@@ -185,15 +148,14 @@ func (s *Server) putHideWhitespace(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, r, err)
 		return
 	}
+	s.arranged.Add(1)
 	w.WriteHeader(http.StatusNoContent)
 }
 
 // postEarlierCopy copies earlier comment eid into the draft as comment id (REQ-CMT-011), at the
 // most specific target that still applies. Repeating it returns the comment already copied.
 func (s *Server) postEarlierCopy(w http.ResponseWriter, r *http.Request, g *generation) {
-	var req struct {
-		ID string `json:"id"`
-	}
+	var req reviewapi.CopyEarlier
 	if !readJSON(w, r, &req) {
 		return
 	}

@@ -23,6 +23,8 @@ import (
 	"syscall"
 	"testing"
 	"time"
+
+	"github.com/jacoelho/rvw/acceptance/support"
 )
 
 // Paths set by TestMain: the rvw binary under test and a directory holding the fake open.
@@ -56,7 +58,7 @@ func runTests(m *testing.M) int {
 		return 1
 	}
 	defer os.RemoveAll(dir)
-	defer stopSharedBrowser()
+	defer support.StopSharedChrome()
 	rvwBin = filepath.Join(dir, "rvw")
 	build := exec.CommandContext(context.Background(), "go", "build", "-o", rvwBin, ".")
 	build.Stdout, build.Stderr = os.Stderr, os.Stderr
@@ -120,7 +122,8 @@ func (w *world) env(extra ...string) []string {
 	for _, kv := range os.Environ() {
 		k, _, _ := strings.Cut(kv, "=")
 		if strings.HasPrefix(k, "GIT_") || strings.HasPrefix(k, "RVW_TEST_") ||
-			k == "HOME" || k == "PATH" || k == "XDG_CONFIG_HOME" {
+			k == "HOME" || k == "PATH" || k == "XDG_CONFIG_HOME" ||
+			k == "REX_BLOCK" || k == "HERDR_ENV" || k == "HERDR_PANE_ID" {
 			continue
 		}
 		env = append(env, kv)
@@ -213,6 +216,8 @@ func (w *world) start(opts procOptions, args ...string) *proc {
 	cmd := exec.CommandContext(w.t.Context(), rvwBin, args...)
 	cmd.Dir = w.repo
 	cmd.Env = w.env(opts.extra...)
+	// Without a session of its own, rvw would take over the terminal that runs the tests.
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
 	p := &proc{t: w.t, cmd: cmd, stderr: &lockedBuffer{}, done: make(chan struct{})}
 	cmd.Stderr = p.stderr
 	if opts.stdout != nil {

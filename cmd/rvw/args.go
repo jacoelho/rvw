@@ -17,19 +17,23 @@ const usage = `Usage:
   rvw uncommitted                         review uncommitted changes, untracked files included
   rvw validate --seed <file|-> <source>   check a seed against a source without starting a
                                           review; <source> is any of the forms above
+  rvw attach [<id>]                       review in this terminal what a running rvw of this
+                                          worktree waits for
 
 The base ref defaults to the target of origin/HEAD. It goes directly after branch; write a ref
 named like an option in full (refs/heads/--json).
 
 Options:
   --json             print the review result as JSON instead of Markdown
+  --web              open the review in the browser, also from a terminal
   --seed <file|->    add agent comments from a JSON seed document (- reads stdin;
                      name a file starting with - as ./-x)
   -h, --help         show this help
 
-rvw serves a review page on 127.0.0.1, opens it in the default browser, and blocks
-until the human finishes (exit 0, result on stdout), cancels (exit 3), closes the
-review page (exit 4, saved draft kept) or rvw is interrupted (exit 130 or 143, draft
+rvw serves the review on 127.0.0.1. Started by a person in a terminal, it shows the review there.
+Started by an agent in Rex or herdr, it shows the review in a new pane. Otherwise, and when the
+pane fails, it opens a page in the default browser. It blocks until the human finishes (exit 0, result on stdout), cancels (exit 3), closes the
+review everywhere (exit 4, saved draft kept) or rvw is interrupted (exit 130 or 143, draft
 kept). Errors exit 1; usage errors exit 2. rvw validate exits 0 when the seed is valid and 1
 when it is not, naming each rejected comment, step, diagram element and interface change on stderr.
 `
@@ -40,6 +44,7 @@ const (
 	modeReview mode = iota
 	// modeValidate checks the seed against the source instead of starting a review (REQ-CMT-015).
 	modeValidate
+	modeAttach
 	modeHelp
 )
 
@@ -52,9 +57,11 @@ const (
 
 const (
 	wordValidate   = "validate"
+	wordAttach     = "attach"
 	optUncommitted = "--uncommitted"
 	optJSON        = "--json"
 	optSeed        = "--seed"
+	optWeb         = "--web"
 	optSeedJoined  = optSeed + "="
 	optHelp        = "--help"
 	optHelpShort   = "-h"
@@ -63,9 +70,11 @@ const (
 
 type command struct {
 	seedPath string
+	reviewID string // for modeAttach; empty is any review of the worktree
 	request  request
 	mode     mode
 	format   format
+	web      bool // open the browser wherever rvw was started
 }
 
 // requestKind says how much of the source the command line settles.
@@ -98,7 +107,7 @@ const (
 // argument after "branch" is the base ref unless it is one of these.
 func isOption(tok string) bool {
 	switch tok {
-	case optUncommitted, optJSON, optSeed, optHelpShort, optHelp:
+	case optUncommitted, optJSON, optSeed, optWeb, optHelpShort, optHelp:
 		return true
 	}
 	return strings.HasPrefix(tok, optSeedJoined)
@@ -109,6 +118,9 @@ func isOption(tok string) bool {
 // (Definitions: base ref).
 func parseArgs(args []string) (command, error) {
 	var cmd command
+	if len(args) > 0 && args[0] == wordAttach {
+		return parseAttach(args[1:])
+	}
 	if len(args) > 0 && args[0] == wordValidate {
 		cmd.mode = modeValidate
 		args = args[1:]
@@ -132,6 +144,8 @@ func parseArgs(args []string) (command, error) {
 			help = true
 		case a == optJSON:
 			cmd.format = formatJSON
+		case a == optWeb:
+			cmd.web = true
 		case a == optUncommitted:
 			head = source.HeadUncommitted
 		case a == optSeed || strings.HasPrefix(a, optSeedJoined):
@@ -173,12 +187,28 @@ func parseArgs(args []string) (command, error) {
 	if cmd.mode == modeValidate && cmd.format == formatJSON {
 		return command{}, errors.New("--json does not apply to rvw validate")
 	}
+	if cmd.mode == modeValidate && cmd.web {
+		return command{}, errors.New("--web does not apply to rvw validate")
+	}
 	req, err := parseSource(kind, baseRef, base, head)
 	if err != nil {
 		return command{}, err
 	}
 	cmd.request = req
 	return cmd, nil
+}
+
+func parseAttach(args []string) (command, error) {
+	if len(args) == 0 {
+		return command{mode: modeAttach}, nil
+	}
+	if args[0] == optHelp || args[0] == optHelpShort {
+		return command{mode: modeHelp}, nil
+	}
+	if len(args) > 1 || args[0] == "" || strings.HasPrefix(args[0], "-") {
+		return command{}, fmt.Errorf("rvw attach takes at most one argument, the ID of a review, got %q", args)
+	}
+	return command{mode: modeAttach, reviewID: args[0]}, nil
 }
 
 // parseSource turns the source words into a request: kind is the first word, baseRef the token

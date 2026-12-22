@@ -28,10 +28,12 @@ type Session struct {
 	// rev counts the states committed, so Refresh can tell that the state it carried over is
 	// still the current one.
 	rev   uint64
-	mu    sync.Mutex // guards cur, store, state, nextSeq, version, rev, phase, abort and closed
+	mu    sync.Mutex // guards cur, store, state, nextSeq, version, rev, phase, abort, closed and held
 	phase phase
 	// closed is set by Close, which released store.
 	closed bool
+	// held keeps the draft of a delivered review until ReleaseDraft.
+	held bool
 }
 
 // view is the snapshot the session reviews, its path index and the session's review steps,
@@ -820,6 +822,20 @@ func (s *Session) Draft() Draft {
 	return v
 }
 
+// HideWhitespace reports whether the human hides whitespace changes.
+func (s *Session) HideWhitespace() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.state.hideWhitespace
+}
+
+// Revision rises with every change of the draft. Its values mean nothing to another session.
+func (s *Session) Revision() uint64 {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.rev
+}
+
 // Result builds the review result for the current draft without ending the session. Quoting
 // reads blobs, so it runs on a copy of the state without holding the lock.
 func (s *Session) Result(ctx context.Context) (Result, error) {
@@ -878,7 +894,33 @@ func (s *Session) Finish(ctx context.Context, deliver func(Result) error) (Deliv
 		return Delivery{}, &DeliveryError{Err: err}
 	}
 	s.phase = delivered
+	if s.held {
+		return Delivery{Result: r}, nil
+	}
 	return Delivery{Result: r, DraftErr: s.store.delete()}, nil
+}
+
+// HoldDraft makes Finish keep the draft of a delivered review until ReleaseDraft, for a deliver that only stores the
+// result. Call it before the first Finish.
+func (s *Session) HoldDraft() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.held = true
+}
+
+// ReleaseDraft ends HoldDraft once what deliver stored has reached its reader. It deletes the draft when the review
+// was delivered; otherwise a later Finish does. Call it before Close. Without HoldDraft it does nothing.
+func (s *Session) ReleaseDraft() error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if !s.held {
+		return nil
+	}
+	s.held = false
+	if s.phase != delivered {
+		return nil
+	}
+	return s.store.delete()
 }
 
 // ErrAbandoned is a *DeliveryError's cause when Abandon ran before deliver returned: the caller has
@@ -896,7 +938,7 @@ const (
 	FateInterrupted Fate = iota + 1
 	// FateCancelled: Cancel ended the session and deleted the draft.
 	FateCancelled
-	// FateDelivered: the result was delivered and the draft deleted.
+	// FateDelivered: the result was delivered and the draft deleted, or kept until ReleaseDraft.
 	FateDelivered
 	// FateUndelivered: delivery failed or was abandoned; part or all of the result may have been
 	// written, and the draft is kept.

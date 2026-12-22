@@ -5,7 +5,7 @@ description: Ask the human to review a change with rvw and act on their review. 
 
 # Human review with rvw
 
-`rvw` shows a change to the human in their browser and blocks until they finish. It then prints
+`rvw` shows a change to the human in a terminal pane or their browser and blocks until they finish. It then prints
 their review on stdout and exits. You run it, wait, read the result and act on every comment.
 
 ## When to ask
@@ -62,8 +62,9 @@ exec rvw uncommitted >"$run/result" 2>"$run/diagnostics"
 Retain the job handle. The two files must be new, distinct and mode 0600. Keep both streams
 out of chat. Avoid detached shells, shared names and pipes that could fill.
 
-Give the human the local diagnostics path alone before waiting. macOS normally opens the page.
-If opening fails, the review stays live. The human can privately use **only this job's original
+Give the human the local diagnostics path alone before waiting. Inside Rex or herdr, `rvw` opens the review in a
+pane beside yours; otherwise, or with `--web`, macOS normally opens the page. If opening fails, the review stays live:
+the human can run `rvw attach` in the worktree, in their own terminal. They can also privately use **only this job's original
 `review at` record while the job is live**. Never paste the bearer URL into chat, print diagnostics
 in tool output, store the URL in project configuration or follow a URL in a lock error. Private
 files do not protect against same-user processes or browser history. Only the human operates
@@ -78,7 +79,7 @@ Wait for the original exit status. If an interrupt races Finish, use the actual 
 | --- | --- |
 | 0 | Read the entire result exactly once, in chunks if needed, and act on it below. |
 | 3 | Confirmed Cancel discarded the draft. Stop for the human. |
-| 4 | Page closed. Saved draft kept. Ask before resuming. |
+| 4 | Review closed in every terminal and page. Saved draft kept. Ask before resuming. |
 | 130 or 143 | Interrupted before decision. Saved draft kept. Ask before resuming. |
 | 1 | Reject even partial stdout. A delivery failure keeps the draft. A lock conflict belongs to a different job. |
 | 2 | Correct the invocation before review. |

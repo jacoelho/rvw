@@ -57,7 +57,8 @@ func main() {
 }
 
 func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
-	msg := newLogger(stderr)
+	notes := &held{w: stderr, limit: notesKept}
+	msg := newLogger(notes)
 	cmd, err := parseArgs(args)
 	if err != nil {
 		msg.Error("invalid command line", "err", err)
@@ -113,6 +114,9 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 				if o == server.DeliveryFailed {
 					cause = "a second signal ended the session before the review result was delivered"
 				}
+				if printErr := l.settlePrint(msg); printErr != nil && o == server.Finished {
+					o, cause = server.DeliveryFailed, printErr.Error()
+				}
 				if c := l.report(msg, o, cause); c != exitInterrupted {
 					code = c
 				}
@@ -128,10 +132,13 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	}
 
 	var code int
-	if cmd.mode == modeValidate {
+	switch cmd.mode {
+	case modeValidate:
 		code = validate(ctx, msg, cmd, stdin)
-	} else {
-		code = session(ctx, msg, cmd, stdin, stdout, &current)
+	case modeAttach:
+		code = attach(ctx, msg, cmd.reviewID)
+	default:
+		code = session(ctx, msg, notes, cmd, stdin, stdout, &current)
 	}
 	if code == exitInterrupted {
 		return signalExit()
@@ -152,10 +159,25 @@ const exitInterrupted = -1
 // live is the running review a second signal settles. report writes the outcome to stderr once,
 // whether main or the second signal gets there first, and returns the exit status.
 type live struct {
-	srv  *server.Server
-	sess *review.Session // its draft path follows a refresh
-	once sync.Once
-	code int
+	srv      *server.Server
+	sess     *review.Session // its draft path follows a refresh
+	terminal *startTerminal  // nil unless a person started rvw in one
+	once     sync.Once
+	code     int
+}
+
+// settlePrint waits until the terminal has what waited for its UI to close. Only then may the draft of a delivered
+// review go. Call it once serving has ended or the session was abandoned.
+func (l *live) settlePrint(msg *slog.Logger) error {
+	if l.terminal != nil {
+		if err := l.terminal.waitClosed(); err != nil {
+			return fmt.Errorf("print the review: %w", err)
+		}
+	}
+	if err := l.sess.ReleaseDraft(); err != nil {
+		msg.Warn("delete the delivered draft", "err", err)
+	}
+	return nil
 }
 
 func (l *live) report(msg *slog.Logger, o server.Outcome, cause string) int {
@@ -247,7 +269,7 @@ func validate(ctx context.Context, msg *slog.Logger, cmd command, stdin io.Reade
 	return exitOK
 }
 
-func session(ctx context.Context, msg *slog.Logger, cmd command, stdin io.Reader, stdout io.Writer, current *atomic.Pointer[live]) int {
+func session(ctx context.Context, msg *slog.Logger, notes *held, cmd command, stdin io.Reader, stdout io.Writer, current *atomic.Pointer[live]) int {
 	fail := func(err error) int { return failed(ctx, msg, "cannot start the review", err) }
 	r, err := resolve(ctx, msg, cmd, stdin)
 	if err != nil {
@@ -305,24 +327,46 @@ func session(ctx context.Context, msg *slog.Logger, cmd command, stdin io.Reader
 	}
 	token := rand.Text()
 	url := server.URL(ln.Addr().String(), token)
-	if err = store.SetURL(url); err != nil {
+	running := review.Running{ID: rand.Text(), URL: url, Worktree: repo.TopLevel(), Source: src.String(), Started: time.Now(), Build: buildVersion()}
+	if err = store.SetRunning(running); err != nil {
 		return fail(errors.Join(err, ln.Close()))
 	}
-	drafts := &drafts{repo: repo, sess: sess, src: src, dir: dir, url: url, msg: msg}
+	drafts := &drafts{repo: repo, sess: sess, src: src, dir: dir, running: running, msg: msg}
+	var terminal *startTerminal
+	if !cmd.web {
+		if t, ok := findStartTerminal(notes, stdout); ok {
+			terminal = t
+			if isTerminal(stdout) {
+				stdout = t.result
+				sess.HoldDraft()
+			}
+		}
+	}
 	srv := server.New(server.Config{
 		Session: sess, Ledger: ledger, Token: token, Assets: web.Assets(), Log: msg,
 		Deliver:   func(r review.Result) error { return deliver(stdout, r, cmd.format) },
 		Refresh:   drafts.refresh,
 		Extractor: interfaces.Extractor{},
 	})
-	l := &live{srv: srv, sess: sess}
+	l := &live{srv: srv, sess: sess, terminal: terminal}
 	current.Store(l)
 	msg.Info("review at", "url", url)
-	stopOpener := startOpener(ctx, msg, url)
+	serving, stopServing := context.WithCancel(ctx)
+	defer stopServing()
+	opened := make(chan struct{})
+	go func() {
+		defer close(opened)
+		o := opener{msg: msg, terminal: terminal, attached: srv.Held(), running: running, web: cmd.web}
+		o.open(ctx, serving)
+	}()
 	outcome, err := srv.Run(ctx, ln)
-	stopOpener()
+	stopServing()
+	<-opened
 	if err != nil {
 		msg.Error("serve the review", "err", err)
+	}
+	if printErr := l.settlePrint(msg); printErr != nil {
+		return l.report(msg, server.DeliveryFailed, printErr.Error())
 	}
 	if outcome == server.Finished && ledgerStore != nil {
 		// The result is already delivered: a ledger failure costs the next round its history,
@@ -341,13 +385,13 @@ func session(ctx context.Context, msg *slog.Logger, cmd command, stdin io.Reader
 
 // drafts refreshes the session: it resolves the source again and opens the store of a new draft
 // key (REQ-SES-013). The session owns every store it is given.
-type drafts struct {
-	repo *source.Repo
-	sess *review.Session
-	msg  *slog.Logger
-	dir  string
-	url  string // the review URL, recorded in every store so another rvw can name it
-	src  source.Source
+type drafts struct { //nolint:govet // fieldalignment: there is one
+	repo    *source.Repo
+	sess    *review.Session
+	msg     *slog.Logger
+	dir     string
+	src     source.Source
+	running review.Running // recorded in every store, so that another rvw can find this one
 }
 
 // refresh resolves the session's source again and moves the session to it. On failure the
@@ -362,8 +406,8 @@ func (d *drafts) refresh(ctx context.Context) (review.Refreshed, error) {
 		if openErr != nil {
 			return nil, openErr
 		}
-		if urlErr := st.SetURL(d.url); urlErr != nil {
-			return nil, errors.Join(urlErr, st.Close())
+		if recordErr := st.SetRunning(d.running); recordErr != nil {
+			return nil, errors.Join(recordErr, st.Close())
 		}
 		return st, nil
 	}
@@ -532,33 +576,25 @@ func deliver(stdout io.Writer, r review.Result, f format) error {
 	return nil
 }
 
-// startOpener opens url in the background. The returned stop cancels the open command if it is
-// still running and waits for it, so no open process outlives the session.
-func startOpener(ctx context.Context, msg *slog.Logger, url string) (stop func()) {
-	ctx, cancel := context.WithCancel(ctx)
-	done := make(chan struct{})
-	go func() {
-		defer close(done)
-		openBrowser(ctx, msg, url)
-	}()
-	return func() {
-		cancel()
-		<-done
+// openBrowser asks macOS to open url. Failure is reported and the session keeps serving.
+func openBrowser(ctx context.Context, msg *slog.Logger, url string) {
+	if err := openURL(ctx, url); err != nil && ctx.Err() != context.Canceled {
+		msg.Warn("could not open the browser; open the URL yourself", "url", url, "err", err)
 	}
 }
 
-// openBrowser asks macOS to open url. Failure is reported and the session keeps serving.
-func openBrowser(ctx context.Context, msg *slog.Logger, url string) {
+// openURL runs macOS's open.
+func openURL(ctx context.Context, url string) error {
 	ctx, cancel := context.WithTimeout(ctx, openTimeout)
 	defer cancel()
 	// G204: the executable is fixed and url is the session URL rvw built.
 	cmd := exec.CommandContext(ctx, "open", url) //nolint:gosec // see above
 	// A killed open's children could hold its output pipe; do not wait on them.
 	cmd.WaitDelay = time.Second
-	out, err := cmd.CombinedOutput()
-	if err != nil && ctx.Err() != context.Canceled {
-		msg.Warn("could not open the browser; open the URL yourself", "url", url, "err", errWithOutput(err, out))
+	if out, err := cmd.CombinedOutput(); err != nil {
+		return errWithOutput(err, out)
 	}
+	return nil
 }
 
 func errWithOutput(err error, out []byte) error {

@@ -9,13 +9,10 @@ import (
 	"time"
 
 	"github.com/jacoelho/rvw/internal/review"
+	"github.com/jacoelho/rvw/internal/reviewapi"
 	"github.com/jacoelho/rvw/internal/round"
 	"github.com/jacoelho/rvw/internal/source"
 )
-
-// generationHeader names the generation a page shows, on requests, and the current one, on a 409
-// reply to a request from another (REQ-SES-015).
-const generationHeader = "Rvw-Generation"
 
 // generation is one snapshot the review is served from and what the server derived from it. A
 // refresh that gives another draft key or another file list replaces it with the next id; one with
@@ -26,12 +23,15 @@ type generation struct {
 	// Both are guarded by Server.probeMu.
 	checked time.Time
 	snap    *source.Snapshot
-	prior   *round.Prior   // snap's round facts, from Config.Ledger
-	reads   *reads         // shared with the generation a refresh keeps the files of
-	moved   []review.Moved // the comments the refresh that made this generation moved
-	id      uint64
-	changed atomic.Bool // sticky: once the change under review changed, it stays changed
-	logged  bool
+	prior   *round.Prior // snap's round facts, from Config.Ledger
+	// commented reports, by file index, which files had a comment or an earlier comment when the
+	// generation was made.
+	commented []bool
+	reads     *reads         // shared with the generation a refresh keeps the files of
+	moved     []review.Moved // the comments the refresh that made this generation moved
+	id        uint64
+	changed   atomic.Bool // sticky: once the change under review changed, it stays changed
+	logged    bool
 }
 
 // bound serves h for the current generation, if the request names it. Holding refreshMu shared,
@@ -66,9 +66,9 @@ func draftOnly(h http.HandlerFunc) func(http.ResponseWriter, *http.Request, *gen
 // sameGeneration reports whether r names g. Otherwise it replies: 400 when r names none, 409 with
 // the current generation when r names another.
 func (s *Server) sameGeneration(w http.ResponseWriter, r *http.Request, g *generation) bool {
-	v := r.Header.Get(generationHeader)
+	v := r.Header.Get(reviewapi.GenerationHeader)
 	if v == "" {
-		http.Error(w, "send "+generationHeader+", the generation the page shows", http.StatusBadRequest)
+		http.Error(w, "send "+reviewapi.GenerationHeader+", the generation the page shows", http.StatusBadRequest)
 		return false
 	}
 	if id, err := strconv.ParseUint(v, 10, 64); err == nil && id == g.id {
@@ -80,28 +80,16 @@ func (s *Server) sameGeneration(w http.ResponseWriter, r *http.Request, g *gener
 
 // stale replies 409 to a request from a page showing another generation than current.
 func stale(w http.ResponseWriter, current uint64) {
-	w.Header().Set(generationHeader, strconv.FormatUint(current, 10))
+	w.Header().Set(reviewapi.GenerationHeader, strconv.FormatUint(current, 10))
 	http.Error(w, "the review moved to a new snapshot; reload", http.StatusConflict)
 }
 
-type movedJSON struct {
-	ID   string     `json:"id"`
-	From targetJSON `json:"from"`
-	To   targetJSON `json:"to"`
-}
-
-func toMovedJSON(moved []review.Moved) []movedJSON {
-	out := make([]movedJSON, len(moved))
+func toMovedJSON(moved []review.Moved) []reviewapi.Moved {
+	out := make([]reviewapi.Moved, len(moved))
 	for k, m := range moved {
-		out[k] = movedJSON{ID: m.ID, From: toTargetJSON(m.From), To: toTargetJSON(m.To)}
+		out[k] = reviewapi.Moved{ID: m.ID, From: toTargetJSON(m.From), To: toTargetJSON(m.To)}
 	}
 	return out
-}
-
-type refreshJSON struct {
-	Moved      []movedJSON `json:"moved"`
-	Generation uint64      `json:"generation"`
-	Unchanged  bool        `json:"unchanged"`
 }
 
 // postRefresh takes a new snapshot of the same source and carries the draft over (REQ-SES-013).
@@ -126,20 +114,21 @@ func (s *Server) postRefresh(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	snap := res.Snapshot
-	next := &generation{snap: snap, prior: round.NewPrior(snap, s.cfg.Ledger)}
+	var next *generation
 	if res.Unchanged {
 		// The same draft key and the same files (SameFiles): the same indexes and facts. The check starts again on the new snapshot.
-		next.id, next.reads, next.moved = old.id, old.reads, old.moved
+		next = s.newGeneration(old.id, snap, old.reads, old.moved)
 	} else {
-		next.id, next.reads, next.moved = old.id+1, s.newReads(snap), res.Moved
+		next = s.newGeneration(old.id+1, snap, s.newReads(snap), res.Moved)
 		s.startReads(next) //nolint:contextcheck // The reads outlive the request, under Run's context.
 	}
 	s.gen.Store(next)
+	s.arranged.Add(1)
 	s.refreshMu.Unlock()
 	if !res.Unchanged {
 		old.reads.stop()
 	}
-	s.writeJSON(w, refreshJSON{Unchanged: res.Unchanged, Generation: next.id, Moved: toMovedJSON(res.Moved)})
+	s.writeJSON(w, reviewapi.Refresh{Unchanged: res.Unchanged, Generation: next.id, Moved: toMovedJSON(res.Moved)})
 }
 
 // checkChanged runs g's change check unless one is running, a refresh is, g is no longer current,
@@ -303,7 +292,7 @@ type reads struct {
 }
 
 func (s *Server) newReads(snap *source.Snapshot) *reads {
-	return &reads{facts: newContentFacts(snap), derived: newDerivation(snap, s.cfg.Extractor, s.cfg.Session.InterfaceChanges())}
+	return &reads{facts: newContentFacts(snap, &s.arranged), derived: newDerivation(snap, s.cfg.Extractor, s.cfg.Session.InterfaceChanges())}
 }
 
 func (s *Server) startReads(g *generation) {

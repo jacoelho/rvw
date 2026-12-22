@@ -329,7 +329,7 @@ func TestStoreLock(t *testing.T) {
 		t.Fatalf("second OpenStore while starting: err = %v; want a LockedError without URL", err)
 	}
 	const url = "http://127.0.0.1:41234/#token"
-	if err := first.SetURL(url); err != nil {
+	if err := first.SetRunning(review.Running{ID: "a", URL: url}); err != nil {
 		t.Fatal(err)
 	}
 	_, err = review.OpenStore(dir, "k")
@@ -397,7 +397,7 @@ func TestHoldLockHelper(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := st.SetURL("http://127.0.0.1:1/#stale"); err != nil {
+	if err := st.SetRunning(review.Running{ID: "stale", URL: "http://127.0.0.1:1/#stale", Worktree: "/w"}); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := os.Stdout.WriteString("ready\n"); err != nil {
@@ -411,13 +411,30 @@ func TestHoldLockHelper(t *testing.T) {
 func TestKilledSessionLeavesNoStaleURL(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()
+	kill := holdLock(t, dir)
+	_, err := review.OpenStore(dir, "k")
+	if le, ok := errors.AsType[*review.LockedError](err); !ok || le.URL != "http://127.0.0.1:1/#stale" {
+		t.Errorf("OpenStore while the helper serves: err = %v; want its URL", err)
+	}
+	kill()
+
+	openStore(t, dir, "k")
+	_, err = review.OpenStore(dir, "k")
+	if le, ok := errors.AsType[*review.LockedError](err); !ok || le.URL != "" {
+		t.Fatalf("OpenStore after a killed session: err = %v; want a LockedError without URL", err)
+	}
+}
+
+// holdLock starts a process that holds draft k in dir, as a running review does, until kill.
+func holdLock(t *testing.T, dir string) (kill func()) {
+	t.Helper()
 	cmd := exec.CommandContext(t.Context(), os.Args[0], "-test.run=^TestHoldLockHelper$")
 	cmd.Env = append(os.Environ(), holdLockEnv+"="+dir)
 	stdin, err := cmd.StdinPipe()
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer stdin.Close()
+	t.Cleanup(func() { _ = stdin.Close() })
 	stdout, err := cmd.StdoutPipe()
 	if err != nil {
 		t.Fatal(err)
@@ -430,18 +447,11 @@ func TestKilledSessionLeavesNoStaleURL(t *testing.T) {
 		_ = cmd.Wait()
 		t.Fatalf("helper: %q, %v", got, err)
 	}
-	_, err = review.OpenStore(dir, "k")
-	if le, ok := errors.AsType[*review.LockedError](err); !ok || le.URL != "http://127.0.0.1:1/#stale" {
-		t.Errorf("OpenStore while the helper serves: err = %v; want its URL", err)
-	}
-	if err := cmd.Process.Kill(); err != nil {
-		t.Fatal(err)
-	}
-	_ = cmd.Wait()
-
-	openStore(t, dir, "k")
-	_, err = review.OpenStore(dir, "k")
-	if le, ok := errors.AsType[*review.LockedError](err); !ok || le.URL != "" {
-		t.Fatalf("OpenStore after a killed session: err = %v; want a LockedError without URL", err)
+	return func() {
+		t.Helper()
+		if err := cmd.Process.Kill(); err != nil {
+			t.Fatal(err)
+		}
+		_ = cmd.Wait()
 	}
 }

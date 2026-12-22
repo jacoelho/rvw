@@ -10,6 +10,7 @@ import (
 
 	"github.com/jacoelho/rvw/internal/iface"
 	"github.com/jacoelho/rvw/internal/review"
+	"github.com/jacoelho/rvw/internal/reviewapi"
 	"github.com/jacoelho/rvw/internal/source"
 )
 
@@ -33,45 +34,6 @@ func (d *derivation) run(ctx context.Context, x iface.Extractor, snap *source.Sn
 	if ctx.Err() == nil {
 		d.report.Store(result)
 	}
-}
-
-type reportRow struct {
-	Old       *interfaceRangeJSON `json:"old,omitzero"`
-	New       *interfaceRangeJSON `json:"new,omitzero"`
-	OldCause  *interfaceRangeJSON `json:"old_cause,omitzero"`
-	NewCause  *interfaceRangeJSON `json:"new_cause,omitzero"`
-	Kind      iface.RowKind       `json:"kind"`
-	Package   string              `json:"package,omitzero"`
-	Scope     iface.ScopeKind     `json:"scope,omitzero"`
-	Subject   string              `json:"subject,omitzero"`
-	Reason    string              `json:"reason,omitzero"`
-	Name      string              `json:"name,omitzero"`
-	Status    iface.Status        `json:"status,omitzero"`
-	Verdict   iface.Verdict       `json:"verdict,omitzero"`
-	Messages  []string            `json:"messages"`
-	Index     int                 `json:"index"`
-	Matches   int                 `json:"matches"`
-	Different bool                `json:"different"`
-}
-
-type reportPage struct {
-	Next            *int         `json:"next"`
-	State           iface.State  `json:"state"`
-	Error           string       `json:"error,omitzero"`
-	Scope           string       `json:"scope"`
-	Filter          iface.Filter `json:"filter"`
-	Rows            []reportRow  `json:"rows"`
-	Compared        int          `json:"compared"`
-	Unchecked       int          `json:"unchecked"`
-	Excluded        int          `json:"excluded"`
-	Symbols         int          `json:"symbols"`
-	Diagnostics     int          `json:"diagnostics"`
-	Agent           int          `json:"agent"`
-	BreakingSymbols int          `json:"breaking_symbols"`
-	Breaking        int          `json:"breaking"`
-	All             int          `json:"all"`
-	Offset          int          `json:"offset"`
-	Total           int          `json:"total"`
 }
 
 func selection(raw string) (iface.Selection, error) {
@@ -121,13 +83,14 @@ func (s *Server) getDerived(w http.ResponseWriter, r *http.Request, g *generatio
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
 	}
-	out := reportPage{State: v.State, Error: v.Error, Scope: v.Scope, Compared: v.Compared, Unchecked: len(v.Unchecked), Excluded: len(v.Excluded),
+	out := reviewapi.ReportPage{State: reviewapi.DerivationState(v.State), Error: v.Error, Scope: v.Scope, Compared: v.Compared, Unchecked: len(v.Unchecked), Excluded: len(v.Excluded),
 		Symbols: len(v.Symbols), Diagnostics: len(v.Diagnostics), Agent: v.AgentCount(), BreakingSymbols: v.BreakingSymbols, Breaking: v.Breaking, All: v.All,
-		Filter: q.Filter, Offset: q.Offset, Total: page.Total}
+		Filter: reviewapi.ReportFilter(q.Filter), Offset: q.Offset, Total: page.Total}
 	for _, row := range page.Rows {
-		item := reportRow{Kind: row.Kind, Index: row.Index, Matches: row.Matches, Different: row.Different, Scope: row.Scope, Subject: row.Subject, Reason: row.Reason}
+		item := reviewapi.ReportRow{Kind: reviewapi.RowKind(row.Kind), Index: row.Index, Matches: row.Matches, Different: row.Different, Scope: reviewapi.ScopeKind(row.Scope), Subject: row.Subject, Reason: row.Reason}
 		if d := row.Finding; d != nil {
-			item.Name, item.Package, item.Status, item.Verdict, item.Messages = d.Name, d.Package, d.Status, d.Verdict, d.Messages
+			item.Name, item.Package, item.Messages = d.Name, d.Package, d.Messages
+			item.Status, item.Verdict = reviewapi.InterfaceStatus(d.Status), reviewapi.Verdict(d.Verdict)
 			item.Old, item.New = toInterfaceRangeJSON(d.Old), toInterfaceRangeJSON(d.New)
 			item.OldCause, item.NewCause = toInterfaceRangeJSON(d.OldCause), toInterfaceRangeJSON(d.NewCause)
 		}
@@ -167,9 +130,5 @@ func (s *Server) getDerivedQuotes(w http.ResponseWriter, r *http.Request, g *gen
 		s.fail(w, r, err)
 		return
 	}
-	out := make([]interfaceQuoteJSON, len(quotes))
-	for k, q := range quotes {
-		out[k] = interfaceQuoteJSON{Old: toQuoteJSON(q.Old), New: toQuoteJSON(q.New)}
-	}
-	s.writeJSON(w, out)
+	s.writeJSON(w, toInterfaceQuotesJSON(quotes))
 }

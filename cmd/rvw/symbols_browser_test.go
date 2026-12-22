@@ -10,6 +10,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/jacoelho/rvw/acceptance/support"
 )
 
 const symbolsOpen = `document.querySelector("dialog.symbols[open]") !== null`
@@ -198,7 +200,7 @@ func TestBrowserSymbolsLongNames(t *testing.T) {
 	pg := openPage(t, p)
 	pg.ready()
 	pg.openSymbols()
-	pg.send("Emulation.setDeviceMetricsOverride", map[string]any{"width": 420, "height": viewHeight, "deviceScaleFactor": 1, "mobile": false})
+	pg.send("Emulation.setDeviceMetricsOverride", map[string]any{"width": 420, "height": support.ViewHeight, "deviceScaleFactor": 1, "mobile": false})
 	pg.frames()
 	pg.waitTrue("only the 100 edited declarations", `document.querySelector(".symbols-count").textContent === "100"`)
 	pg.press("End", "End", 35, 0)

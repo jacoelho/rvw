@@ -14,7 +14,10 @@ jobs:
   test:
     runs-on: macos-latest
     steps:
+      # The acceptance tests compare with a build of an earlier commit.
       - uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
 
       - uses: actions/setup-go@v6
         with:

@@ -1,11 +1,12 @@
 // The page's copy of the review. The server is authoritative: State is the one writer of every
 // fact here, and applies a change only after the server has saved it.
 
-import { type Api, type ChangedFile, type Comment, type CommentSite, type DeriveState, compareOrder, type Diagram, type EarlierComment, type InterfaceChange, type EarlierPlacement, type EarlierStatus, HttpError, type LineCount, type MovedComment, type Placement, type QuoteLimits, type RenameDetection, type ReviewStep, type SearchLimits, type Session, type Side } from "./api";
+import { type Api, type ChangedFile, type Comment, type CommentSite, type DeriveState, compareOrder, type Diagram, type DraftFields, type EarlierComment, type InterfaceChange, type EarlierPlacement, type EarlierStatus, HttpError, type LineCount, type MovedComment, type Placement, type QuoteLimits, type RenameDetection, type ReviewStep, type SearchLimits, type Session, type Side } from "./api";
 
 /**
  * What changed, for listeners to refresh only what shows it:
  * - draft: comments or viewed marks;
+ * - summary: the summary, saved by another client;
  * - counts: line counts, or their completion or error;
  * - generated: the generated-file marks arrived;
  * - changed: whether the change under review changed since this generation's snapshot;
@@ -14,10 +15,10 @@ import { type Api, type ChangedFile, type Comment, type CommentSite, type Derive
  * - hide: the Hide whitespace setting changed;
  * - derivation: rvw's interface derivation ended (REQ-NAV-019).
  */
-export type Change = "draft" | "counts" | "generated" | "changed" | "superseded" | "whitespace" | "hide" | "derivation";
+export type Change = "draft" | "summary" | "counts" | "generated" | "changed" | "superseded" | "whitespace" | "hide" | "derivation";
 
 /** The server calls State makes. */
-export type ReviewApi = Pick<Api, "session" | "createComment" | "editComment" | "deleteComment" | "deleteComments" | "setViewed" | "setSummary" | "status" | "setHideWhitespace" | "copyEarlier">;
+export type ReviewApi = Pick<Api, "draft" | "createComment" | "editComment" | "deleteComment" | "deleteComments" | "setViewed" | "setSummary" | "status" | "setHideWhitespace" | "copyEarlier">;
 
 /**
  * How saving a comment ended. A refused save (412) reloads the comments from the server first.
@@ -50,11 +51,6 @@ export class State {
   readonly interfaceChanges: readonly InterfaceChange[];
   /** rvw derives this change's interface changes (REQ-NAV-019). */
   readonly derives: boolean;
-  /**
-   * Files with a comment or an earlier comment when the page loaded. Round groups leave them out,
-   * and fix that at load so a file does not move between groups as the human comments.
-   */
-  readonly commentedAtStart: ReadonlySet<number>;
   private readonly commentById = new Map<string, Comment>();
   private readonly viewedFiles: Set<number>;
   private readonly countByFile = new Map<number, LineCount>();
@@ -71,6 +67,9 @@ export class State {
   private whitespaceFailure = "";
   private hideWs: boolean;
   private deriveState: DeriveState;
+  private arrangementCounter = 0;
+  /** The revision of the draft last loaded; 0 is none. */
+  private draftRevision = 0;
   private readonly listeners = new Set<(c: Change) => void>();
   /** The last write in flight; writes run one at a time, so they apply in the order they were made. */
   private writing: Promise<unknown> = Promise.resolve();
@@ -98,10 +97,6 @@ export class State {
     this.derives = s.derives;
     this.deriveState = s.derives ? "running" : "none";
     for (const c of s.comments) this.commentById.set(c.id, c);
-    const commented = new Set<number>();
-    for (const c of s.comments) if (c.file !== null) commented.add(c.file);
-    for (const e of s.earlier) if (e.file !== null) commented.add(e.file);
-    this.commentedAtStart = commented;
   }
 
   get comments(): ReadonlyMap<string, Comment> {
@@ -142,6 +137,10 @@ export class State {
   }
   get whitespaceError(): string {
     return this.whitespaceFailure;
+  }
+  /** The server's arrangement counter; an Arrangement with a lower version may be out of date. */
+  get arrangementVersion(): number {
+    return this.arrangementCounter;
   }
   get hideWhitespace(): boolean {
     return this.hideWs;
@@ -281,7 +280,6 @@ export class State {
   setSummary(text: string): Promise<void> {
     return this.write(async () => {
       await this.api.setSummary(text);
-      // Only the Finish dialog edits the summary, and it already shows the text; nothing to notify.
       this.summaryValue = text;
     });
   }
@@ -301,6 +299,9 @@ export class State {
       this.notify("superseded");
       return;
     }
+    this.arrangementCounter = s.arrangement;
+    // Loaded between writes, so a reply from before a write cannot undo it here.
+    if (s.draft !== this.draftRevision) await this.write(() => this.reload());
     if (s.changed !== this.sourceChanged) {
       this.sourceChanged = s.changed;
       this.notify("changed");
@@ -382,13 +383,35 @@ export class State {
     return comment ? { kind: "changed", comment } : { kind: "deleted" };
   }
 
-  /** Replaces the comments with the server's. */
+  /** Replaces the draft with the server's. */
   private async reload(): Promise<ReadonlyMap<string, Comment>> {
-    const s = await this.api.session();
+    const d = await this.api.draft();
+    this.draftRevision = d.revision;
+    if (d.summary !== this.summaryValue) {
+      this.summaryValue = d.summary;
+      this.notify("summary");
+    }
+    const changed = !this.shows(d);
     this.commentById.clear();
-    for (const c of s.comments) this.commentById.set(c.id, c);
-    this.notify("draft");
+    for (const c of d.comments) this.commentById.set(c.id, c);
+    this.viewedFiles.clear();
+    for (const i of d.viewed) this.viewedFiles.add(i);
+    if (changed) this.notify("draft");
+    if (d.hideWhitespace !== this.hideWs) {
+      this.hideWs = d.hideWhitespace;
+      this.notify("hide");
+    }
     return this.commentById;
+  }
+
+  /** Whether this copy holds d's comments and viewed marks. A comment's version names its content. */
+  private shows(d: DraftFields): boolean {
+    return (
+      d.comments.length === this.commentById.size &&
+      d.comments.every((c) => this.commentById.get(c.id)?.version === c.version) &&
+      d.viewed.length === this.viewedFiles.size &&
+      d.viewed.every((i) => this.viewedFiles.has(i))
+    );
   }
 
   private notify(c: Change): void {

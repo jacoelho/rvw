@@ -518,6 +518,25 @@ type wsStatusDTO struct {
 	WhitespaceDone  bool   `json:"whitespace_done"`
 }
 
+// whitespaceMarks polls /api/status until the whitespace-only marks are done and returns that reply.
+func (f *fixture) whitespaceMarks() wsStatusDTO {
+	f.t.Helper()
+	deadline := time.Now().Add(20 * time.Second)
+	for {
+		r := f.do(http.MethodGet, "/api/status", "")
+		f.mustStatus(r, http.StatusOK, "GET /api/status")
+		var st wsStatusDTO
+		decode(f.t, r.body, &st)
+		if st.WhitespaceDone {
+			return st
+		}
+		if time.Now().After(deadline) {
+			f.t.Fatalf("whitespace-only files not done after 20s: last status %s", r.body)
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+}
+
 // TestWhitespaceOnlyFiles covers the file half of AC-DIFF-004 at GET /api/status: only a file
 // changed in indentation alone is reported, and ws_known=1 leaves the list out.
 func TestWhitespaceOnlyFiles(t *testing.T) {
@@ -549,21 +568,7 @@ func TestWhitespaceOnlyFiles(t *testing.T) {
 		t.Fatalf("the fixture's rename was not detected: %+v", s.Files[i])
 	}
 
-	deadline := time.Now().Add(20 * time.Second)
-	var st wsStatusDTO
-	for {
-		r := f.do(http.MethodGet, "/api/status", "")
-		f.mustStatus(r, http.StatusOK, "GET /api/status")
-		st = wsStatusDTO{}
-		decode(t, r.body, &st)
-		if st.WhitespaceDone {
-			break
-		}
-		if time.Now().After(deadline) {
-			t.Fatalf("whitespace-only files not done after 20s: last status %s", r.body)
-		}
-		time.Sleep(20 * time.Millisecond)
-	}
+	st := f.whitespaceMarks()
 	if st.WhitespaceError != "" {
 		t.Errorf("whitespace_error %q", st.WhitespaceError)
 	}

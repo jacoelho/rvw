@@ -74,6 +74,7 @@ func TestValidateNeedsSeedAndSourceAndRefusesJSON(t *testing.T) {
 		{[]string{"validate", "last"}, "--seed"},
 		{[]string{"validate", "--seed", "s.json"}, "name a source"},
 		{[]string{"validate", "--seed", "s.json", "last", "--json"}, "--json"},
+		{[]string{"validate", "--seed", "s.json", "last", "--web"}, "--web"},
 		{[]string{"last", "validate"}, "unexpected argument"},
 	} {
 		if _, err := parseArgs(tc.args); err == nil || !strings.Contains(err.Error(), tc.want) {

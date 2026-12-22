@@ -8,6 +8,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/jacoelho/rvw/acceptance/support"
 )
 
 func TestBrowserSymbolsStress(t *testing.T) {
@@ -30,7 +32,7 @@ func TestBrowserSymbolsStress(t *testing.T) {
 		w.write(fmt.Sprintf("p%04d_test.go", i), head)
 	}
 	w.commit("head")
-	sharedBrowser(t)
+	support.SharedChrome(t)
 	started := time.Now()
 	p := w.start(procOptions{}, "last", "--seed", w.seedFile("seed.json", `{"comments":[`+strings.Join(seed, ",")+`]}`))
 	p.waitURL()
@@ -76,10 +78,10 @@ func TestBrowserSymbolsStress(t *testing.T) {
 	var heap struct {
 		UsedSize float64 `json:"usedSize"`
 	}
-	if err := pg.b.call(pg.session, "HeapProfiler.collectGarbage", nil, nil); err != nil {
+	if err := pg.tab.Call("HeapProfiler.collectGarbage", nil, nil); err != nil {
 		t.Fatal(err)
 	}
-	if err := pg.b.call(pg.session, "Runtime.getHeapUsage", nil, &heap); err != nil {
+	if err := pg.tab.Call("Runtime.getHeapUsage", nil, &heap); err != nil {
 		t.Fatal(err)
 	}
 	t.Logf("retained %.3f MiB", heap.UsedSize/(1024*1024))

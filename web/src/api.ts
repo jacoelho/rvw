@@ -121,19 +121,28 @@ export interface EarlierPlacement {
 /** How far rename detection ran for the changed-file list. */
 export type RenameDetection = "full" | "missing_blobs" | "limit_exceeded";
 
-export interface Session {
-  readonly source: string;
-  readonly renameDetection: RenameDetection;
-  readonly files: readonly ChangedFile[];
+/** The part of a review that its pages and terminals change. */
+export interface DraftFields {
   readonly comments: readonly Comment[];
   readonly summary: string;
   readonly viewed: readonly number[];
+  /** The draft's Hide whitespace setting (REQ-DIFF-012). */
+  readonly hideWhitespace: boolean;
+}
+
+export interface Draft extends DraftFields {
+  /** StatusReply.draft for this content. */
+  readonly revision: number;
+}
+
+export interface Session extends DraftFields {
+  readonly source: string;
+  readonly renameDetection: RenameDetection;
+  readonly files: readonly ChangedFile[];
   readonly quoteLimits: QuoteLimits;
   readonly searchLimits: SearchLimits;
   /** How often to poll GET /api/status, in milliseconds; the server derives it from its close grace (Q-42). */
   readonly statusIntervalMs: number;
-  /** The draft's Hide whitespace setting (REQ-DIFF-012). */
-  readonly hideWhitespace: boolean;
   /** The newest delivery the review ledger records, or undefined when it records none. */
   readonly lastReviewAt: Date | undefined;
   readonly earlier: readonly EarlierComment[];
@@ -332,6 +341,49 @@ export interface LineCount {
   readonly binary: boolean;
 }
 
+/** How the file list is ordered: by the agent's review steps or by directory (REQ-NAV-012). */
+export type FileOrder = "agent" | "tree";
+
+/** A row that groups files apart from the tree; it starts collapsed unless a filter is set. */
+export type GroupKind = "vendored" | "generated" | "round";
+
+interface RowPlace {
+  readonly key: string;
+  readonly label: string;
+  readonly depth: number;
+}
+
+interface HoldingRow extends RowPlace {
+  readonly count: number;
+}
+
+export type ArrangementRow =
+  | ({ readonly kind: "step"; readonly step: number } & HoldingRow)
+  /** The heading over the files outside every step; it contains nothing. */
+  | ({ readonly kind: "other" } & RowPlace)
+  | ({ readonly kind: "dir" } & HoldingRow)
+  | ({ readonly kind: GroupKind; readonly collapsed: boolean } & HoldingRow)
+  | ({ readonly kind: "file"; readonly file: number } & RowPlace);
+
+/** The file list the server arranged (REQ-NAV-011, REQ-NAV-013). */
+export interface Arrangement {
+  /** The status poll's arrangement counter this reflects. */
+  readonly version: number;
+  /** Every file index in shown order, whatever the filter. */
+  readonly order: readonly number[];
+  /** Every row the filter leaves, top to bottom, those below collapsed rows too. */
+  readonly rows: readonly ArrangementRow[];
+}
+
+/** A file the file search found. */
+export interface RankedFile {
+  readonly file: number;
+  /** Whether the query matched the file's old path rather than its path. */
+  readonly old: boolean;
+  /** The matched parts of that path: UTF-16 offsets, each a start and an exclusive end. */
+  readonly ranges: readonly (readonly [number, number])[];
+}
+
 /** One reply of the status poll. */
 export interface StatusReply {
   /** The current generation; a page showing another reloads. */
@@ -351,6 +403,10 @@ export interface StatusReply {
   readonly whitespace: readonly number[] | null;
   readonly whitespaceError: string;
   readonly derivation: DeriveState;
+  /** Rises when the arrangement may have changed. */
+  readonly arrangement: number;
+  /** Rises when a client changes the draft. */
+  readonly draft: number;
 }
 
 /**
@@ -586,9 +642,21 @@ export class Api {
     return toFileReply(await this.json("GET", `/api/file?${query}`, undefined, signal));
   }
 
+  /** The file list in order, for the files among files whose path or old path contains filter. */
+  async arrangement(order: FileOrder, filter: string, files: readonly ChangedFile[], signal?: AbortSignal): Promise<Arrangement> {
+    const params = new URLSearchParams({ order, filter });
+    return toArrangement(await this.json("GET", `/api/arrangement?${params}`, undefined, signal), files.length);
+  }
+
   /** Unchanged lines from..to of a gap; since asks for a gap of the interdiff. */
   async context(i: number, from: number, to: number, since: boolean, signal?: AbortSignal): Promise<ContextLines> {
     return toContextLines(await this.json("GET", `/api/file/context?i=${i}&from=${from}&to=${to}${since ? "&scope=since" : ""}`, undefined, signal));
+  }
+
+  /** The draft as it is now. */
+  async draft(): Promise<Draft> {
+    const o = obj(await this.json("GET", "/api/draft"), "draft");
+    return { ...toDraftFields(o), revision: num(o["draft"], "draft counter") };
   }
 
   /**
@@ -679,6 +747,16 @@ export class Api {
 
   async cancel(): Promise<void> {
     await this.send("POST", "/api/cancel");
+  }
+
+  /**
+   * The files a query matches, best first; order puts equal matches and an empty query's files in
+   * their shown order.
+   */
+  async rankFiles(query: string, order: FileOrder, files: readonly ChangedFile[], signal: AbortSignal): Promise<RankedFile[]> {
+    const params = new URLSearchParams({ q: query, order });
+    const o = obj(await this.json("GET", `/api/files?${params}`, undefined, signal), "file search");
+    return arr(o["files"], "ranked files").map((v) => toRankedFile(v, files));
   }
 
   /**
@@ -895,20 +973,26 @@ function toFile(v: unknown): ChangedFile {
   };
 }
 
+function toDraftFields(o: Record<string, unknown>): DraftFields {
+  return {
+    comments: arr(o["comments"], "comments").map(toComment),
+    summary: str(o["summary"], "summary"),
+    viewed: arr(o["viewed"], "viewed").map((i) => num(i, "viewed index")),
+    hideWhitespace: bool(o["hide_whitespace"], "hide_whitespace"),
+  };
+}
+
 function toSession(v: unknown): Session {
   const o = obj(v, "session");
   const files = arr(o["files"], "files").map(toFile);
   return {
+    ...toDraftFields(o),
     source: str(o["source"], "source"),
     renameDetection: oneOf(o["rename_detection"], ["full", "missing_blobs", "limit_exceeded"] as const, "rename_detection"),
     files,
-    comments: arr(o["comments"], "comments").map(toComment),
-    summary: str(o["summary"], "summary"),
-    viewed: arr(o["viewed"], "viewed").map((i) => num(i, "viewed index")),
     quoteLimits: toQuoteLimits(o["quotes"]),
     searchLimits: toSearchLimits(o["search"]),
     statusIntervalMs: toStatusInterval(o["status_interval_ms"]),
-    hideWhitespace: bool(o["hide_whitespace"], "hide_whitespace"),
     lastReviewAt: o["last_review_at"] === undefined ? undefined : date(o["last_review_at"], "last_review_at"),
     earlier: o["earlier"] === undefined ? [] : arr(o["earlier"], "earlier").map((e) => toEarlier(e, files.length)),
     generation: toGeneration(o["generation"]),
@@ -1122,6 +1206,59 @@ function toSteps(v: unknown, files: number): ReviewStep[] {
   });
 }
 
+function toFileIndex(v: unknown, files: number): number {
+  const n = num(v, "file index");
+  if (!Number.isInteger(n) || n < 0 || n >= files) throw new BadReply(`file index ${n}`);
+  return n;
+}
+
+function toRankedFile(v: unknown, files: readonly ChangedFile[]): RankedFile {
+  const o = obj(v, "ranked file");
+  const file = toFileIndex(o["file"], files.length);
+  const old = o["old"] !== undefined && bool(o["old"], "ranked old path");
+  const path = old ? files[file]!.renamedFrom : files[file]!.path;
+  if (path === undefined) throw new BadReply(`file ${file} has no old path`);
+  let at = 0;
+  const ranges = arr(o["ranges"], "ranked ranges").map((r): [number, number] => {
+    const pair = arr(r, "ranked range");
+    const start = num(pair[0], "range start");
+    const end = num(pair[1], "range end");
+    if (start < at || end <= start || end > path.length) throw new BadReply(`ranked range ${start}, ${end}`);
+    at = end;
+    return [start, end];
+  });
+  return { file, old, ranges };
+}
+
+function toArrangement(v: unknown, files: number): Arrangement {
+  const o = obj(v, "arrangement");
+  const file = (f: unknown): number => toFileIndex(f, files);
+  return {
+    version: num(o["version"], "arrangement version"),
+    order: arr(o["order"], "arrangement order").map(file),
+    rows: arr(o["rows"], "arrangement rows").map((r) => {
+      const row = obj(r, "arrangement row");
+      const place = { key: str(row["key"], "row key"), label: str(row["label"], "row label"), depth: num(row["depth"], "row depth") };
+      const count = (): number => num(row["count"], "row count");
+      const kind = oneOf(row["kind"], ROW_KINDS, "row kind");
+      switch (kind) {
+        case "step":
+          return { ...place, kind, step: num(row["step"], "row step"), count: count() };
+        case "other":
+          return { ...place, kind };
+        case "dir":
+          return { ...place, kind, count: count() };
+        case "file":
+          return { ...place, kind, file: file(row["file"]) };
+        default:
+          return { ...place, kind, count: count(), collapsed: row["collapsed"] !== undefined && bool(row["collapsed"], "row collapsed") };
+      }
+    }),
+  };
+}
+
+const ROW_KINDS = ["step", "other", "dir", "vendored", "generated", "round", "file"] as const;
+
 function toGeneration(v: unknown): number {
   const g = num(v, "generation");
   if (g < 1) throw new BadReply(`generation ${g}`);
@@ -1187,6 +1324,8 @@ function toStatus(v: unknown): StatusReply {
     whitespace: whitespaceDone ? whitespace : null,
     whitespaceError: optStr(o["whitespace_error"], "whitespace_error") ?? "",
     derivation: oneOf(o["derivation"], DERIVE_STATES, "derivation"),
+    arrangement: num(o["arrangement"], "arrangement counter"),
+    draft: num(o["draft"], "draft counter"),
   };
 }
 

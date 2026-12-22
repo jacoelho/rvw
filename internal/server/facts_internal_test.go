@@ -4,6 +4,7 @@ import (
 	"errors"
 	"slices"
 	"sync"
+	"sync/atomic"
 	"testing"
 
 	"github.com/jacoelho/rvw/internal/source"
@@ -18,7 +19,7 @@ const (
 )
 
 func newFacts() *contentFacts {
-	return &contentFacts{vendored: []bool{false, true, false, false}}
+	return &contentFacts{vendored: []bool{false, true, false, false}, arranged: &atomic.Uint64{}}
 }
 
 func genMarks() []bool { return []bool{false, false, true, false} }

@@ -18,6 +18,7 @@ import (
 
 	"github.com/jacoelho/rvw/internal/iface"
 	"github.com/jacoelho/rvw/internal/review"
+	"github.com/jacoelho/rvw/internal/reviewapi"
 	"github.com/jacoelho/rvw/internal/round"
 	"github.com/jacoelho/rvw/internal/source"
 )
@@ -56,7 +57,7 @@ const (
 	minCloseGrace = 2 * time.Millisecond
 	// maxStatusInterval caps the UI's status poll; with defaultCheckInterval it keeps the change
 	// notice within REQ-SES-010's 20 s.
-	maxStatusInterval = 5 * time.Second
+	maxStatusInterval = 4 * time.Second
 	// defaultCheckInterval is Config.CheckInterval's default (REQ-SES-014).
 	defaultCheckInterval = 10 * time.Second
 	readHeaderTimout     = 10 * time.Second
@@ -117,6 +118,9 @@ type Server struct {
 	// pageClosed is set before Run ends the session because the page closed, so Abandon reports
 	// PageClosed rather than Interrupted for the session's interrupted fate.
 	pageClosed atomic.Bool
+	// arranged is the status reply's arrangement counter. Raise it only after the change is
+	// visible to readers: a client that loads the old rows at the new count never asks again.
+	arranged atomic.Uint64
 }
 
 // New returns a server for cfg. It panics if cfg.CloseGrace is non-zero and below 2 ms.
@@ -143,7 +147,7 @@ func New(cfg Config) *Server {
 		slots: make(chan struct{}, fileSlots), presence: newPresence(grace),
 		statusInterval: min(maxStatusInterval, grace/2), checkInterval: check,
 	}
-	s.gen.Store(&generation{id: 1, snap: snap, prior: round.NewPrior(snap, cfg.Ledger), reads: s.newReads(snap)})
+	s.gen.Store(s.newGeneration(1, snap, s.newReads(snap), nil))
 	return s
 }
 
@@ -218,6 +222,9 @@ func (s *Server) Run(ctx context.Context, ln net.Listener) (Outcome, error) {
 	return outcome, runErr
 }
 
+// Held is closed once a client has held a presence connection, as the terminal UI does while it runs.
+func (s *Server) Held() <-chan struct{} { return s.presence.first }
+
 // Abandon ends the session now, giving up on any delivery in progress, and returns the session's
 // outcome: Finished, DeliveryFailed, Cancelled, PageClosed when Run ended the session because the
 // page closed, or Interrupted. It is safe to call concurrently with Run and handlers, is
@@ -267,9 +274,12 @@ func URL(addr, token string) string {
 func (s *Server) handler(addr string) http.Handler {
 	api := http.NewServeMux()
 	// Requests that read a generation's file indexes or facts, or write the draft, are bound to the
-	// generation the page shows; the session document is the current one's. Status, cancel and the
-	// close notice are not: they work while a refresh runs and from a page showing any generation.
+	// generation the page shows; the session document is the current one's. Status, cancel,
+	// presence and the close notice are not: they work while a refresh runs and from a page showing any generation.
 	api.HandleFunc("GET /api/session", s.loading(s.getSession))
+	api.HandleFunc("GET /api/draft", s.bound(draftOnly(s.getDraft)))
+	api.HandleFunc("GET /api/arrangement", s.bound(s.getArrangement))
+	api.HandleFunc("GET /api/files", s.bound(s.getFiles))
 	api.HandleFunc("GET /api/file", s.bound(s.getFile))
 	api.HandleFunc("GET /api/file/context", s.bound(s.getContext))
 	api.HandleFunc("GET /api/quotes", s.bound(draftOnly(s.getQuotes)))
@@ -289,6 +299,7 @@ func (s *Server) handler(addr string) http.Handler {
 	api.HandleFunc("POST /api/refresh", s.postRefresh)
 	api.HandleFunc("POST /api/cancel", s.postCancel)
 	api.HandleFunc("GET /api/status", s.getStatus)
+	api.HandleFunc("GET /api/presence", s.getPresence)
 	api.HandleFunc("POST /api/page-closed", s.postPageClosed)
 
 	assets := http.FileServerFS(s.cfg.Assets)
@@ -319,7 +330,7 @@ func (s *Server) handler(addr string) http.Handler {
 			http.Error(w, "cross-origin request refused", http.StatusForbidden)
 			return
 		}
-		page, err := parsePageID(r.Header.Get(pageHeader))
+		page, err := parsePageID(r.Header.Get(reviewapi.PageHeader))
 		if err != nil {
 			http.Error(w, err.Error(), http.StatusBadRequest)
 			return
@@ -355,6 +366,7 @@ func setSecurityHeaders(h http.Header) {
 // but no count is published before the marks: until they land, counts wait in held, so a generated
 // file's count is never published and a client at cursor 0 gets the marks before any count.
 type contentFacts struct {
+	arranged  *atomic.Uint64 // raised once marks land
 	genErr    string
 	countErr  string
 	vendored  []bool // by file index; set before either read starts
@@ -388,12 +400,12 @@ type factsView struct {
 }
 
 // newContentFacts returns the facts for files, with no read started.
-func newContentFacts(snap *source.Snapshot) *contentFacts {
+func newContentFacts(snap *source.Snapshot, arranged *atomic.Uint64) *contentFacts {
 	vendored := make([]bool, snap.FileCount())
 	for i := range vendored {
 		vendored[i] = snap.VendoredDir(i) != ""
 	}
-	return &contentFacts{vendored: vendored}
+	return &contentFacts{vendored: vendored, arranged: arranged}
 }
 
 // markWhitespace publishes the whitespace-only files whole: a failed read (err set) publishes none,
@@ -407,6 +419,14 @@ func (c *contentFacts) markWhitespace(found []int, err error) {
 		return
 	}
 	c.ws = found
+	c.arranged.Add(1)
+}
+
+// marks returns the generated and the whitespace-only files whose marks have landed.
+func (c *contentFacts) marks() (generated, whitespace []int) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.generated, c.ws
 }
 
 // run reads the facts and returns when every read has ended; cancelling ctx ends them.
@@ -451,6 +471,7 @@ func (c *contentFacts) mark(gen []bool, err error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.gen, c.generated, c.genDone = gen, marks, true
+	c.arranged.Add(1)
 	if err != nil {
 		c.genErr = err.Error()
 	}

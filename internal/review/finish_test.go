@@ -520,3 +520,52 @@ func TestAbandonRacingFinish(t *testing.T) {
 		}
 	}
 }
+
+func TestHeldDraftGoesWhenItIsReleased(t *testing.T) {
+	t.Parallel()
+	finish := func(t *testing.T, s *review.Session, deliver func(review.Result) error) error {
+		t.Helper()
+		return second(s.Finish(t.Context(), deliver))
+	}
+	check := func(t *testing.T, st *review.Store, when string, want bool) {
+		t.Helper()
+		if got := fileExists(t, st.Path()); got != want {
+			t.Errorf("%s: the draft exists = %v, want %v", when, got, want)
+		}
+	}
+	t.Run("released after the delivery", func(t *testing.T) {
+		t.Parallel()
+		s, st, _ := startQuoting(t)
+		s.HoldDraft()
+		if err := finish(t, s, new(counter).deliver); err != nil {
+			t.Fatal(err)
+		}
+		check(t, st, "delivered", true)
+		if err := s.ReleaseDraft(); err != nil {
+			t.Fatal(err)
+		}
+		check(t, st, "released", false)
+	})
+	t.Run("released during the delivery", func(t *testing.T) {
+		t.Parallel()
+		s, st, _ := startQuoting(t)
+		s.HoldDraft()
+		if err := finish(t, s, func(review.Result) error { return s.ReleaseDraft() }); err != nil {
+			t.Fatal(err)
+		}
+		check(t, st, "delivered", false)
+	})
+	t.Run("released after a failed delivery", func(t *testing.T) {
+		t.Parallel()
+		s, st, _ := startQuoting(t)
+		s.HoldDraft()
+		broken := errors.New("stdout closed")
+		if err := finish(t, s, func(review.Result) error { return broken }); !errors.Is(err, broken) {
+			t.Fatalf("Finish = %v, want the deliver error", err)
+		}
+		if err := s.ReleaseDraft(); err != nil {
+			t.Fatal(err)
+		}
+		check(t, st, "released", true)
+	})
+}

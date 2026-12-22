@@ -18,6 +18,25 @@ const maxEdits = 256
 // Range is a changed span [start, end) in UTF-16 code units, the unit JavaScript strings index by.
 type Range [2]int
 
+// Bytes returns the byte ranges of s that rs covers.
+func Bytes(s string, rs []Range) [][2]int {
+	out := make([][2]int, 0, len(rs))
+	unit, at := 0, 0
+	offset := func(units int) int {
+		for at < len(s) && unit < units {
+			r, size := utf8.DecodeRuneInString(s[at:])
+			unit += utf16.RuneLen(r)
+			at += size
+		}
+		return at
+	}
+	for _, r := range rs {
+		from := offset(r[0])
+		out = append(out, [2]int{from, offset(r[1])})
+	}
+	return out
+}
+
 // Diff returns the changed ranges of a and b. ok is false when either line is longer than
 // MaxChars or the lines differ by more than maxEdits tokens.
 func Diff(a, b string) (ra, rb []Range, ok bool) {

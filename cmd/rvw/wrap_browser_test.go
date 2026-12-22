@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"strings"
 	"testing"
+
+	"github.com/jacoelho/rvw/acceptance/support"
 )
 
 // Line-wrapping (REQ-DIFF-013, AC-DIFF-005) locators.
@@ -270,7 +272,7 @@ func TestBrowserWrapKeepsTallLine(t *testing.T) {
 	pg.waitTrue("wrapping on", `document.querySelector(".diff.wrap") !== null`)
 	resize := func(width int) {
 		t.Helper()
-		pg.send("Emulation.setDeviceMetricsOverride", map[string]any{"width": width, "height": viewHeight, "deviceScaleFactor": 1, "mobile": false})
+		pg.send("Emulation.setDeviceMetricsOverride", map[string]any{"width": width, "height": support.ViewHeight, "deviceScaleFactor": 1, "mobile": false})
 		pg.frames()
 	}
 	type span struct{ Top, Bottom, ViewTop, ViewBottom float64 }
@@ -304,7 +306,7 @@ func TestBrowserWrapKeepsTallLine(t *testing.T) {
 
 	resize(800)
 	narrow := scrollPast()
-	resize(viewWidth)
+	resize(support.ViewWidth)
 	if r := row(); r.Bottom-r.Top >= narrow.Bottom-narrow.Top-60 {
 		pg.fatalf("test would be vacuous: widening the window shrank the wrapped row from %vpx to %vpx", narrow.Bottom-narrow.Top, r.Bottom-r.Top)
 	}

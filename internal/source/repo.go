@@ -247,6 +247,9 @@ type Repo struct {
 	closed    bool
 }
 
+// TopLevel returns the root directory of the worktree.
+func (r *Repo) TopLevel() string { return r.topLevel }
+
 // Open finds the worktree containing dir and checks the git version.
 func Open(ctx context.Context, dir string) (*Repo, error) {
 	probe := newRunner(dir)

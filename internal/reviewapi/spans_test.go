@@ -1,4 +1,4 @@
-package server
+package reviewapi_test
 
 import (
 	"encoding/json/v2"
@@ -7,11 +7,12 @@ import (
 	"testing"
 
 	"github.com/jacoelho/rvw/internal/highlight"
+	"github.com/jacoelho/rvw/internal/reviewapi"
 )
 
 func TestHighlightWireClasses(t *testing.T) {
 	t.Parallel()
-	spans := spansJSON{
+	spans := reviewapi.Spans{
 		{Text: " "},
 		{Class: highlight.ClassKeyword, Text: "var"},
 		{Class: highlight.ClassString, Text: `"x"`},
@@ -41,5 +42,22 @@ func TestHighlightWireClasses(t *testing.T) {
 	}
 	if !slices.EqualFunc(got, want, maps.Equal) {
 		t.Errorf("highlight spans = %s, want %v", wire, want)
+	}
+	var back reviewapi.Spans
+	if err := json.Unmarshal(wire, &back); err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(back, spans) {
+		t.Errorf("decoding %s = %v, want %v", wire, back, spans)
+	}
+}
+
+func TestSpansRefuseOtherShapes(t *testing.T) {
+	t.Parallel()
+	for _, wire := range []string{`[{"x":"k","t":"x"}]`, `{"t":"x"}`} {
+		var got reviewapi.Spans
+		if err := json.Unmarshal([]byte(wire), &got, json.RejectUnknownMembers(true)); err == nil {
+			t.Errorf("decoding %s = %v, want an error", wire, got)
+		}
 	}
 }

@@ -3,6 +3,8 @@ package main
 import (
 	"strings"
 	"testing"
+
+	"github.com/jacoelho/rvw/acceptance/support"
 )
 
 func TestInFileJumpWhileCommentContextLoadsStillFoldsSidebar(t *testing.T) {
@@ -26,7 +28,7 @@ func TestInFileJumpWhileCommentContextLoadsStillFoldsSidebar(t *testing.T) {
 	p.waitURL()
 	pg := openPage(t, p)
 	pg.ready()
-	pg.send("Emulation.setDeviceMetricsOverride", map[string]any{"width": 700, "height": viewHeight, "deviceScaleFactor": 1, "mobile": false})
+	pg.send("Emulation.setDeviceMetricsOverride", map[string]any{"width": 700, "height": support.ViewHeight, "deviceScaleFactor": 1, "mobile": false})
 	pg.frames()
 	const open = `document.getElementById("app").classList.contains("files-open")`
 
@@ -45,9 +47,6 @@ func TestInFileJumpWhileCommentContextLoadsStillFoldsSidebar(t *testing.T) {
 	pg.frames()
 	pg.eval(`window.rvwContextHold = null; window.rvwContextRelease()`, nil)
 	pg.waitTrue("the gap comment shown", `document.querySelector(".d-comment") !== null`)
-	pg.frames()
-	if pg.bool(open) {
-		pg.fatalf("b.txt is shown but the sidebar stayed open after an in-file jump")
-	}
+	pg.waitTrue("the sidebar folded after the in-file jump", "!"+open)
 	pg.noPageErrors()
 }

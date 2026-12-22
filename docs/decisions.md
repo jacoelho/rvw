@@ -1929,3 +1929,38 @@ Rejected:
 - **Comparing with the real index.** Staging a file would then change the answer.
 - **Comparing a copy of the index from before `git add -A` with the written tree.** It has no gap between two commands,
   but it copies the whole index a second time for every snapshot and misses every unmerged entry.
+
+## Q-72 — Terminal UI
+
+Accepted by the repository owner on 2026-12-22 for contract revision 23. Agents run inside terminal
+multiplexers such as Rex and herdr, where a browser window takes the human away from the agent. rvw therefore gets a
+terminal UI for the same review.
+
+Decision: the terminal UI is a second client of the loopback API that the page uses. `rvw` opens it in the terminal
+where a human typed the command, or in a new pane beside the agent in Rex or herdr; otherwise, and with `--web`, it
+opens the browser. `rvw attach` opens it on a running review. It is written in Go with
+Bubble Tea, Bubbles and Lip Gloss.
+
+It changes four earlier decisions:
+
+- **Q-04** removed a terminal UI because two presentation stacks repeat work. That objection holds for rules, not for
+  drawing, so the rules both clients need moved to the server, and each client only draws.
+- **Q-42** keeps its rule that rvw has no heartbeat. The terminal UI holds a connection open instead of sending a close
+  notice, so a killed terminal counts as closed.
+- **Q-47** ranked file names in the page, because a round trip for each key press costs time. The server ranks them now,
+  so the rule exists once. The owner accepted this move on 2026-12-22.
+- **Q-61** arranged the file list in the page, because generated and whitespace-only marks arrive later and regroup it.
+  The server arranges it now, and a version counter in the status tells clients when to read it again.
+
+Rejected:
+
+- **The terminal UI calling `review` and `source` directly.** A pane is another process, and the draft has one writer.
+- **The review URL in the pane's command.** `ps` would show the token.
+- **A shared interface for components.** Their data and results differ, so it would hide types and save no code.
+- **Go and TypeScript types generated from one schema.** It adds a tool and a third description of the shapes.
+- **A library for the diagrams (sketch).** rvw uses one layout of it, while the library and its modules made the binary
+  about 5 MB larger.
+- **rvw's own text fields and styles instead of Bubbles and Lip Gloss.** The owner chose on 2026-12-22 to keep the
+  libraries of the Bubble Tea authors. rvw refuses to open a comment in the terminal that Bubbles would change.
+- **Terminal copies of the arrangement and ranking code.** Two copies of a rule drift apart.
+- **Enter as the answer to a question that deletes or ends something.** It is pressed by habit; `y` is not.

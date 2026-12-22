@@ -112,7 +112,8 @@ func TestDerivedInterface(t *testing.T) {
 		req.Emit("m", []iface.Extracted{
 			{Package: "m", Name: "F", Status: iface.Modified, Verdict: iface.VerdictBreaking, Messages: []string{"changed type"},
 				Old: &iface.Site{Path: "a.go", Lines: source.LineRange{Start: 2, End: 3}}, New: &iface.Site{Path: "a.go", Lines: source.LineRange{Start: 2, End: 3}}},
-			{Package: "m", Name: "U", Status: iface.Removed, Verdict: iface.VerdictCompatible, Old: &iface.Site{Path: "untouched.go", Lines: source.LineRange{Start: 1, End: 1}}},
+			{Package: "m", Name: "U", Status: iface.Removed, Verdict: iface.VerdictCompatible, Old: &iface.Site{Path: "untouched.go", Lines: source.LineRange{Start: 1, End: 1}},
+				OldCause: &iface.Site{Path: "a.go", Lines: source.LineRange{Start: 3, End: 3}}, NewCause: &iface.Site{Path: "a.go", Lines: source.LineRange{Start: 3, End: 3}}},
 			{Package: "m", Verdict: iface.VerdictBreaking, Messages: []string{"unmapped"}},
 		})
 		return iface.Outcome{Unchecked: []iface.NotDerived{{Scope: iface.ScopeDirectory, Subject: "m/b", Reason: "new: b.go:1: undefined: x"}}}, nil
@@ -176,12 +177,15 @@ func TestDerivedInterface(t *testing.T) {
 	type pairDTO struct {
 		Old *quoteDTO `json:"old"`
 		New *quoteDTO `json:"new"`
+
+		OldCause *quoteDTO `json:"old_cause"`
+		NewCause *quoteDTO `json:"new_cause"`
 	}
 	resp = f.do(http.MethodGet, "/api/interface/derived/quotes?d=1&d=0", "")
 	f.mustStatus(resp, http.StatusOK, "derived quotes")
 	var quotes []pairDTO
 	decode(t, resp.body, &quotes)
-	wantQuotes := []pairDTO{{}, {Old: &quoteDTO{Code: []string{"", "func F() {}"}}, New: &quoteDTO{Code: []string{"", "func F(int) {}"}}}}
+	wantQuotes := []pairDTO{{OldCause: &quoteDTO{Code: []string{"func F() {}"}}, NewCause: &quoteDTO{Code: []string{"func F(int) {}"}}}, {Old: &quoteDTO{Code: []string{"", "func F() {}"}}, New: &quoteDTO{Code: []string{"", "func F(int) {}"}}}}
 	if !reflect.DeepEqual(quotes, wantQuotes) {
 		t.Errorf("derived quotes = %s; want %s", mustJSON(t, quotes), mustJSON(t, wantQuotes))
 	}

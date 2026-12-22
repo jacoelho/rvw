@@ -1,7 +1,7 @@
 # rvw
 
 `rvw` is the human checkpoint in an agent loop. An agent runs one blocking command. You review the
-change in your browser and finish the review. `rvw` then prints your review on stdout for the
+change in a terminal or in your browser and finish the review. `rvw` then prints your review on stdout for the
 agent and exits.
 
 macOS only. Requires `git` 2.50 or newer on `PATH`.
@@ -40,12 +40,44 @@ Options:
 | Option | Effect |
 | --- | --- |
 | `--json` | print the result as JSON instead of Markdown |
+| `--web` | open the review in the browser, also from a terminal |
 | `--seed <file\|->` | add agent comments from a JSON seed document; `-` reads stdin |
 | `-h`, `--help` | show help |
 
-`rvw` listens on a random port of `127.0.0.1`, prints the review URL on stderr and opens it in
-your default browser. If the browser doesn't open, copy the URL from stderr into your browser
-while `rvw` is running. Keep the URL private.
+`rvw` listens on a random port of `127.0.0.1` and prints the review URL on stderr. When you type the
+command in a terminal, the review opens there, and the result is printed when it closes; you can redirect it with
+`rvw last > review.md`. When an agent runs it inside Rex or herdr, the review opens in a new pane beside the agent.
+Otherwise, with `--web`, or when the pane does not open within 10 seconds, `rvw` opens the URL in your default browser.
+If the browser doesn't open, copy the URL from stderr into your browser while `rvw` is running. Keep the URL private.
+
+While a review is running, `rvw attach` in its worktree opens it in your terminal; `rvw attach <id>` opens one of
+several. Closing a terminal or a page keeps the review running while another one shows it.
+
+### In the terminal
+
+The terminal UI shows the same review as the page, with the file list beside the diff from 100 columns and one of them
+below that. `tab` moves between them. The bottom row names the most useful keys, and `?` lists every key.
+
+| Key | Action |
+| --- | --- |
+| `j` `k` | next, previous file |
+| `n` `p` | next, previous hunk |
+| `]` `[` | next, previous comment, also in other files |
+| `c`, `C` | comment on the line, on the file |
+| `V` | select lines, then `c` to comment on them |
+| `enter` | edit the comment at the cursor, or show the lines left out there |
+| `v` | mark the file viewed and go to the next one that is not; on a heading, mark all its files |
+| `/`, `ctrl+k` | filter the file list; search file names, and file contents after `#` |
+| `s`, `w`, `h` | side by side or unified; wrap long lines; hide whitespace changes |
+| `t`, `a` | the agent's order or the tree; the changes since your last review or all changes |
+| `S` | the changed declarations of a Go file |
+| `1` `2` `3` | the files, the agent's diagrams, the interface changes |
+| `r` | refresh to a new snapshot |
+| `o` | open the review in the browser |
+| `ctrl+s` | save a comment; open Finish, and there send the review |
+
+The mouse works too: click files, lines and buttons, drag across line numbers to select a range, and scroll. Because
+`rvw` takes the mouse, hold Option (iTerm2, Terminal) or Shift (most others) to select text in the terminal.
 
 ### In the browser
 

@@ -104,11 +104,21 @@ linters:
             - $all
           allow:
             - $gostd
+            - charm.land/bubbles/v2/key$
+            - charm.land/bubbles/v2/textarea$
+            - charm.land/bubbles/v2/textinput$
+            - charm.land/bubbletea/v2$
+            - charm.land/cvt$
+            - charm.land/lipgloss/v2$
             - github.com/alecthomas/chroma/v2
+            - github.com/charmbracelet/colorprofile$
+            - github.com/charmbracelet/ultraviolet$
+            - github.com/charmbracelet/x/ansi$
             - github.com/jacoelho/rvw
             - golang.org/x/mod/modfile$
             - golang.org/x/mod/module$
             - golang.org/x/exp/apidiff$
+            - golang.org/x/sys/unix$
             - golang.org/x/tools/go/packages$
           deny:
             - pkg: encoding/json$
@@ -125,11 +135,15 @@ linters:
             - $gostd
             - github.com/jacoelho/rvw/internal/iface$
             - github.com/jacoelho/rvw/internal/language/go/interfaces$
+            - github.com/jacoelho/rvw/internal/pane$
             - github.com/jacoelho/rvw/internal/review$
+            - github.com/jacoelho/rvw/internal/reviewclient$
             - github.com/jacoelho/rvw/internal/round$
             - github.com/jacoelho/rvw/internal/server$
             - github.com/jacoelho/rvw/internal/source$
+            - github.com/jacoelho/rvw/internal/tui$
             - github.com/jacoelho/rvw/web$
+            - golang.org/x/sys/unix$
 
         server-production:
           list-mode: strict
@@ -138,14 +152,222 @@ linters:
             - "!**/*_test.go"
           allow:
             - $gostd
+            - github.com/jacoelho/rvw/internal/arrangement$
             - github.com/jacoelho/rvw/internal/language/go/declarations$
             - github.com/jacoelho/rvw/internal/highlight$
             - github.com/jacoelho/rvw/internal/iface$
             - github.com/jacoelho/rvw/internal/language$
             - github.com/jacoelho/rvw/internal/review$
+            - github.com/jacoelho/rvw/internal/reviewapi$
             - github.com/jacoelho/rvw/internal/round$
             - github.com/jacoelho/rvw/internal/source$
             - github.com/jacoelho/rvw/internal/worddiff$
+
+        # The wire format, for the server and any client. A client must not reach the domain through it.
+        reviewapi-production:
+          list-mode: strict
+          files:
+            - "**/internal/reviewapi/*.go"
+            - "!**/*_test.go"
+          allow:
+            - $gostd
+            - github.com/jacoelho/rvw/internal/highlight$
+            - github.com/jacoelho/rvw/internal/worddiff$
+
+        arrangement-production:
+          list-mode: strict
+          files:
+            - "**/internal/arrangement/*.go"
+            - "!**/*_test.go"
+          allow:
+            - $gostd
+
+        reviewclient-production:
+          list-mode: strict
+          files:
+            - "**/internal/reviewclient/*.go"
+            - "!**/*_test.go"
+          allow:
+            - $gostd
+            - github.com/jacoelho/rvw/internal/reviewapi$
+
+        visible-production:
+          list-mode: strict
+          files:
+            - "**/internal/visible/*.go"
+            - "!**/*_test.go"
+          allow:
+            - $gostd
+
+        pane-production:
+          list-mode: strict
+          files:
+            - "**/internal/pane/*.go"
+            - "!**/*_test.go"
+          allow:
+            - $gostd
+
+        # The terminal UI is a client of the server: it reaches a review only through reviewclient.
+        tui-production:
+          list-mode: strict
+          files:
+            - "**/internal/tui/*.go"
+            - "!**/*_test.go"
+          allow:
+            - $gostd
+            - charm.land/bubbletea/v2$
+            - charm.land/lipgloss/v2$
+            - github.com/charmbracelet/colorprofile$
+            - github.com/charmbracelet/x/ansi$
+            - github.com/jacoelho/rvw/internal/reviewapi$
+            - github.com/jacoelho/rvw/internal/reviewclient$
+            - github.com/jacoelho/rvw/internal/tui/cells$
+            - github.com/jacoelho/rvw/internal/tui/composer$
+            - github.com/jacoelho/rvw/internal/tui/finish$
+            - github.com/jacoelho/rvw/internal/tui/diagramview$
+            - github.com/jacoelho/rvw/internal/tui/diffview$
+            - github.com/jacoelho/rvw/internal/tui/filetree$
+            - github.com/jacoelho/rvw/internal/tui/ifaceview$
+            - github.com/jacoelho/rvw/internal/tui/lineedit$
+            - github.com/jacoelho/rvw/internal/tui/palette$
+            - github.com/jacoelho/rvw/internal/tui/rows$
+            - github.com/jacoelho/rvw/internal/tui/theme$
+
+        tui-cells-production:
+          list-mode: strict
+          files:
+            - "**/internal/tui/cells/*.go"
+            - "!**/*_test.go"
+          allow:
+            - $gostd
+            - charm.land/lipgloss/v2$
+            - github.com/charmbracelet/x/ansi$
+            - github.com/jacoelho/rvw/internal/visible$
+
+        tui-rows-production:
+          list-mode: strict
+          files:
+            - "**/internal/tui/rows/*.go"
+            - "!**/*_test.go"
+          allow:
+            - $gostd
+
+        tui-theme-production:
+          list-mode: strict
+          files:
+            - "**/internal/tui/theme/*.go"
+            - "!**/*_test.go"
+          allow:
+            - $gostd
+            - charm.land/lipgloss/v2$
+            - github.com/jacoelho/rvw/internal/highlight$
+            - github.com/jacoelho/rvw/internal/tui/cells$
+            - github.com/jacoelho/rvw/internal/worddiff$
+
+        # A component gets data and draws it. It knows neither the client nor another component.
+        tui-diffview-production:
+          list-mode: strict
+          files:
+            - "**/internal/tui/diffview/*.go"
+            - "!**/*_test.go"
+          allow:
+            - $gostd
+            - github.com/jacoelho/rvw/internal/reviewapi$
+            - github.com/jacoelho/rvw/internal/tui/cells$
+            - github.com/jacoelho/rvw/internal/tui/rows$
+            - github.com/jacoelho/rvw/internal/tui/theme$
+            - charm.land/lipgloss/v2$
+
+        tui-diagramview-production:
+          list-mode: strict
+          files:
+            - "**/internal/tui/diagramview/*.go"
+            - "!**/*_test.go"
+          allow:
+            - $gostd
+            - charm.land/lipgloss/v2$
+            - github.com/jacoelho/rvw/internal/reviewapi$
+            - github.com/jacoelho/rvw/internal/tui/cells$
+            - github.com/jacoelho/rvw/internal/tui/rows$
+            - github.com/jacoelho/rvw/internal/tui/theme$
+
+        tui-composer-production:
+          list-mode: strict
+          files:
+            - "**/internal/tui/composer/*.go"
+            - "!**/*_test.go"
+          allow:
+            - $gostd
+            - charm.land/bubbles/v2/key$
+            - charm.land/bubbles/v2/textarea$
+            - charm.land/bubbletea/v2$
+            - github.com/charmbracelet/x/ansi$
+            - github.com/jacoelho/rvw/internal/tui/cells$
+            - github.com/jacoelho/rvw/internal/tui/theme$
+
+        tui-lineedit-production:
+          list-mode: strict
+          files:
+            - "**/internal/tui/lineedit/*.go"
+            - "!**/*_test.go"
+          allow:
+            - $gostd
+            - charm.land/bubbles/v2/key$
+            - charm.land/bubbles/v2/textinput$
+            - charm.land/bubbletea/v2$
+            - github.com/jacoelho/rvw/internal/tui/cells$
+            - github.com/jacoelho/rvw/internal/tui/theme$
+
+        tui-palette-production:
+          list-mode: strict
+          files:
+            - "**/internal/tui/palette/*.go"
+            - "!**/*_test.go"
+          allow:
+            - $gostd
+            - charm.land/bubbletea/v2$
+            - github.com/jacoelho/rvw/internal/reviewapi$
+            - github.com/jacoelho/rvw/internal/tui/cells$
+            - github.com/jacoelho/rvw/internal/tui/lineedit$
+            - github.com/jacoelho/rvw/internal/tui/rows$
+            - github.com/jacoelho/rvw/internal/tui/theme$
+            - github.com/jacoelho/rvw/internal/worddiff$
+
+        tui-ifaceview-production:
+          list-mode: strict
+          files:
+            - "**/internal/tui/ifaceview/*.go"
+            - "!**/*_test.go"
+          allow:
+            - $gostd
+            - github.com/jacoelho/rvw/internal/reviewapi$
+            - github.com/jacoelho/rvw/internal/tui/cells$
+            - github.com/jacoelho/rvw/internal/tui/rows$
+            - github.com/jacoelho/rvw/internal/tui/theme$
+            - github.com/jacoelho/rvw/internal/worddiff$
+
+        tui-finish-production:
+          list-mode: strict
+          files:
+            - "**/internal/tui/finish/*.go"
+            - "!**/*_test.go"
+          allow:
+            - $gostd
+            - github.com/jacoelho/rvw/internal/reviewapi$
+            - github.com/jacoelho/rvw/internal/tui/rows$
+            - github.com/jacoelho/rvw/internal/tui/theme$
+
+        tui-filetree-production:
+          list-mode: strict
+          files:
+            - "**/internal/tui/filetree/*.go"
+            - "!**/*_test.go"
+          allow:
+            - $gostd
+            - github.com/jacoelho/rvw/internal/reviewapi$
+            - github.com/jacoelho/rvw/internal/tui/cells$
+            - github.com/jacoelho/rvw/internal/tui/rows$
+            - github.com/jacoelho/rvw/internal/tui/theme$
 
         round-production:
           list-mode: strict
@@ -291,6 +513,7 @@ linters:
         - empty
         - stdlib
         - generic
+        - charm.land/bubbletea/v2.Model
 
     dupl:
       threshold: 120
