@@ -51,7 +51,7 @@ type finishing struct { //nolint:govet // fieldalignment: there is one
 	view    finish.Model
 	summary *composer.Model // nil when the terminal cannot edit the summary
 	note    string          // about the last request, until the next key
-	busy    bool            // a request runs, and keys wait for it
+	busy    bool            // a request runs, and only the focus moves
 	sending bool            // and it sends the review
 }
 

@@ -227,10 +227,11 @@ func (m *root) press(msg tea.KeyPressMsg) tea.Cmd {
 	case msg.IsRepeat && msg.String() == keyCtrlS:
 		return nil
 	case m.finish != nil && m.dialog == dialogNone && m.editor == nil:
-		if m.finish.busy && a != actAskQuit {
+		if !m.finish.busy {
+			m.finish.note = ""
+		} else if a != actAskQuit && a != actNextControl {
 			return nil
 		}
-		m.finish.note = ""
 	}
 	if a == actNone {
 		return m.write(msg)

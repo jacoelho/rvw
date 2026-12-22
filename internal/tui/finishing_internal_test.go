@@ -348,3 +348,18 @@ func TestFinishListsEarlierCommentsAfterARefresh(t *testing.T) {
 	m.Update(next)
 	has(t, m, "after the refresh", "about a file that left")
 }
+
+func TestTabMovesTheFocusWhileTheReviewIsCopied(t *testing.T) {
+	t.Parallel()
+	m, _ := finishingReview(t, deliver(t, reviewapi.Delivery{}))
+	save(m)
+	m.settle(goalCopy)
+	before := m.mode()
+	press(m, tea.KeyTab)
+	if m.mode() == before {
+		t.Error("tab is lost while the review is copied")
+	}
+	if got := shownText(m); !strings.Contains(got, "Copying…") {
+		t.Errorf("after tab the screen no longer says that the review is copied:\n%s", got)
+	}
+}
