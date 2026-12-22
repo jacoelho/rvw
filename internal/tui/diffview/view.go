@@ -5,8 +5,6 @@ import (
 	"slices"
 	"strings"
 
-	"charm.land/lipgloss/v2"
-
 	"github.com/jacoelho/rvw/internal/reviewapi"
 	"github.com/jacoelho/rvw/internal/tui/cells"
 	"github.com/jacoelho/rvw/internal/tui/theme"
@@ -114,7 +112,7 @@ func (m *Model) box(t theme.Theme, r row, cursor theme.Cursor, inset []string) s
 		edge = end
 	case rowCardText, rowNote, rowGap, rowHidden, rowHunk, rowLine, rowWrap, rowNoEOL, rowInset:
 	}
-	if r.card.comment == nil && style.GetBold() {
+	if r.card.comment == nil && style.Bold {
 		style = t.Quiet
 	}
 	left += edge
@@ -197,7 +195,7 @@ func (m *Model) half(t theme.Theme, r row, side Side, width int, cursor theme.Cu
 }
 
 // text draws a row that is not code, below the text of the code.
-func text(t theme.Theme, s string, base lipgloss.Style, gutter, width int, cursor theme.Cursor) string {
+func text(t theme.Theme, s string, base cells.Style, gutter, width int, cursor theme.Cursor) string {
 	return t.Row(cursor, base).Render(t.Meter.Fit(cursor.Sign()+strings.Repeat(" ", gutter)+s, width))
 }
 

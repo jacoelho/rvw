@@ -1938,7 +1938,11 @@ terminal UI for the same review.
 
 Decision: the terminal UI is a second client of the loopback API that the page uses. `rvw` opens it in the terminal
 where a human typed the command, or in a new pane beside the agent in Rex or herdr; otherwise, and with `--web`, it
-opens the browser. `rvw attach` opens it on a running review. It is written in Go with Bubble Tea.
+opens the browser. `rvw attach` opens it on a running review.
+
+It is written in Go with Bubble Tea, which reads the keys and the mouse, restores the terminal and sends only what
+changed on the screen. The modules that Bubble Tea itself needs are used directly where rvw needs them too, and a
+terminal emulator is used by the tests only. Text fields, styles and the drawing of diagrams are rvw's own code.
 
 It changes four earlier decisions:
 
@@ -1957,5 +1961,8 @@ Rejected:
 - **The review URL in the pane's command.** `ps` would show the token.
 - **A shared interface for components.** Their data and results differ, so it would hide types and save no code.
 - **Go and TypeScript types generated from one schema.** It adds a tool and a third description of the shapes.
+- **Libraries for text fields (Bubbles), styles (Lip Gloss) and diagrams (sketch).** rvw needs a small part of each, and
+  each brings modules of its own. Bubbles also drops some characters from the text it opens, and a comment must stay as
+  it was written.
 - **Terminal copies of the arrangement and ranking code.** Two copies of a rule drift apart.
 - **Enter as the answer to a question that deletes or ends something.** It is pressed by habit; `y` is not.

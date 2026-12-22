@@ -4,8 +4,6 @@ import (
 	"fmt"
 	"strings"
 
-	"charm.land/lipgloss/v2"
-
 	"github.com/jacoelho/rvw/internal/tui/cells"
 	"github.com/jacoelho/rvw/internal/tui/theme"
 )
@@ -206,7 +204,7 @@ func (c *chart) drawGap(t theme.Theme, l layer, y int) []cells.Run {
 
 func marked(change, label string) string { return strings.TrimSpace(sign(change) + " " + label) }
 
-func signStyle(t theme.Theme, sign string) lipgloss.Style {
+func signStyle(t theme.Theme, sign string) cells.Style {
 	switch sign {
 	case "+":
 		return t.Plus

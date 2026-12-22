@@ -7,7 +7,6 @@ import (
 	"strings"
 	"testing"
 
-	"charm.land/lipgloss/v2"
 	"github.com/charmbracelet/x/ansi"
 
 	"github.com/jacoelho/rvw/internal/reviewapi"
@@ -165,7 +164,7 @@ func TestSelectedNodeIsShownWithAHeavyBorder(t *testing.T) {
 func TestNodesHaveTheColourOfTheirChange(t *testing.T) {
 	t.Parallel()
 	dark := theme.New(cells.Meter{}, theme.Dark)
-	for change, style := range map[string]lipgloss.Style{"added": dark.Plus, "removed": dark.Minus, "modified": dark.Changed} {
+	for change, style := range map[string]cells.Style{"added": dark.Plus, "removed": dark.Minus, "modified": dark.Changed} {
 		var m diagramview.Drawing
 		m.Show(pair(reviewapi.Node{Label: "same"}, reviewapi.Node{Label: "日本", Change: change}, reviewapi.Edge{}))
 		m.Resize(cells.Meter{}, 60, 8)
@@ -180,7 +179,7 @@ func TestArrowsHaveTheColourOfTheirChange(t *testing.T) {
 	t.Parallel()
 	dark := theme.New(cells.Meter{}, theme.Dark)
 	d := reviewapi.Diagram{Nodes: []reviewapi.Node{{Label: "from"}}}
-	want := map[string]lipgloss.Style{"one": dark.Plus, "two": dark.Minus, "three": dark.Changed, "four": dark.Text}
+	want := map[string]cells.Style{"one": dark.Plus, "two": dark.Minus, "three": dark.Changed, "four": dark.Text}
 	for i, to := range []struct{ label, change string }{{"one", "added"}, {"two", "removed"}, {"three", "modified"}, {"four", ""}} {
 		d.Nodes = append(d.Nodes, reviewapi.Node{Label: to.label})
 		d.Edges = append(d.Edges, reviewapi.Edge{To: i + 1, Change: to.change})

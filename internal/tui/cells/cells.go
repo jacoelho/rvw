@@ -7,7 +7,6 @@ import (
 	"strings"
 	"unicode/utf8"
 
-	"charm.land/lipgloss/v2"
 	"github.com/charmbracelet/x/ansi"
 
 	"github.com/jacoelho/rvw/internal/visible"
@@ -28,7 +27,7 @@ func GraphemeMeter() Meter { return Meter{method: ansi.GraphemeWidth} }
 
 // Run is a piece of a line in one style.
 type Run struct {
-	Style lipgloss.Style
+	Style Style
 	Text  string
 }
 
@@ -162,7 +161,7 @@ func oneLine(text string) string {
 
 // Line draws one line of code from the cell offset on, in exactly width cells, with fill after its end.
 // The runs together are the line; its final carriage return is not drawn.
-func (m Meter) Line(runs []Run, offset, width int, fill lipgloss.Style) string {
+func (m Meter) Line(runs []Run, offset, width int, fill Style) string {
 	p := painter{meter: m, from: offset, to: offset + width}
 	var whole strings.Builder
 	for _, r := range runs {
@@ -190,7 +189,7 @@ func (m Meter) LineWidth(line string) int {
 		return len(line)
 	}
 	p := painter{meter: m, from: math.MaxInt, to: math.MaxInt}
-	p.paint(line, 0, len(line), lipgloss.Style{})
+	p.paint(line, 0, len(line), Style{})
 	return p.cell
 }
 
@@ -204,7 +203,7 @@ type painter struct {
 	drawn    int
 }
 
-func (p *painter) paint(line string, at, end int, style lipgloss.Style) {
+func (p *painter) paint(line string, at, end int, style Style) {
 	for at < end && p.cell < p.to {
 		cluster, width := line[at:at+1], 1
 		if line[at] >= utf8.RuneSelf || (at+1 < end && line[at+1] >= utf8.RuneSelf) {

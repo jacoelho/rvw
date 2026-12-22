@@ -5,7 +5,6 @@ import (
 	"strings"
 	"testing"
 
-	"charm.land/lipgloss/v2"
 	"github.com/charmbracelet/x/ansi"
 
 	"github.com/jacoelho/rvw/internal/tui/cells"
@@ -14,9 +13,9 @@ import (
 func line(m cells.Meter, offset, width int, texts ...string) string {
 	runs := make([]cells.Run, len(texts))
 	for i, s := range texts {
-		runs[i] = cells.Run{Text: s, Style: lipgloss.NewStyle()}
+		runs[i] = cells.Run{Text: s, Style: cells.Style{}}
 	}
-	return m.Line(runs, offset, width, lipgloss.NewStyle())
+	return m.Line(runs, offset, width, cells.Style{})
 }
 
 func TestLineDrawsExactlyTheWindow(t *testing.T) {

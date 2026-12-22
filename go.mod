@@ -5,7 +5,6 @@ go 1.27
 require (
 	charm.land/bubbletea/v2 v2.3.0
 	charm.land/cvt v1.0.1
-	charm.land/lipgloss/v2 v2.1.1
 	github.com/charmbracelet/colorprofile v0.4.3
 	github.com/charmbracelet/ultraviolet v0.0.0-20261204153200-39a299002c94
 	github.com/charmbracelet/x/ansi v0.12.1

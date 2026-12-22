@@ -106,7 +106,6 @@ linters:
             - $gostd
             - charm.land/bubbletea/v2$
             - charm.land/cvt$
-            - charm.land/lipgloss/v2$
             - github.com/alecthomas/chroma/v2
             - github.com/charmbracelet/colorprofile$
             - github.com/charmbracelet/ultraviolet$
@@ -213,7 +212,6 @@ linters:
           allow:
             - $gostd
             - charm.land/bubbletea/v2$
-            - charm.land/lipgloss/v2$
             - github.com/charmbracelet/colorprofile$
             - github.com/charmbracelet/x/ansi$
             - github.com/jacoelho/rvw/internal/reviewapi$
@@ -237,7 +235,6 @@ linters:
             - "!**/*_test.go"
           allow:
             - $gostd
-            - charm.land/lipgloss/v2$
             - github.com/charmbracelet/x/ansi$
             - github.com/jacoelho/rvw/internal/visible$
 
@@ -256,7 +253,6 @@ linters:
             - "!**/*_test.go"
           allow:
             - $gostd
-            - charm.land/lipgloss/v2$
             - github.com/jacoelho/rvw/internal/highlight$
             - github.com/jacoelho/rvw/internal/tui/cells$
 
@@ -273,7 +269,6 @@ linters:
             - github.com/jacoelho/rvw/internal/tui/rows$
             - github.com/jacoelho/rvw/internal/tui/theme$
             - github.com/jacoelho/rvw/internal/worddiff$
-            - charm.land/lipgloss/v2$
 
         tui-diagramview-production:
           list-mode: strict
@@ -282,7 +277,6 @@ linters:
             - "!**/*_test.go"
           allow:
             - $gostd
-            - charm.land/lipgloss/v2$
             - github.com/jacoelho/rvw/internal/reviewapi$
             - github.com/jacoelho/rvw/internal/tui/cells$
             - github.com/jacoelho/rvw/internal/tui/rows$
