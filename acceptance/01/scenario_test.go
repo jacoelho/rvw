@@ -77,8 +77,9 @@ var (
 	refreshedFresh = lines("added entry %d", 34)
 )
 
-// newRepository gives world a feature branch, two commits and uncommitted changes, with every kind of
-// changed file the ticket names.
+// newRepository gives world a feature branch, two commits and uncommitted changes. Among the changed
+// files are renamed, deleted, generated, vendored, binary and whitespace-only ones, and a package that
+// does not parse.
 func newRepository(world *support.World) {
 	world.Write("go.mod", "module example.org/e\n\ngo 1.22\n")
 	world.Write("bad/y.go", "package bad\n\nfunc Y() {}\n")

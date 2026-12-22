@@ -21,8 +21,6 @@ import (
 
 const baseCommit = "02641da0ad9cf2219edaed1f8f4a48db609ac3b7"
 
-// TestRepliesMatchBaseBuild sends the same requests to a build of baseCommit and to the current
-// build, each on its own copy of one repository, and expects the same status, Content-Type and body.
 func TestRepliesMatchBaseBuild(t *testing.T) {
 	out, err := exec.CommandContext(t.Context(), "go", "env", "GOCACHE").Output()
 	if err != nil {
