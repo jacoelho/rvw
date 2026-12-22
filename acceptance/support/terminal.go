@@ -3,6 +3,7 @@
 package support
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"image/color"
@@ -86,7 +87,8 @@ func (w *World) StartTerminal(options TerminalOptions, program string, args ...s
 	go func() {
 		defer close(term.ended)
 		if err := term.cmd.Wait(); err != nil {
-			if _, exited := errors.AsType[*exec.ExitError](err); !exited {
+			// Wait reports the end of the test instead of success for a program that exits just as it is killed.
+			if _, exited := errors.AsType[*exec.ExitError](err); !exited && !errors.Is(err, context.Canceled) {
 				w.t.Errorf("wait for %s: %v", program, err)
 			}
 		}
