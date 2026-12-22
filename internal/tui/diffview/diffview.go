@@ -146,7 +146,7 @@ func (m *Model) placeOf(i int) place {
 func (m *Model) find(p place) int {
 	if p.card != "" {
 		if i := m.index(func(r row) bool { return r.card != nil && r.card.id == p.card }); i >= 0 {
-			for p.part > 0 && i+1 < len(m.rows) && m.rows[i+1].card == m.rows[i].card {
+			for p.part > 0 && i+1 < len(m.rows) && m.rows[i+1].card == m.rows[i].card && m.rows[i+1].kind != rowCardEnd {
 				i, p.part = i+1, p.part-1
 			}
 			return i
@@ -222,7 +222,7 @@ func (m *Model) Move(n int) {
 }
 
 func (m *Model) passes(r row) bool {
-	return r.kind == rowWrap || m.split && r.box() && r.side != m.side
+	return r.kind == rowWrap || r.kind == rowCardEnd || m.split && r.box() && r.side != m.side
 }
 
 // Page moves the cursor by n windows.
@@ -381,7 +381,7 @@ func (m *Model) EndSelection() { m.selecting = false }
 // scroll keeps the cursor on the screen, or the inset while there is one.
 func (m *Model) scroll() {
 	first, focus, last := m.cursor, m.cursor, m.cursor
-	for last+1 < len(m.rows) && m.rows[last+1].kind == rowWrap {
+	for last+1 < len(m.rows) && (m.rows[last+1].kind == rowWrap || m.rows[last+1].kind == rowCardEnd) {
 		last++
 	}
 	if at, ok := m.insetRow(); ok {
@@ -495,7 +495,7 @@ func (m *Model) Click(x, y int) bool {
 	if y < 0 || y >= m.page || i >= len(m.rows) {
 		return false
 	}
-	for m.rows[i].kind == rowWrap {
+	for m.rows[i].kind == rowWrap || m.rows[i].kind == rowCardEnd {
 		i--
 	}
 	r := m.rows[i]

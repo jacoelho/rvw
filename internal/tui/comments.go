@@ -335,7 +335,7 @@ func (m *root) setViewed(files []int) {
 func (m *root) moveComment(step int) tea.Cmd {
 	if m.shown == none || m.shown != m.wanted || !m.diff.MoveComment(step) {
 		if !m.tree.MoveToFile(step, func(file int) bool { return m.facts.Comments[file] > 0 }) {
-			m.flash = "No more comments."
+			m.flash = "No more comments in this review."
 			return nil
 		}
 		m.focus = panelDiff

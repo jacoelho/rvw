@@ -145,3 +145,23 @@ func TestChangedWordsAndSyntaxKeepTheText(t *testing.T) {
 		t.Errorf("the line is %q", text)
 	}
 }
+
+func TestLineThatGoesOnPastTheEdgeSaysSo(t *testing.T) {
+	t.Parallel()
+	var m diffview.Model
+	m.Show(reviewapi.File{}, reviewapi.FileDiff{Kind: reviewapi.KindText, Hunks: []reviewapi.Hunk{{
+		Header: "@@", Blocks: []reviewapi.Block{{Add: []reviewapi.Line{{New: 1, Text: "0123456789"}, {New: 2, Text: "01234567"}}}},
+	}}})
+	const width = 22 // 8 cells of code
+	if got := viewWide(&m, width, 3); !strings.Contains(got, "+ 0123456…") || !strings.Contains(got, "+ 01234567") {
+		t.Errorf("the cut line has no mark, or the whole one has:\n%s", got)
+	}
+	m.Sideways(8)
+	if got := viewWide(&m, width, 3); !strings.Contains(got, "+ 23456789") {
+		t.Errorf("at its end the line is\n%s", got)
+	}
+	m.ToggleWrap()
+	if got := viewWide(&m, width, 4); strings.Contains(got, "…") {
+		t.Errorf("a wrapped line is marked as cut:\n%s", got)
+	}
+}

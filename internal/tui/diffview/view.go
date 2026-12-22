@@ -241,7 +241,12 @@ func (m *Model) code(t theme.Theme, line *reviewapi.Line, numbers string, change
 	if room <= 0 {
 		return gutter.Render(t.Meter.Fit(left, width))
 	}
-	return gutter.Render(left) + t.Meter.Line(runs(t, line, change, cursor), m.left+part*room, room, t.Line(cursor, change))
+	end := ""
+	if !m.wrap && t.Meter.LineWidth(line.Text) > m.left+room {
+		room--
+		end = t.Row(cursor, t.Quiet).Render("…")
+	}
+	return gutter.Render(left) + t.Meter.Line(runs(t, line, change, cursor), m.left+part*room, room, t.Line(cursor, change)) + end
 }
 
 // runs cuts a line where its syntax or its changed words begin and end.

@@ -174,3 +174,12 @@ func TestMoveToNextPassesOnlyShownFiles(t *testing.T) {
 		t.Error("a file of a folded group was chosen")
 	}
 }
+
+func TestLongPathKeepsItsFileName(t *testing.T) {
+	t.Parallel()
+	var m filetree.Model
+	m.SetRows([]reviewapi.ArrangementRow{group("one", 1), leaf("internal/store/store.go", 0)})
+	if got := view(&m); !strings.Contains(got, "ore.go +12 -3") {
+		t.Errorf("the list hides the name of the file:\n%s", got)
+	}
+}

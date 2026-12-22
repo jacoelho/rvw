@@ -250,7 +250,7 @@ func (m *Model) View(t theme.Theme) string {
 	quiet := func(text string) string { return t.Quiet.Render(t.Meter.Fit(text, m.width)) }
 	out := []string{
 		t.Focus.Render(prompt) + m.input.View(t, max(1, m.width-len(prompt)), "Files, path:line, :line or #text"),
-		t.Strong.Render(t.Meter.Fit(m.asks(), m.width)),
+		t.Strong.Render(t.Meter.Fit(m.asks()+m.part(), m.width)),
 	}
 	for _, text := range m.note {
 		out = append(out, quiet(text))
@@ -267,6 +267,15 @@ func (m *Model) View(t theme.Theme) string {
 		out = append(out, strings.Repeat(" ", m.width))
 	}
 	return strings.Join(out[:min(len(out), max(0, m.height))], "\n")
+}
+
+// part says which results are shown when there are more.
+func (m *Model) part() string {
+	from, to := m.list.Rows()
+	if to <= from || to-from >= len(m.rows) {
+		return ""
+	}
+	return fmt.Sprintf("  %d-%d of %d", from+1, to, len(m.rows))
 }
 
 func (m *Model) asks() string {
@@ -300,7 +309,12 @@ func (m *Model) draw(t theme.Theme, r *row, cursor theme.Cursor) string {
 		} else {
 			after = r.ranges
 		}
-		line := append([]cells.Run{sign}, marked(t, cursor, path(f), after)...)
+		name := marked(t, cursor, path(f), after)
+		if long, room := t.Meter.LineWidth(path(f)), m.width-2; f.Status != reviewapi.FileRenamed && room > 1 && long > room {
+			sign.Text += "…"
+			return t.Meter.Line([]cells.Run{sign}, 0, 3, quiet) + t.Meter.Line(name, long-room+1, room-1, quiet)
+		}
+		line := append([]cells.Run{sign}, name...)
 		if f.Status == reviewapi.FileRenamed {
 			line = append(line, cells.Run{Text: " ← ", Style: quiet})
 			line = append(line, marked(t, cursor, f.OldPath, before)...)
@@ -318,23 +332,18 @@ func (m *Model) draw(t theme.Theme, r *row, cursor theme.Cursor) string {
 	if r.match.CutEnd {
 		after += "…"
 	}
-	at = cutStart(t.Meter, at, m.width/2)
-	return t.Meter.Line([]cells.Run{
+	at = t.Meter.CutStart(at, m.width/2)
+	line, width := []cells.Run{
 		sign, {Text: at + "  ", Style: t.Row(cursor, t.Text)},
 		{Text: before, Style: quiet}, {Text: r.match.Match, Style: strong}, {Text: after, Style: quiet},
-	}, 0, m.width, quiet)
-}
-
-// cutStart cuts a path at its start, because its end has the line number.
-func cutStart(meter cells.Meter, text string, width int) string {
-	if meter.Width(text) <= width {
-		return text
+	}, 0
+	for _, run := range line {
+		width += t.Meter.LineWidth(run.Text)
 	}
-	for text != "" && meter.Width(text) > width-1 {
-		_, n := utf8.DecodeRuneInString(text)
-		text = text[n:]
+	if width > m.width && m.width > 0 {
+		return t.Meter.Line(line, 0, m.width-1, quiet) + quiet.Render("…")
 	}
-	return "…" + text
+	return t.Meter.Line(line, 0, m.width, quiet)
 }
 
 // marked cuts a path where its matched parts, in UTF-16 offsets, begin and end.

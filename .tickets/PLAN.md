@@ -157,3 +157,7 @@ Tickets 01 to 03 change the server and the web UI only, so the TUI starts on one
 - TUR-74 Tested: internal/tui/finding_internal_test.go TestSearchGoesOnInANewSnapshot
 - TUR-75 Tested: internal/tui/rounds_internal_test.go TestEarlierCommentWithoutAFileIsReadOnFinish
 - TUR-76 Tested: internal/tui/rounds_internal_test.go TestChangeCheckWaitsForTheLineCounts
+- TUR-77 Tested: internal/tui/diagramview/diagramview_test.go TestSelectedNodeIsShownWithAHeavyBorder
+- TUR-78 Tested: internal/tui/diagramview/diagramview_test.go TestSelectedNodeStaysInViewWhenTheSizeChanges
+- TUR-79 Tested: internal/tui/filetree/filetree_test.go TestLongPathKeepsItsFileName
+- TUR-80 Tested: internal/tui/root_internal_test.go TestHeaderShowsTotalsAndHiddenWhitespace

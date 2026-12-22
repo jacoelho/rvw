@@ -297,14 +297,16 @@ func (m *Model) list(t theme.Theme, height int) []string {
 func (m *Model) texts(t theme.Theme, i int) (title, body string) {
 	if i >= len(m.shown) {
 		e := m.earlier[i-len(m.shown)]
-		return "Earlier review, read-only  " + e.Title, e.Text
+		const from = "Earlier review, read-only  "
+		return from + t.Meter.CutStart(e.Title, m.width-2-len(from)), e.Text
 	}
 	c := &m.shown[i]
 	author := "You"
 	if c.Author == reviewapi.Agent {
 		author = "Agent"
 	}
-	return t.Meter.Fit(author, 6) + place(c), c.Body
+	const authors = 6
+	return t.Meter.Fit(author, authors) + t.Meter.CutStart(place(c), m.width-2-authors), c.Body
 }
 
 // place names what a comment is about.

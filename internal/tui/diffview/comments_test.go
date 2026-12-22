@@ -165,3 +165,20 @@ func TestSideBySideStartsOnTheSideOfTheCursor(t *testing.T) {
 		}
 	}
 }
+
+func TestCursorNeverStandsBelowTheTextOfAComment(t *testing.T) {
+	t.Parallel()
+	m := commented(lineComment("a", reviewapi.New, 11, "one"))
+	viewWide(m, 60, 40)
+	m.MoveComment(1)
+	for _, step := range []struct {
+		by   int
+		want string
+	}{{1, "│ one"}, {1, "12 + more"}, {-1, "│ one"}} {
+		m.Move(step.by)
+		_, row, _ := strings.Cut(viewWide(m, 60, 40), "▸")
+		if row, _, _ = strings.Cut(row, "\n"); !strings.Contains(row, step.want) && !strings.Contains(row, strings.Replace(step.want, "│", "┃", 1)) {
+			t.Errorf("after moving by %d the cursor is on %q, want %q", step.by, row, step.want)
+		}
+	}
+}

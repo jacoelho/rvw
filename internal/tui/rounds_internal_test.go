@@ -292,7 +292,7 @@ func TestEarlierCommentWithoutAFileIsReadOnFinish(t *testing.T) {
 	m.Update(msg)
 	send(m, ctrl('s'))
 	press(m, tea.KeyTab)
-	has(t, m, "the Finish screen", "gone.go", "keep this file", "0 comments")
+	has(t, m, "the Finish screen", "gone.go", "keep this file", "Comments  0")
 }
 
 func TestChangeCheckWaitsForTheLineCounts(t *testing.T) {

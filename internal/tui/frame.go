@@ -21,6 +21,8 @@ const (
 	listWidth = 32
 	// chrome is the lines around the panels: the header, the titles, the rule and the bottom row.
 	chrome = 4
+	// minPath is the fewest cells for a path that is cut to leave room for what follows it.
+	minPath = 12
 	// minEditor is the fewest rows for an editor: its box and two lines.
 	minEditor = 4
 )
@@ -158,7 +160,11 @@ func (m *root) frame() string {
 		if m.dialog == dialogMoved {
 			title = "Moved comments"
 		}
-		return m.overlay(screen, title, all[m.keysTop:min(len(all), m.keysTop+m.dialogHeight())])
+		last := min(len(all), m.keysTop+m.dialogHeight())
+		if last-m.keysTop < len(all) {
+			title += fmt.Sprintf("  %d-%d of %d", m.keysTop+1, last, len(all))
+		}
+		return m.overlay(screen, title, all[m.keysTop:last])
 	case dialogSearch:
 		return m.searchBox(screen)
 	case dialogSymbols:
@@ -201,12 +207,38 @@ func (m *root) header() string {
 	if m.countsFit() {
 		right += fmt.Sprintf(" viewed  %s", plural(len(m.session.Comments), "comment"))
 	}
+	for _, more := range []string{m.totals(), m.hiding()} {
+		with := more + "  " + right
+		if more != "" && m.theme.Meter.Width(" rvw  "+m.session.Source+"  "+view+with)+2 <= m.width {
+			right = with
+		}
+	}
 	left := view
 	if name := " rvw  " + m.session.Source + "  "; m.theme.Meter.Width(name+view+right)+1 <= m.width || m.width >= twoPanels {
 		room := m.width - m.theme.Meter.Width(view+right) - 1
 		left = trimEnd(m.theme.Meter.Fit(name, min(room, m.theme.Meter.Width(name)))) + "  " + view
 	}
 	return m.ends(left, right, m.width, m.theme.Text)
+}
+
+// totals returns the lines added and removed in all files, and "" until they are counted.
+func (m *root) totals() string {
+	if !m.countsDone {
+		return ""
+	}
+	var all reviewapi.FileCount
+	for _, c := range m.facts.Counts {
+		all.Added += c.Added
+		all.Deleted += c.Deleted
+	}
+	return filetree.CountText(all)
+}
+
+func (m *root) hiding() string {
+	if m.session.HideWhitespace {
+		return "whitespace hidden"
+	}
+	return ""
 }
 
 // countsFit reports whether the header is wide enough for how much each view has.
@@ -223,7 +255,7 @@ func (m *root) tabs() []tab {
 	var out []tab
 	add := func(name string, count int, v view) {
 		if m.countsFit() {
-			name += fmt.Sprintf(" %d", count)
+			name += fmt.Sprintf(" (%d)", count)
 		}
 		out = append(out, tab{name, v})
 	}
@@ -383,16 +415,20 @@ func (m *root) diffPanel(width int) string {
 		return m.title(panelDiff, "", "", width) + "\n" + m.message("Nothing to show.", width)
 	}
 	f := m.session.Files[file]
-	left := " " + string(f.Status) + " " + shownPath(f)
+	sign, about := " "+string(f.Status)+" ", ""
 	if f.Status == reviewapi.FileRenamed {
-		left += " (was " + f.OldPath + ")"
+		about = " (was " + f.OldPath + ")"
 	}
 	if c, ok := m.facts.Counts[file]; ok {
-		left += "  " + filetree.CountText(c)
+		about += "  " + filetree.CountText(c)
 	}
 	right := "not viewed"
 	if m.facts.Viewed[file] {
 		right = theme.Viewed + " viewed"
+	}
+	left := sign + shownPath(f) + about
+	if room := width - m.theme.Meter.Width(sign+about+right) - 2; room >= minPath {
+		left = sign + m.theme.Meter.CutStart(shownPath(f), room) + about
 	}
 	if round := m.roundText(file); round != "" {
 		if with := round + "  " + right; m.theme.Meter.Width(left+with)+2 <= width {
@@ -451,9 +487,11 @@ func (m *root) dialogHeight() int { return max(1, m.height-chrome) }
 // askWidth is the widest text of a question.
 const askWidth = 48
 
-// ask draws a dialog with a question, in lines that fit the screen.
+// ask draws a dialog with a question and the keys that answer it, in lines that fit the screen.
 func (m *root) ask(screen, title, text string) string {
-	return m.overlay(screen, title, strings.Split(ansi.Wordwrap(text, min(askWidth, m.width-4), ""), "\n"))
+	width := min(askWidth, m.width-4)
+	lines := strings.Split(ansi.Wordwrap(text, width, ""), "\n")
+	return m.overlay(screen, title, append(lines, "", hints(m.mode(), m.has(), width)))
 }
 
 // overlay draws a dialog over the screen, in the middle and above the bottom row.
@@ -478,6 +516,11 @@ func (m *root) box(screen, title string, text []string, width int) string {
 	}
 	lines = append(lines, "╰"+strings.Repeat("─", width+2)+"╯")
 	x, y := m.boxAt(width, len(text))
+	if y == 0 {
+		// The ends of the header beside the box would read as other words.
+		_, rest, _ := strings.Cut(screen, "\n")
+		screen = strings.Repeat(" ", m.width) + "\n" + rest
+	}
 	return m.theme.Meter.Overlay(screen, strings.Join(lines, "\n"), x, y)
 }
 

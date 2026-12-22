@@ -271,9 +271,10 @@ func (m *Model) View(t theme.Theme, f Facts, width int, cursor theme.Cursor) str
 
 func (m *Model) line(t theme.Theme, f Facts, i, width int, cursor theme.Cursor) string {
 	r := m.rows[i]
-	var left, right string
+	var left, right, label string
 	if r.File != nil {
-		left, right = fileText(f, *r.File, r.Label)
+		label = r.Label
+		left, right = fileText(f, *r.File)
 	} else {
 		fold := "▾ "
 		switch {
@@ -291,8 +292,9 @@ func (m *Model) line(t theme.Theme, f Facts, i, width int, cursor theme.Cursor) 
 	style := t.Row(cursor, t.Text)
 	room := width - t.Meter.Width(right) - 1
 	if right == "" || room < minLabel {
-		return style.Render(t.Meter.Fit(left, width))
+		return style.Render(t.Meter.Fit(left+t.Meter.CutStart(label, width-t.Meter.Width(left)), width))
 	}
+	left += t.Meter.CutStart(label, room-t.Meter.Width(left))
 	return style.Render(t.Meter.Fit(left, room)+" ") + Counts(t, right, cursor)
 }
 
@@ -315,12 +317,13 @@ func Counts(t theme.Theme, text string, cursor theme.Cursor) string {
 // minLabel is the narrowest label worth showing beside the counts.
 const minLabel = 12
 
-func fileText(f Facts, file int, label string) (left, right string) {
+// fileText returns what stands before and after a file's label.
+func fileText(f Facts, file int) (left, right string) {
 	viewed := " "
 	if f.Viewed[file] {
 		viewed = theme.Viewed
 	}
-	left = " " + viewed + " " + string(f.Files[file].Status) + " " + label
+	left = " " + viewed + " " + string(f.Files[file].Status) + " "
 	var parts []string
 	if n := f.Comments[file]; n > 0 {
 		parts = append(parts, fmt.Sprintf("%s%d", theme.Commented, n))

@@ -44,7 +44,11 @@ func flowchart(d reviewapi.Diagram) string {
 		if label != "" {
 			label = "|\"" + entities(label) + "\"|"
 		}
-		fmt.Fprintf(&out, " n%d -->%s n%d\n", e.From, label, e.To)
+		arrow := "-->"
+		if e.Change == removed {
+			arrow = "-.->"
+		}
+		fmt.Fprintf(&out, " n%d %s%s n%d\n", e.From, arrow, label, e.To)
 	}
 	return out.String()
 }
@@ -65,6 +69,8 @@ func signStyle(t theme.Theme, sign string) lipgloss.Style {
 		return t.Plus
 	case "-":
 		return t.Minus
+	case "~":
+		return t.Changed
 	}
 	return t.Text
 }

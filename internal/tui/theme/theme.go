@@ -70,8 +70,8 @@ type Theme struct { //nolint:govet // fieldalignment: a few bytes in a value mad
 	// Text is ordinary text, Quiet what surrounds it, Strong a title, and Focus the rule of the panel with
 	// the focus.
 	Text, Quiet, Strong, Focus lipgloss.Style
-	// Hunk is a hunk header, Plus and Minus are line counts.
-	Hunk, Plus, Minus lipgloss.Style
+	// Hunk is a hunk header. Plus, Minus and Changed are what was added, removed and modified.
+	Hunk, Plus, Minus, Changed lipgloss.Style
 
 	lines, gutters, words [3]lipgloss.Style // by Change
 	classes               map[highlight.Class]color.Color
@@ -80,6 +80,7 @@ type Theme struct { //nolint:govet // fieldalignment: a few bytes in a value mad
 
 type colours struct {
 	fg, muted, line, accent, soft, hunk, plus, minus   string
+	changed                                            string
 	addLine, addGutter, addWord                        string
 	delLine, delGutter, delWord                        string
 	keyword, text, comment, number, function, typeName string
@@ -89,7 +90,7 @@ func (p Palette) colours() colours {
 	if p == Light {
 		return colours{
 			fg: "#131416", muted: "#5b5e60", line: "#66696b", accent: "#1b6c80", soft: "#e2eff2", hunk: "#f4f6f6",
-			plus: "#186a43", minus: "#c4242a",
+			plus: "#186a43", minus: "#c4242a", changed: "#92400e",
 			addLine: "#eaf6ee", addGutter: "#d3ecdb", addWord: "#b3e0c0",
 			delLine: "#fcecec", delGutter: "#f5d6d6", delWord: "#edb0b0",
 			keyword: "#cf222e", text: "#0a3069", comment: "#5b5e60", number: "#0550ae", function: "#7643d3", typeName: "#953800",
@@ -97,7 +98,7 @@ func (p Palette) colours() colours {
 	}
 	return colours{
 		fg: "#eceef0", muted: "#a2a6ad", line: "#8f949b", accent: "#5fb6c9", soft: "#10262c", hunk: "#191b1f",
-		plus: "#3fc07a", minus: "#ef6b6b",
+		plus: "#3fc07a", minus: "#ef6b6b", changed: "#e5a93b",
 		addLine: "#11241a", addGutter: "#193a27", addWord: "#1d562a",
 		delLine: "#28161a", delGutter: "#4a2125", delWord: "#7b2e2d",
 		keyword: "#ff7b72", text: "#a5d6ff", comment: "#9ea7b3", number: "#79c0ff", function: "#d2a8ff", typeName: "#ffa657",
@@ -110,7 +111,7 @@ func New(m cells.Meter, p Palette) Theme {
 	if p == NoColor {
 		quiet, word := plain.Faint(true), plain.Underline(true)
 		return Theme{
-			Meter: m, Text: plain, Quiet: quiet, Strong: plain.Bold(true), Focus: plain, Hunk: quiet, Plus: plain, Minus: plain,
+			Meter: m, Text: plain, Quiet: quiet, Strong: plain.Bold(true), Focus: plain, Hunk: quiet, Plus: plain, Minus: plain, Changed: plain,
 			gutters: [3]lipgloss.Style{Unchanged: quiet}, words: [3]lipgloss.Style{Unchanged: word, Added: word, Deleted: word},
 		}
 	}
@@ -121,7 +122,7 @@ func New(m cells.Meter, p Palette) Theme {
 	fg := func(hex string) lipgloss.Style { return plain.Foreground(lipgloss.Color(hex)) }
 	return Theme{
 		Meter: m, Text: plain, Quiet: fg(c.muted), Strong: plain.Bold(true), Focus: fg(c.accent),
-		Hunk: on(c.muted, c.hunk), Plus: fg(c.plus), Minus: fg(c.minus),
+		Hunk: on(c.muted, c.hunk), Plus: fg(c.plus), Minus: fg(c.minus), Changed: fg(c.changed),
 		lines:   [3]lipgloss.Style{Unchanged: plain, Added: on(c.fg, c.addLine), Deleted: on(c.fg, c.delLine)},
 		gutters: [3]lipgloss.Style{Unchanged: fg(c.line), Added: on(c.fg, c.addGutter), Deleted: on(c.fg, c.delGutter)},
 		words:   [3]lipgloss.Style{Unchanged: plain, Added: on(c.fg, c.addWord), Deleted: on(c.fg, c.delWord)},
@@ -135,8 +136,11 @@ func New(m cells.Meter, p Palette) Theme {
 	}
 }
 
-// Row returns base, or the style of a row at the active cursor or in its selection.
+// Row returns the style of a row at a cursor or in its selection, where base is that of other rows.
 func (t Theme) Row(c Cursor, base lipgloss.Style) lipgloss.Style {
+	if c == CursorResting {
+		return base.Bold(true)
+	}
 	if c != CursorActive && c != CursorSelected {
 		return base
 	}

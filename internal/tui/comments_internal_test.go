@@ -129,7 +129,7 @@ func TestCommentKeysReachOtherFiles(t *testing.T) {
 		t.Fatalf("[ went to %q in file %d, want a in file 0", got, m.shown)
 	}
 	press(m, '[')
-	if got := shownText(m); at() != "a" || !strings.Contains(got, "No more comments.") {
+	if got := shownText(m); at() != "a" || !strings.Contains(got, "No more comments in this review.") {
 		t.Errorf("[ on the first comment gives\n%s", got)
 	}
 	press(m, ']', ']')

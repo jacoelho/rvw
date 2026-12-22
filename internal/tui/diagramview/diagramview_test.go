@@ -5,6 +5,7 @@ import (
 	"strings"
 	"testing"
 
+	"charm.land/lipgloss/v2"
 	"github.com/charmbracelet/x/ansi"
 
 	"github.com/jacoelho/rvw/internal/reviewapi"
@@ -134,5 +135,49 @@ func TestNodesShowMarksAndFiles(t *testing.T) {
 	want := []string{"  ~ server         2 files", "▸   one             1 file", "    none                  ", strings.Repeat(" ", 26)}
 	if got := strings.Split(ansi.Strip(m.View(plain(), 26, theme.CursorActive)), "\n"); !slices.Equal(got, want) {
 		t.Errorf("View =\n%s\nwant\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
+	}
+}
+
+func TestSelectedNodeIsShownWithAHeavyBorder(t *testing.T) {
+	t.Parallel()
+	d := chain(12)
+	m, _ := drawn(d, 40, 8)
+	for _, at := range []int{0, 11, 5} {
+		m.Describe(d.Nodes[at])
+		m.Resize(cells.Meter{}, 40, 8)
+		got := ansi.Strip(m.View(plain()))
+		_, inside, _ := strings.Cut(got, "┃")
+		inside, _, _ = strings.Cut(inside, "┃")
+		if strings.TrimSpace(inside) != d.Nodes[at].Label || strings.Count(got, "┏") != 1 || strings.Count(got, "┛") != 1 {
+			t.Errorf("node %d is not the one whole box with a heavy border:\n%s", at, got)
+		}
+	}
+}
+
+func TestNodesHaveTheColourOfTheirChange(t *testing.T) {
+	t.Parallel()
+	dark := theme.New(cells.Meter{}, theme.Dark)
+	for change, style := range map[string]lipgloss.Style{"added": dark.Plus, "removed": dark.Minus, "modified": dark.Changed} {
+		var m diagramview.Drawing
+		m.Show(pair(reviewapi.Node{Label: "same"}, reviewapi.Node{Label: "日本", Change: change}, reviewapi.Edge{}))
+		m.Resize(cells.Meter{}, 60, 8)
+		sign := map[string]string{"added": "+", "removed": "-", "modified": "~"}[change]
+		if got := m.View(dark); !strings.Contains(got, style.Render("│ "+sign+" 日本 │")) {
+			t.Errorf("the %s node has another colour:\n%q", change, got)
+		}
+	}
+}
+
+func TestSelectedNodeStaysInViewWhenTheSizeChanges(t *testing.T) {
+	t.Parallel()
+	d := chain(12)
+	m, _ := drawn(d, 200, 20)
+	m.Describe(d.Nodes[0])
+	m.Resize(cells.Meter{}, 200, 20)
+	m.Describe(d.Nodes[6])
+	m.Resize(cells.Meter{}, 200, 20)
+	m.Resize(cells.Meter{}, 30, 8)
+	if got := ansi.Strip(m.View(plain())); !strings.Contains(got, d.Nodes[6].Label) || !strings.Contains(got, "┏") || !strings.Contains(got, "┛") {
+		t.Errorf("the selected node is not whole in the smaller drawing:\n%s", got)
 	}
 }

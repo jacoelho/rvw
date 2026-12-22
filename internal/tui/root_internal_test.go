@@ -139,3 +139,33 @@ func TestFailedStartIsReported(t *testing.T) {
 		t.Errorf("a failed start leaves %v", m.failure)
 	}
 }
+
+func TestDialogOverTheHeaderLeavesNoPartsOfIt(t *testing.T) {
+	t.Parallel()
+	m := started(t, 120, 20, "a.go")
+	press(m, '?')
+	first, _, _ := strings.Cut(shownText(m), "\n")
+	if strings.Contains(first, "viewed") || !strings.Contains(first, " of ") {
+		t.Errorf("the first row is %q, want the window's title with the lines shown and nothing beside it", first)
+	}
+}
+
+func TestHeaderShowsTotalsAndHiddenWhitespace(t *testing.T) {
+	t.Parallel()
+	m := started(t, 140, 20, "a.go", "b.go")
+	lacks(t, m, "a review whose lines are not counted", "+5 -3")
+	m.Update(statusLoaded{status: reviewapi.Status{Generation: 1, CountsDone: true, Counts: []reviewapi.FileCount{
+		{I: 0, Added: 4, Deleted: 1}, {I: 1, Added: 1, Deleted: 2},
+	}}})
+	has(t, m, "a counted review", "+5 -3")
+	m.Update(whitespaceSaved{generation: 1, hide: true})
+	press(m, 'j')
+	has(t, m, "whitespace hidden, after another key", "whitespace hidden")
+}
+
+func TestQuestionNamesItsAnswersInTheBox(t *testing.T) {
+	t.Parallel()
+	m := started(t, 120, 24, "a.go")
+	press(m, 'q')
+	has(t, m, "the quit question", "│ "+hints(m.mode(), m.has(), askWidth))
+}

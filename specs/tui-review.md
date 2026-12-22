@@ -382,3 +382,23 @@ Case: the last review commented on a file that has left the change.
 
 Assumed: It starts after the line counts are complete.
 Case: a review with 1,000 files opens.
+
+## TUR-77 Selected node in the drawing
+
+Assumed: Its box has a heavy border.
+Case: the cursor of the node list is on the third node.
+
+## TUR-78 Selected node outside the visible part
+
+Assumed: The drawing scrolls until the box of the node is visible.
+Case: the human moves the cursor to a node at the far right of a wide diagram.
+
+## TUR-79 Path that does not fit
+
+Assumed: It is cut at its start, so the file name stays visible.
+Case: the agent order shows full paths in a list of 32 columns.
+
+## TUR-80 Hidden whitespace in the header
+
+Assumed: The header says "whitespace hidden" while the setting is on and there is room.
+Case: the human pressed `h` and then moved to another file.

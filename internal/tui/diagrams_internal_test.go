@@ -25,7 +25,7 @@ func startedWithDiagrams(t *testing.T, width int) *root {
 func TestReviewOpensOnItsFirstDiagram(t *testing.T) {
 	t.Parallel()
 	m := startedWithDiagrams(t, 120)
-	if got := shownText(m); !strings.Contains(got, "1 Files 3 [2 Diagrams 2]") || !strings.Contains(got, "Flow") {
+	if got := shownText(m); !strings.Contains(got, "1 Files (3) [2 Diagrams (2)]") || !strings.Contains(got, "Flow") {
 		t.Errorf("the first screen is\n%s", got)
 	}
 }
@@ -38,12 +38,12 @@ func TestKeysMoveBetweenDiagramsAndFiles(t *testing.T) {
 		key  rune
 	}{
 		{"diagram 2 of 2", 'd'},
-		{"[1 Files 3]", '1'},
+		{"[1 Files (3)]", '1'},
 		{"diagram 2 of 2", 'd'},
 		{"diagram 1 of 2", 'D'},
-		{"[1 Files 3]", tea.KeyEscape},
-		{"[2 Diagrams 2]", '2'},
-		{"[1 Files 3]", 'j'},
+		{"[1 Files (3)]", tea.KeyEscape},
+		{"[2 Diagrams (2)]", '2'},
+		{"[1 Files (3)]", 'j'},
 	} {
 		press(m, step.key)
 		if got := shownText(m); !strings.Contains(got, step.want) {
@@ -91,7 +91,7 @@ func TestRefreshWithoutDiagramsShowsTheFiles(t *testing.T) {
 	t.Parallel()
 	m := startedWithDiagrams(t, 120)
 	m.Update(review(2, "a.txt"))
-	if got := shownText(m); !strings.Contains(got, "[1 Files 1]") || strings.Contains(got, "Diagrams") {
+	if got := shownText(m); !strings.Contains(got, "[1 Files (1)]") || strings.Contains(got, "Diagrams") {
 		t.Errorf("the screen after the diagrams went is\n%s", got)
 	}
 }

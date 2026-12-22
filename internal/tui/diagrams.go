@@ -128,7 +128,7 @@ func (m *root) nodeFilesBox(screen string) string {
 		if i == m.diagrams.at {
 			sign = "▸ "
 		}
-		lines = append(lines, sign+shownPath(m.session.Files[files[i]]))
+		lines = append(lines, sign+m.theme.Meter.CutStart(shownPath(m.session.Files[files[i]]), m.width-6))
 	}
 	title := m.theme.Meter.Fit("Files in "+m.diagrams.nodes.Node().Label, min(askWidth, m.width-8))
 	return m.overlay(screen, trimEnd(title), lines)

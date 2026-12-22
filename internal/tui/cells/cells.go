@@ -51,6 +51,22 @@ func (m Meter) Fit(text string, width int) string {
 	return text + strings.Repeat(" ", width-m.method.StringWidth(text))
 }
 
+// CutStart returns text in at most width cells, cut at its start, for a path whose end says the most.
+func (m Meter) CutStart(text string, width int) string {
+	text = oneLine(text)
+	if m.method.StringWidth(text) <= width {
+		return text
+	}
+	if width <= 0 {
+		return ""
+	}
+	for text != "" && m.method.StringWidth(text) > width-1 {
+		cluster, _ := ansi.FirstGraphemeCluster(text, m.method)
+		text = text[len(cluster):]
+	}
+	return ellipsis + text
+}
+
 // Wrap breaks text into lines of at most width cells, after spaces where it can. Every line of text starts a
 // new one and keeps its indentation; tabs become spaces.
 func (m Meter) Wrap(text string, width int) []string {

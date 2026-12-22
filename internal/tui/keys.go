@@ -186,11 +186,11 @@ var (
 	comments     = entry{name: "] [", help: "next, previous comment", hint: "comments", bindings: []binding{{"]", actNextComment}, {"[", actPreviousComment}}}
 	comment      = entry{name: "c", help: "comment on the line", hint: "comment", bindings: []binding{{"c", actComment}}}
 	commentToo   = entry{name: "c", help: "comment on the same lines", hint: "new comment", bindings: []binding{{"c", actComment}}}
-	editCard     = entry{name: keyEnter, help: "edit the comment", hint: "edit", bindings: []binding{{keyEnter, actEditComment}}}
+	editCard     = entry{name: keyEnter, help: "on a comment: edit it", hint: "edit", bindings: []binding{{keyEnter, actEditComment}}}
 	deleteCard   = entry{name: "x", help: "delete the comment", hint: hintDelete, bindings: []binding{{"x", actAskDelete}}}
 	selectLines  = entry{name: "V", help: "select lines to comment on", hint: "select", bindings: []binding{{"V", actSelect}}}
-	copyEarlier  = entry{name: keyEnter, help: "copy the comment into this review", hint: "still applies", bindings: []binding{{keyEnter, actCopyEarlier}}}
-	showLines    = entry{name: keyEnter, help: "show the lines left out", hint: "show lines", bindings: []binding{{keyEnter, actUnfold}}}
+	copyEarlier  = entry{name: keyEnter, help: "on an earlier comment: copy it", hint: "still applies", bindings: []binding{{keyEnter, actCopyEarlier}}}
+	showLines    = entry{name: keyEnter, help: "on lines left out: show them", hint: "show lines", bindings: []binding{{keyEnter, actUnfold}}}
 	scope        = entry{name: "a", help: "since the last review, all changes", needs: hasRound, bindings: []binding{{"a", actScope}}}
 	symbols      = entry{name: "S", help: "changed symbols", bindings: []binding{{"S", actSymbols}}}
 	diffSideways = entry{name: "← →", help: "scroll sideways", bindings: []binding{{"left", actLeft}, {"right", actRight}}}
@@ -213,7 +213,7 @@ var (
 	toDrawing    = entry{name: keyTab, help: helpPanel, hint: "drawing", bindings: []binding{{keyTab, actNextPanel}}}
 	toNodes      = entry{name: keyTab, help: helpPanel, hint: "nodes", bindings: []binding{{keyTab, actNextPanel}}}
 	diagrams     = entry{name: "d D", help: "next, previous diagram", hint: "diagram", needs: hasSeveralDiagrams, bindings: []binding{{"d", actNextDiagram}, {"D", actPreviousDiagram}}}
-	viewed       = entry{name: "v", help: "viewed, then the next file that is not", hint: "viewed, next", bindings: []binding{{"v", actViewed}}}
+	viewed       = entry{name: "v", help: "mark viewed, go to the next file", hint: "viewed, next", bindings: []binding{{"v", actViewed}}}
 	filterFiles  = entry{name: "/", help: "filter the files", hint: "filter", bindings: []binding{{"/", actFilter}}}
 	search       = entry{name: "ctrl+k", help: "search files and their text", hint: "search", bindings: []binding{{"ctrl+k", actSearch}}}
 	order        = entry{name: "t", help: "agent order, tree order", hint: "order", bindings: []binding{{"t", actOrder}}}
@@ -310,18 +310,18 @@ var (
 		},
 		modeFinishSummary: {
 			sendKey,
+			backToReview,
 			{name: keyTab, help: "go to the comments", hint: "comments", bindings: []binding{{keyTab, actNextControl}}},
 			{name: keyEnter, help: helpLine, hint: helpLine},
-			backToReview, quitAlso,
+			quitAlso,
 		},
 		modeFinishComments: join([]entry{
-			sendKey,
+			sendKey, backToReview,
 			{name: keyTab, help: "go to the buttons", hint: "buttons", bindings: []binding{{keyTab, actNextControl}}},
 			editCard, deleteCard,
 			{name: "X", help: "delete all comments shown", hint: "delete all", bindings: []binding{{"X", actAskDeleteAll}}},
 			{name: "a", help: "only the agent's, all comments", hint: "agent only", bindings: []binding{{"a", actAgentOnly}}},
 			{name: "c", help: "comment on the review", hint: "review comment", bindings: []binding{{"c", actCommentReview}}},
-			backToReview,
 		}, moving, []entry{quitAlso}),
 		modeFinishButtons: {
 			{name: keyEnter, help: "use the button", hint: "use", bindings: []binding{{keyEnter, actPressButton}}},

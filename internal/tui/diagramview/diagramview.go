@@ -113,19 +113,23 @@ func nodeLine(t theme.Theme, node reviewapi.Node, width int, cursor theme.Cursor
 }
 
 // Drawing is the picture of a diagram with the notes around it. The zero value is empty.
-type Drawing struct {
+type Drawing struct { //nolint:govet // fieldalignment: grouped by what the fields are about; there is one
 	diagram  reviewapi.Diagram
 	node     reviewapi.Node // the one described below the drawing
 	failure  string         // why there is no picture
 	picture  []string
+	boxes    []box
+	selected string   // the text of the described node's box
 	intro    []string // the note, and why there is no picture, in lines
-	about    []string // the description of node, in lines
+	about    []string // a rule and the description of node, in lines
 	widest   int      // cells of the longest line of picture
 	x, y     int      // the first cell and line shown; the lines count from the intro
 	width    int
 	height   int // without the lines below the drawing
 	meter    cells.Meter
+	outer    int // the height of the last Resize
 	measured bool
+	follow   bool // the described node or the size is another one, so Resize shows the node's box
 }
 
 // Show draws another diagram and starts at its top left. Drawing keeps d, so the caller must not change it.
@@ -135,14 +139,21 @@ func (d *Drawing) Show(diagram reviewapi.Diagram) {
 	if err != nil {
 		d.failure = "The diagram could not be drawn: " + err.Error()
 	}
-	d.picture = picture
+	d.picture, d.boxes = picture, boxesOf(picture, diagram.Nodes)
 }
 
-// Describe names the node whose note is shown below the drawing.
-func (d *Drawing) Describe(node reviewapi.Node) { d.node = node }
+// Describe names the selected node, whose note is shown below the drawing. When it is another one than before,
+// the next Resize scrolls to its box.
+func (d *Drawing) Describe(node reviewapi.Node) {
+	text := boxText(node)
+	d.follow = d.follow || d.selected != "" && d.selected != text
+	d.node, d.selected = node, text
+}
 
 // Resize sets the cells and lines that View draws, and what measures them.
 func (d *Drawing) Resize(meter cells.Meter, width, height int) {
+	d.follow = d.follow || d.measured && (width != d.width || height != d.outer)
+	d.outer = height
 	if !d.measured || meter != d.meter || width != d.width {
 		d.meter, d.width, d.measured = meter, width, true
 		d.widest = 0
@@ -152,13 +163,15 @@ func (d *Drawing) Resize(meter cells.Meter, width, height int) {
 		d.intro = d.wrapped(d.diagram.Note, d.failure)
 	}
 	d.about = nil
-	if d.node.Note != "" {
-		d.about = d.wrapped(d.node.Label + ": " + d.node.Note)
-	}
-	if most := max(0, height/3); len(d.about) > most {
-		d.about = d.about[:most]
+	if most := height / 3; d.node.Note != "" && most > 1 {
+		d.about = append([]string{strings.Repeat("─", max(0, width))}, d.wrapped(d.node.Label+": "+d.node.Note)...)
+		d.about = d.about[:min(most, len(d.about))]
 	}
 	d.height = max(0, height-1-len(d.about))
+	if d.follow {
+		d.reveal()
+		d.follow = false
+	}
 	d.scroll(0, 0)
 }
 
@@ -207,13 +220,17 @@ func (d *Drawing) View(t theme.Theme) string {
 		case at < 0:
 			lines = append(lines, t.Quiet.Render(t.Meter.Fit(d.intro[i], d.width)))
 		case at < len(d.picture):
-			lines = append(lines, t.Meter.Line([]cells.Run{{Text: d.picture[at], Style: t.Text}}, d.x, d.width, t.Text))
+			lines = append(lines, t.Meter.Line(d.runs(t, at), d.x, d.width, t.Text))
 		default:
 			lines = append(lines, strings.Repeat(" ", max(0, d.width)))
 		}
 	}
-	for _, line := range d.about {
-		lines = append(lines, t.Text.Render(t.Meter.Fit(line, d.width)))
+	for i, line := range d.about {
+		style := t.Text
+		if i == 0 {
+			style = t.Quiet
+		}
+		lines = append(lines, style.Render(t.Meter.Fit(line, d.width)))
 	}
 	return strings.Join(append(lines, d.legend(t)), "\n")
 }
