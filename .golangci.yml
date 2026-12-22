@@ -111,7 +111,6 @@ linters:
             - github.com/charmbracelet/colorprofile$
             - github.com/charmbracelet/ultraviolet$
             - github.com/charmbracelet/x/ansi$
-            - github.com/creack/pty$
             - github.com/jacoelho/rvw
             - golang.org/x/mod/modfile$
             - golang.org/x/mod/module$

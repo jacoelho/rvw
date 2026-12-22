@@ -9,7 +9,6 @@ require (
 	github.com/charmbracelet/colorprofile v0.4.3
 	github.com/charmbracelet/ultraviolet v0.0.0-20261204153200-39a299002c94
 	github.com/charmbracelet/x/ansi v0.12.1
-	github.com/creack/pty v1.1.24
 	golang.org/x/exp v0.0.0-20261206190424-7640f1e0f9bf
 	golang.org/x/mod v0.44.0
 	golang.org/x/sys v0.51.0

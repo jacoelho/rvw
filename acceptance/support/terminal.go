@@ -10,13 +10,11 @@ import (
 	"os"
 	"os/exec"
 	"sync"
-	"syscall"
 	"testing"
 	"time"
 
 	"charm.land/cvt"
 	"github.com/charmbracelet/x/ansi"
-	"github.com/creack/pty"
 )
 
 // The bytes a terminal sends for keys that have no character of their own.
@@ -79,11 +77,8 @@ func (w *World) StartTerminal(options TerminalOptions, program string, args ...s
 
 	term.cmd = exec.CommandContext(w.t.Context(), program, args...) //nolint:gosec // The tests name the program and its arguments.
 	term.cmd.Dir, term.cmd.Env = w.Repo, w.terminalEnvironment()
-	device, err := pty.StartWithSize(term.cmd, &pty.Winsize{Cols: cells(columns), Rows: cells(rows)})
-	if err != nil {
-		w.t.Fatal(err)
-	}
-	if term.device, err = interruptible(device); err != nil {
+	var err error
+	if term.device, err = startOnTerminal(term.cmd, cells(columns), cells(rows)); err != nil {
 		w.t.Fatal(err)
 	}
 	go term.reply()
@@ -121,23 +116,6 @@ func (w *World) terminalEnvironment() []string {
 
 func cells(n int) uint16 {
 	return uint16(n) //nolint:gosec // The tests choose terminal sizes far below the limit.
-}
-
-// interruptible returns device opened so that closing it ends a pending read. The pty package opens it
-// in blocking mode, where Close waits for the read instead.
-func interruptible(device *os.File) (*os.File, error) {
-	fd, err := syscall.Dup(int(device.Fd()))
-	if err != nil {
-		return nil, err
-	}
-	syscall.CloseOnExec(fd)
-	if err := syscall.SetNonblock(fd, true); err != nil {
-		return nil, err
-	}
-	if err := device.Close(); err != nil {
-		return nil, err
-	}
-	return os.NewFile(uintptr(fd), device.Name()), nil
 }
 
 // answerQueries adds what the emulator leaves unanswered: the Kitty keyboard query, to which it reports
@@ -247,7 +225,7 @@ func (term *Terminal) Resize(columns, rows int) {
 	defer term.drawing.Unlock()
 	term.emulator.Resize(columns, rows)
 	term.publish()
-	if err := pty.Setsize(term.device, &pty.Winsize{Cols: cells(columns), Rows: cells(rows)}); err != nil {
+	if err := resize(term.device, cells(columns), cells(rows)); err != nil {
 		term.t.Fatal(err)
 	}
 }
