@@ -4,7 +4,7 @@
 // outnumber pixel columns, a column shows the last file drawn into it and the shown file always
 // gets at least two pixels.
 
-import { h } from "./dom";
+import { h, setTitle } from "./dom";
 import type { State } from "./state";
 
 const WIDTH = 220;
@@ -35,7 +35,7 @@ export class ReviewStrip {
     this.canvas.addEventListener("mousemove", (e) => {
       const i = this.fileAt(e.offsetX);
       const f = i === undefined ? undefined : this.state.files[i];
-      this.canvas.title = f ? `${f.path}${this.state.viewed.has(i!) ? " · viewed" : ""}` : "";
+      setTitle(this.canvas, f ? `${f.path}${this.state.viewed.has(i!) ? " · viewed" : ""}` : "");
     });
     matchMedia("(prefers-color-scheme: dark)").addEventListener("change", () => this.draw());
   }

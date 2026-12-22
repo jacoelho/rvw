@@ -4,7 +4,7 @@
 // this renders it. Rows are virtual.
 
 import { arrange, type Dir, type FileOrder } from "./arrangement";
-import { agentMark, count as fmt, h } from "./dom";
+import { agentMark, count as fmt, h, setLabel, setText, setTitle } from "./dom";
 import { fileIcon, folderIcon } from "./fileicon";
 import { VirtualList } from "./scroller";
 import type { State } from "./state";
@@ -259,7 +259,7 @@ export class FileTree {
       const note = h("div", "tree-note");
       const text = this.state.steps[r.step]!.note;
       note.append(h("span", "step-note", text));
-      note.title = text;
+      setTitle(note, text);
       return note;
     }
     if (r.kind === "other") {
@@ -279,20 +279,20 @@ export class FileTree {
       if (r.kind === "step") {
         const step = this.state.steps[r.step]!;
         row.classList.add("tree-step");
-        row.title = step.title;
+        setTitle(row, step.title);
         const mark = agentMark("Agent's review step");
         mark.classList.add("step-agent");
         row.append(mark, h("span", "tree-name step-title", step.title));
       } else if (r.kind === "generated") {
         row.classList.add("tree-group");
-        row.title = label("generated");
+        setTitle(row, label("generated"));
         row.append(twisty, h("span", "tree-name tree-hidden-label", row.title));
       } else if (r.kind === "round") {
         row.classList.add("tree-round");
-        row.title = `${r.label} (${r.count})`;
+        setTitle(row, `${r.label} (${r.count})`);
         row.append(twisty, h("span", "tree-name tree-hidden-label", row.title));
       } else {
-        row.title = r.vendored ? `${r.key}/ · ${label("vendored")}` : `${r.key}/`;
+        setTitle(row, r.vendored ? `${r.key}/ · ${label("vendored")}` : `${r.key}/`);
         row.append(twisty, folderIcon(!r.collapsed), h("span", "tree-name", r.name + "/"));
         if (r.vendored) row.append(h("span", "tree-meta tree-hidden-label", label("vendored")));
       }
@@ -311,7 +311,7 @@ export class FileTree {
     const f = this.state.files[r.i]!;
     if (r.i === this.selected) row.classList.add("selected");
     if (this.state.viewed.has(r.i)) row.classList.add("viewed");
-    row.title = f.renamedFrom !== undefined ? `${f.renamedFrom} → ${f.path}` : f.path;
+    setTitle(row, f.renamedFrom !== undefined ? `${f.renamedFrom} → ${f.path}` : f.path);
     // A modification is the ordinary case; only the other change letters are worth a mark.
     row.append(h("span", `tree-status st-${f.status}`, f.status === "M" ? "" : f.status), fileIcon(f.path));
     const slash = r.name.lastIndexOf("/");
@@ -323,11 +323,11 @@ export class FileTree {
     const del = h("span", "cnt del");
     const count = this.state.counts.get(r.i);
     if (count && (count.binary || (count.added === 0 && count.deleted === 0))) {
-      add.textContent = count.binary ? "bin" : "0";
+      setText(add, count.binary ? "bin" : "0");
       add.classList.add("plain");
     } else if (count) {
-      if (count.added > 0) add.textContent = `+${fmt(count.added)}`;
-      if (count.deleted > 0) del.textContent = `−${fmt(count.deleted)}`;
+      if (count.added > 0) setText(add, `+${fmt(count.added)}`);
+      if (count.deleted > 0) setText(del, `−${fmt(count.deleted)}`);
     }
     // The state-tag column shows only once there was an earlier review.
     if (this.state.lastReviewAt !== undefined) meta.append(roundTag(this.state, r.i));
@@ -345,8 +345,8 @@ function viewedBox(checked: boolean, title: string, name: string): HTMLElement {
   box.type = "checkbox";
   box.className = "view-check";
   box.checked = checked;
-  box.title = title;
-  box.setAttribute("aria-label", `${title}: ${name}`);
+  setTitle(box, title);
+  setLabel(box, `${title}: ${name}`);
   const slot = h("span", "tree-viewed");
   slot.append(box);
   return slot;
@@ -357,8 +357,8 @@ function roundTag(s: State, i: number): HTMLElement {
   const tag = h("span", "rtag");
   if (!s.files[i]?.round) return tag;
   const set = (text: string, title: string): HTMLElement => {
-    tag.textContent = text;
-    tag.title = title;
+    setText(tag, text);
+    setTitle(tag, title);
     return tag;
   };
   const base = s.baseChanged(i);
@@ -377,7 +377,7 @@ function commentSlot(n: number): HTMLElement {
   const slot = h("span", "tree-comments");
   if (n === 0) return slot;
   slot.setAttribute("role", "img");
-  slot.setAttribute("aria-label", `${n} ${n === 1 ? "comment" : "comments"}`);
+  setLabel(slot, `${n} ${n === 1 ? "comment" : "comments"}`);
   const svg = document.createElementNS(SVG_NS, "svg");
   svg.setAttribute("viewBox", "0 0 16 16");
   svg.setAttribute("aria-hidden", "true");

@@ -173,7 +173,7 @@ The sheet holds evidence. Active navigation uses the neutral frame-active fill. 
 for focus, links, line selections and the current file in the review strip.
 
 Green and red distinguish additions and deletions. Keep the plus and minus marks. Amber
-draws attention to breaks and incomplete analysis. Violet identifies an agent's contribution.
+draws attention to breaks, incomplete analysis and code lines that hold hidden characters. Violet identifies an agent's contribution.
 Use words and accessible names for status, verdict and authorship.
 
 ## Typography

@@ -2,7 +2,7 @@
 // the page shown after the session ends.
 
 import { Api, type MovedComment, type Scope, HttpError, isGone, type RenameDetection, Superseded, type Target } from "./api";
-import { agentMark, count, h } from "./dom";
+import { agentMark, appendText, count, h, setText, setTitle } from "./dom";
 import mark from "./favicon.svg";
 import { mountIcons } from "./fileicon";
 import { FileView, isShown, type Step } from "./fileview";
@@ -111,7 +111,7 @@ class Page {
   ) {
     const header = h("header", "top");
     const source = h("div", "top-source", state.sourceLabel);
-    source.title = state.sourceLabel;
+    setTitle(source, state.sourceLabel);
     this.totals = h("div", "top-totals");
     this.strip = new ReviewStrip(state, () => this.tree.fullOrder(), (i) => this.run(this.select(i)));
     const progress = h("div", "top-progress");
@@ -588,16 +588,19 @@ class Page {
       else if (s.hideWhitespace && s.whitespace.has(i)) ws++;
     });
     // Changed and new files are the ones to read, so their counts stand out.
-    const items: Parameters<HTMLElement["append"]>[] = [];
+    const text = h("span", "round-text", `Your last review was at ${clock(at)}`);
+    let separator = ": ";
     const item = (n: number, rest: string, strong: boolean): void => {
-      if (n > 0) items.push(strong ? [h("b", "", count(n)), ` ${rest}`] : [`${count(n)} ${rest}`]);
+      if (n === 0) return;
+      appendText(text, separator);
+      separator = ", ";
+      if (strong) text.append(h("b", "", count(n)));
+      appendText(text, strong ? ` ${rest}` : `${count(n)} ${rest}`);
     };
     item(changed, "changed since", true);
     item(fresh, "new", true);
     item(same, "reviewed unchanged", false);
     item(ws, "whitespace only", false);
-    const text = h("span", "round-text", `Your last review was at ${clock(at)}`);
-    items.forEach((parts, k) => text.append(k === 0 ? ": " : ", ", ...parts));
     this.round.append(text);
   }
 
@@ -630,7 +633,7 @@ class Page {
     if (this.state.countsError) parts.push("line counts unavailable");
     if (this.state.generatedError) parts.push("generated files not grouped");
     if (this.state.whitespaceError) parts.push("whitespace-only files not grouped");
-    this.totals.textContent = parts.join(" · ");
+    setText(this.totals, parts.join(" · "));
   }
 
   /** Moves by dir through the tree order from the shown file. */
@@ -950,7 +953,7 @@ class Page {
 
   /** Shows text in the toast for a while; an error is styled as one. */
   private notify(text: string, error = false): void {
-    this.toast.textContent = text;
+    setText(this.toast, text);
     this.toast.classList.toggle("info", !error);
     this.toast.hidden = false;
     window.clearTimeout(this.toastTimer);

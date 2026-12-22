@@ -2,6 +2,7 @@ package source_test
 
 import (
 	"errors"
+	"fmt"
 	"os"
 	"reflect"
 	"testing"
@@ -70,6 +71,68 @@ func TestChangedReportsWhatResolvingAgainWouldChange(t *testing.T) {
 				t.Errorf("Changed wrote objects: %d files before, %d after", len(objects), len(after))
 			}
 		})
+	}
+}
+
+// TestChangedReportsAMissingTrackedPathComingBack: the index still tracks the path, so resolving
+// again would add it although git lists nothing untracked.
+func TestChangedReportsAMissingTrackedPathComingBack(t *testing.T) {
+	t.Parallel()
+	writeLog := func(r *repo) { r.write("debug.log", "back\n") }
+	for _, c := range []struct {
+		name  string
+		track func(r *repo)
+		back  func(r *repo)
+	}{
+		{"ignored file", func(r *repo) { r.git("add", "-f", "debug.log") }, writeLog},
+		{"ignored file added with intent to add", func(r *repo) { r.git("add", "-f", "-N", "debug.log") }, writeLog},
+		{"unmerged ignored file", func(r *repo) {
+			blob := r.git("hash-object", "-w", "debug.log")
+			r.gitInStdin(fmt.Sprintf("100644 %[1]s 2\tdebug.log\n100644 %[1]s 3\tdebug.log\n", blob), "update-index", "--index-info")
+		}, writeLog},
+		{"submodule as an empty directory", func(r *repo) {
+			r.git("update-index", "--add", "--cacheinfo", "160000,"+r.git("rev-parse", "HEAD")+",sub")
+		}, func(r *repo) {
+			if err := os.MkdirAll(r.path("sub"), 0o755); err != nil {
+				r.t.Fatal(err)
+			}
+		}},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			r := forkFixture(t)
+			c.track(r)
+			r.remove("debug.log")
+			// A second missing file that stays missing.
+			r.remove("feat.txt")
+			snap := resolve(t, r.dir, source.Uncommitted())
+			for _, want := range []bool{false, true} {
+				got, err := snap.Changed(t.Context())
+				if err != nil {
+					t.Fatal(err)
+				}
+				if got != want {
+					t.Fatalf("Changed = %v; want %v", got, want)
+				}
+				c.back(r)
+			}
+		})
+	}
+}
+
+// TestChangedIgnoresConflictingMissingEntries: an unmerged index can hold a file and a file below
+// it, which no index holds once merged.
+func TestChangedIgnoresConflictingMissingEntries(t *testing.T) {
+	t.Parallel()
+	r := forkFixture(t)
+	blob := r.git("rev-parse", "HEAD:a.txt")
+	r.gitInStdin(fmt.Sprintf("100644 %[1]s 2\tdir\n100644 %[1]s 0\tdir/x\n", blob), "update-index", "--index-info")
+	got, err := resolve(t, r.dir, source.Uncommitted()).Changed(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got {
+		t.Error("Changed = true with nothing changed")
 	}
 }
 

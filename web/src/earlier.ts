@@ -2,7 +2,7 @@
 // status, and Still applies until a draft comment copies it (REQ-CMT-009 to REQ-CMT-011).
 
 import type { EarlierComment, EarlierPlacement } from "./api";
-import { h } from "./dom";
+import { codeLine, h } from "./dom";
 import { clock, earlierStatus, earlierTargetLabel, type State } from "./state";
 
 /**
@@ -30,7 +30,7 @@ export function earlierCard(state: State, e: EarlierComment, p: EarlierPlacement
   card.append(head);
   if (status === "outdated" && p && p.quote.length > 0) {
     const quote = h("div", "fin-quote e-quote");
-    for (const l of p.quote) quote.append(h("div", "fin-quote-line", l === "" ? " " : l));
+    for (const l of p.quote) quote.append(codeLine("fin-quote-line", l));
     card.append(quote);
     if (p.quoteNote) card.append(h("div", "fin-quote-note", p.quoteNote));
   }

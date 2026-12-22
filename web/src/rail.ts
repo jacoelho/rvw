@@ -1,7 +1,7 @@
 // The sidebar's views (the contract's Sidebar view): a rail of one button per view beside the panel
 // of the chosen one. Which view is chosen is the page's to decide; the rail only shows it.
 
-import { h } from "./dom";
+import { h, setLabel, setText, setTitle } from "./dom";
 
 /** A sidebar view: the agent's diagrams, the interface changes, or the changed files. */
 export type SidebarView = "diagrams" | "interface" | "files";
@@ -27,11 +27,11 @@ export class Rail {
       const button = h("button", "rail-item");
       button.setAttribute("role", "tab");
       button.dataset.view = e.view;
-      button.title = e.label;
-      button.setAttribute("aria-label", e.label);
+      setTitle(button, e.label);
+      setLabel(button, e.label);
       e.panel.id = `panel-${e.view}`;
       e.panel.setAttribute("role", "tabpanel");
-      e.panel.setAttribute("aria-label", e.label);
+      setLabel(e.panel, e.label);
       button.setAttribute("aria-controls", e.panel.id);
       const count = h("span", "rail-count");
       count.setAttribute("aria-hidden", "true");
@@ -66,8 +66,8 @@ export class Rail {
   count(v: SidebarView, text: string, name: string): void {
     const t = this.tabs.get(v);
     if (!t) return;
-    t.count.textContent = text;
-    t.button.setAttribute("aria-label", name);
+    setText(t.count, text);
+    setLabel(t.button, name);
   }
 
   /** The chosen view's button, which takes focus when the sidebar opens over the diff. */

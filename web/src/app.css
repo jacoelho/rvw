@@ -1020,6 +1020,10 @@ kbd {
   background: var(--sel-bg);
 }
 
+.d-text.has-hidden {
+  text-decoration: underline wavy 1px var(--warning);
+}
+
 .d-noeol {
   margin-left: 1ch;
   color: var(--negative);

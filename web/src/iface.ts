@@ -1,5 +1,5 @@
 import { Superseded, type Api, type Association, type Derivation, type DetailQuery, type DerivedChange, type Impact, type InterfaceQuote, type InterfaceRange, type InterfaceRow, type InterfaceStatus, type PageQuery, type ReportFilter, type ScopeFilter, type Side } from "./api";
-import { agentMark, count, h } from "./dom";
+import { agentMark, codeLine, count, h, setLabel, setTitle } from "./dom";
 import type { Step } from "./fileview";
 import { VirtualList } from "./scroller";
 import type { State } from "./state";
@@ -147,8 +147,8 @@ export class InterfaceView {
         const label = r.kind === "derived" ? `${name} in ${r.package}` : name;
         const b = action("", () => this.host.choose(rowKey(r)), "interface-index-item");
         this.keys.set(b, rowKey(r));
-        b.setAttribute("aria-label", `${label}, ${status}${r.kind === "agent" ? "" : ", " + r.verdict}`);
-        b.title = label;
+        setLabel(b, `${label}, ${status}${r.kind === "agent" ? "" : ", " + r.verdict}`);
+        setTitle(b, label);
         if (rowKey(r) === this.chosen) b.setAttribute("aria-current", "true");
         b.append(h("code", "", name));
         if (r.kind === "agent" && this.state.derives) b.append(agentMark("Agent's entry"));
@@ -195,7 +195,7 @@ export class InterfaceView {
           if (err instanceof Superseded) this.host.failed(err);
           else {
             const why = err instanceof Error ? err.message : String(err);
-            target.replaceChildren(`Could not read this page. ${why} `, action("Retry", () => this.request(read)));
+            target.replaceChildren(h("span", "", `Could not read this page. ${why} `), action("Retry", () => this.request(read)));
           }
         }
       } finally {
@@ -310,8 +310,9 @@ export class InterfaceView {
     if (!page.compared) return;
     if (this.pkg) {
       const clear = action(`${this.pkg} ×`, () => this.select(this.filter), "btn interface-clear");
-      clear.title = `Clear package filter for ${this.pkg}`;
-      clear.setAttribute("aria-label", clear.title);
+      const label = `Clear package filter for ${this.pkg}`;
+      setTitle(clear, label);
+      setLabel(clear, label);
       this.controls.append(clear);
     }
     if (this.filter !== "agent" && page.breaking > 0 && page.total) {
@@ -456,8 +457,9 @@ export class InterfaceView {
       line.append(h("span", `interface-status status-${d.status}`, d.status));
     }
     const pkg = action(d.package, () => this.select(this.filter, d.package), "interface-package");
-    pkg.title = `Filter to ${d.package}`;
-    pkg.setAttribute("aria-label", pkg.title);
+    const filter = `Filter to ${d.package}`;
+    setTitle(pkg, filter);
+    setLabel(pkg, filter);
     line.append(h("span", `badge rvw interface-impact impact-${d.verdict}`, verdict), pkg);
     const body = card(el, line);
     const reasons = h("ul", "interface-messages");
@@ -472,7 +474,7 @@ export class InterfaceView {
       if (d.oldCause) this.range(body, d.oldCause, "old", true);
       if (d.newCause) this.range(body, d.newCause, "new", true);
     }
-    el.setAttribute("aria-label", label.join(", "));
+    setLabel(el, label.join(", "));
     return el;
   }
 
@@ -520,7 +522,7 @@ export class InterfaceView {
   private agentRow(j: number, matches: number): HTMLElement {
     const c = this.state.interfaceChanges[j]!;
     const el = h("article", `interface-row status-${c.status}`);
-    el.setAttribute("aria-label", `${c.name}, ${c.status}${c.impact ? `, ${c.impact} as the agent claims` : ""}`);
+    setLabel(el, `${c.name}, ${c.status}${c.impact ? `, ${c.impact} as the agent claims` : ""}`);
     const line = h("div", "interface-row-head");
     line.append(agentMark("Agent's entry"), h("code", "interface-name", c.name), h("span", `interface-status status-${c.status}`, c.status));
     if (c.impact) line.append(h("span", `badge agent interface-impact impact-${c.impact}`, c.impact));
@@ -568,8 +570,9 @@ export class InterfaceView {
         };
         this.host.open(file, side, r.start);
       }, "interface-open");
-      open.title = `Show ${side} lines ${where}`;
-      open.setAttribute("aria-label", cause ? `Cause. ${open.title}` : open.title);
+      const label = `Show ${side} lines ${where}`;
+      setTitle(open, label);
+      setLabel(open, cause ? `Cause. ${label}` : label);
       top.append(open);
       block.append(top);
       if (!cause) {
@@ -645,7 +648,7 @@ function fill(code: HTMLElement, r: InterfaceRange, side: Side, q: QuoteState): 
   const lines = quote.code.map((text, n) => {
     const changed = r.changed[n] === true;
     const l = h("div", changed ? `interface-line ${side === "old" ? "del" : "add"}` : "interface-line");
-    l.append(h("span", "interface-mark", changed ? mark : " "), h("span", "interface-text", text === "" ? " " : text));
+    l.append(h("span", "interface-mark", changed ? mark : " "), codeLine("interface-text", text));
     return l;
   });
   code.replaceChildren(...lines);
