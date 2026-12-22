@@ -362,7 +362,7 @@ func TestBrowserPaletteFoldPositions(t *testing.T) {
 		{"MAIN", "src/main.go", "main", []int{4, 5, 6, 7}},
 	} {
 		pg.palType(tc.q)
-		pg.waitTrue(tc.q+" ranked", `JSON.parse(`+palRows+`)[0] === `+jsString(tc.path))
+		pg.waitTrue(tc.q+" ranked", palMarks+`?.marks === `+jsString(tc.marks))
 		var got struct {
 			Path  string `json:"path"`
 			Marks string `json:"marks"`
