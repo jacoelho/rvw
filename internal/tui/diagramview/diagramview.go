@@ -50,6 +50,9 @@ func (n *Nodes) Node() reviewapi.Node {
 	return n.nodes[n.cursor]
 }
 
+// At returns the place of the cursor in the list.
+func (n *Nodes) At() int { return n.cursor }
+
 // Move moves the cursor by i nodes.
 func (n *Nodes) Move(i int) { n.cursor = rows.Clamp(n.cursor+i, len(n.nodes)) }
 
@@ -112,17 +115,13 @@ func nodeLine(t theme.Theme, node reviewapi.Node, width int, cursor theme.Cursor
 		text.Render(t.Meter.Fit(node.Label, room)) + t.Row(cursor, t.Quiet).Render(files)
 }
 
-// Drawing is the picture of a diagram with the notes around it. The zero value is empty.
+// Drawing is the picture of a diagram with the notes around it. Show comes before its other methods.
 type Drawing struct { //nolint:govet // fieldalignment: grouped by what the fields are about; there is one
 	diagram  reviewapi.Diagram
-	node     reviewapi.Node // the one described below the drawing
-	failure  string         // why there is no picture
-	picture  []string
-	boxes    []box
-	selected string   // the text of the described node's box
-	intro    []string // the note, and why there is no picture, in lines
-	about    []string // a rule and the description of node, in lines
-	widest   int      // cells of the longest line of picture
+	selected int      // the place of the node described below the drawing
+	chart    *chart   // nil before the first Resize
+	intro    []string // the note in lines
+	about    []string // a rule and the description of the selected node, in lines
 	x, y     int      // the first cell and line shown; the lines count from the intro
 	width    int
 	height   int // without the lines below the drawing
@@ -132,40 +131,35 @@ type Drawing struct { //nolint:govet // fieldalignment: grouped by what the fiel
 	follow   bool // the described node or the size is another one, so Resize shows the node's box
 }
 
-// Show draws another diagram and starts at its top left. Drawing keeps d, so the caller must not change it.
+// Show draws another diagram, from its top left until Describe selects a node. Drawing keeps d, so the caller must not change it.
 func (d *Drawing) Show(diagram reviewapi.Diagram) {
-	*d = Drawing{diagram: diagram}
-	picture, err := draw(diagram)
-	if err != nil {
-		d.failure = "The diagram could not be drawn: " + err.Error()
-	}
-	d.picture, d.boxes = picture, boxesOf(picture, diagram.Nodes)
+	*d = Drawing{diagram: diagram, selected: -1}
 }
 
-// Describe names the selected node, whose note is shown below the drawing. When it is another one than before,
-// the next Resize scrolls to its box.
-func (d *Drawing) Describe(node reviewapi.Node) {
-	text := boxText(node)
-	d.follow = d.follow || d.selected != "" && d.selected != text
-	d.node, d.selected = node, text
+// Describe selects the node at a place in the diagram, whose note is shown below the drawing. When it was not
+// selected before, the next Resize scrolls to its box.
+func (d *Drawing) Describe(node int) {
+	d.follow = d.follow || d.selected != node
+	d.selected = node
 }
 
 // Resize sets the cells and lines that View draws, and what measures them.
 func (d *Drawing) Resize(meter cells.Meter, width, height int) {
 	d.follow = d.follow || d.measured && (width != d.width || height != d.outer)
 	d.outer = height
+	if d.chart == nil || meter != d.meter {
+		d.chart = newChart(d.diagram, meter)
+	}
 	if !d.measured || meter != d.meter || width != d.width {
 		d.meter, d.width, d.measured = meter, width, true
-		d.widest = 0
-		for _, line := range d.picture {
-			d.widest = max(d.widest, meter.Width(line))
-		}
-		d.intro = d.wrapped(d.diagram.Note, d.failure)
+		d.intro = d.wrapped(d.diagram.Note)
 	}
 	d.about = nil
-	if most := height / 3; d.node.Note != "" && most > 1 {
-		d.about = append([]string{strings.Repeat("─", max(0, width))}, d.wrapped(d.node.Label+": "+d.node.Note)...)
-		d.about = d.about[:min(most, len(d.about))]
+	if most := height / 3; d.selected >= 0 && most > 1 {
+		if node := d.diagram.Nodes[d.selected]; node.Note != "" {
+			d.about = append([]string{strings.Repeat("─", max(0, width))}, d.wrapped(node.Label+": "+node.Note)...)
+			d.about = d.about[:min(most, len(d.about))]
+		}
 	}
 	d.height = max(0, height-1-len(d.about))
 	if d.follow {
@@ -175,25 +169,44 @@ func (d *Drawing) Resize(meter cells.Meter, width, height int) {
 	d.scroll(0, 0)
 }
 
-// wrapped breaks the texts into lines of the drawing, with an empty line after each.
-func (d *Drawing) wrapped(texts ...string) []string {
-	var out []string
-	for _, text := range texts {
-		if text == "" {
-			continue
-		}
-		for _, line := range d.meter.Wrap(text, d.width-2) {
-			out = append(out, " "+line)
-		}
-		out = append(out, "")
+// reveal scrolls no further than it must to show the selected node.
+func (d *Drawing) reveal() {
+	if d.selected < 0 {
+		return
 	}
-	return out
+	box := d.chart.items[d.selected]
+	x, y := d.chart.layers[box.layer].x, len(d.intro)+box.y
+	d.x = into(d.x, d.width, x-1, x+box.width+1)
+	d.y = into(d.y, d.height, y, y+box.height)
+}
+
+// into returns the start of a window of some size that shows from..to, or its start when that is larger.
+func into(at, size, from, to int) int {
+	switch {
+	case from < at, to-from > size:
+		return from
+	case to > at+size:
+		return to - size
+	}
+	return at
+}
+
+// wrapped breaks text into lines of the drawing, with an empty line after them.
+func (d *Drawing) wrapped(text string) []string {
+	if text == "" {
+		return nil
+	}
+	var out []string
+	for _, line := range d.meter.Wrap(text, d.width-2) {
+		out = append(out, " "+line)
+	}
+	return append(out, "")
 }
 
 // scroll moves the window by cells and lines, but not past the ends of the drawing.
 func (d *Drawing) scroll(right, down int) {
-	d.x = max(0, min(d.x+right, d.widest-d.width))
-	d.y = max(0, min(d.y+down, len(d.intro)+len(d.picture)-d.height))
+	d.x = max(0, min(d.x+right, d.chart.width-d.width))
+	d.y = max(0, min(d.y+down, len(d.intro)+d.chart.height-d.height))
 }
 
 // Move scrolls down by n lines.
@@ -209,7 +222,7 @@ func (d *Drawing) Page(n int) { d.scroll(0, n*max(1, d.height-1)) }
 func (d *Drawing) Home() { d.x, d.y = 0, 0 }
 
 // End scrolls to the last line.
-func (d *Drawing) End() { d.scroll(0, len(d.intro)+len(d.picture)) }
+func (d *Drawing) End() { d.scroll(0, len(d.intro)+d.chart.height) }
 
 // View draws the diagram in the size of the last Resize. Its last line has the key to the marks and says
 // where the drawing goes on.
@@ -219,8 +232,9 @@ func (d *Drawing) View(t theme.Theme) string {
 		switch at := i - len(d.intro); {
 		case at < 0:
 			lines = append(lines, t.Quiet.Render(t.Meter.Fit(d.intro[i], d.width)))
-		case at < len(d.picture):
-			lines = append(lines, t.Meter.Line(d.runs(t, at), d.x, d.width, t.Text))
+		case at < d.chart.height:
+			runs, start := d.chart.draw(t, at, d.x, d.x+d.width, d.selected)
+			lines = append(lines, t.Meter.Line(runs, d.x-start, d.width, t.Text))
 		default:
 			lines = append(lines, strings.Repeat(" ", max(0, d.width)))
 		}
@@ -277,9 +291,9 @@ func (d *Drawing) more() string {
 		more bool
 	}{
 		{"←", d.x > 0},
-		{"→", d.x+d.width < d.widest},
+		{"→", d.x+d.width < d.chart.width},
 		{"↑", d.y > 0},
-		{"↓", d.y+d.height < len(d.intro)+len(d.picture)},
+		{"↓", d.y+d.height < len(d.intro)+d.chart.height},
 	} {
 		if side.more {
 			out.WriteString(side.name + " ")

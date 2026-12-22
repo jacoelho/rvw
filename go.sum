@@ -62,7 +62,3 @@ golang.org/x/tools/go/expect v0.1.1-deprecated h1:jpBZDwmgPhXsKZC6WhL20P4b/wmnps
 golang.org/x/tools/go/expect v0.1.1-deprecated/go.mod h1:eihoPOH+FgIqa3FpoTwguz/bVUSGBlGQU67vpBeOrBY=
 golang.org/x/tools/go/packages/packagestest v0.1.1-deprecated h1:1h2MnaIAIXISqTFKdENegdpAgUXz6NrPEsbIeWaBRvM=
 golang.org/x/tools/go/packages/packagestest v0.1.1-deprecated/go.mod h1:RVAQXBGNv1ib0J382/DPCRS/BPnsGebyM1Gj5VSDpG8=
-tuios.dev/plot v0.2.2-0.20261023124927-50c38920e301 h1:ICqI+4WFDSTIasBDN/uTOJEYufp0exgBl6+0KjE+PYs=
-tuios.dev/plot v0.2.2-0.20261023124927-50c38920e301/go.mod h1:YNjGUvsZUCEfRcs27dMp8Y09OYHMj7ahPdXN8jzXiKc=
-tuios.dev/sketch v0.4.0 h1:VSTqnwZCU9PKCwh01uUCSUqMEMcSwR/V9+j+YINwBXg=
-tuios.dev/sketch v0.4.0/go.mod h1:h553QTAks0AADC1LjCMrSFkqKjqeG0c+xrllTM13zLQ=

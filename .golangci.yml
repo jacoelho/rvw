@@ -121,8 +121,6 @@ linters:
             - golang.org/x/exp/apidiff$
             - golang.org/x/sys/unix$
             - golang.org/x/tools/go/packages$
-            - tuios.dev/sketch$
-            - tuios.dev/sketch/text$
           deny:
             - pkg: encoding/json$
               desc: use encoding/json/v2 and encoding/json/jsontext
@@ -293,8 +291,6 @@ linters:
             - github.com/jacoelho/rvw/internal/tui/cells$
             - github.com/jacoelho/rvw/internal/tui/rows$
             - github.com/jacoelho/rvw/internal/tui/theme$
-            - tuios.dev/sketch$
-            - tuios.dev/sketch/text$
 
         tui-composer-production:
           list-mode: strict

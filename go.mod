@@ -15,7 +15,6 @@ require (
 	golang.org/x/mod v0.44.0
 	golang.org/x/sys v0.51.0
 	golang.org/x/tools v0.54.0
-	tuios.dev/sketch v0.4.0
 )
 
 require (
@@ -33,5 +32,4 @@ require (
 	github.com/rivo/uniseg v0.4.8-0.20261110175422-3a370411ca06 // indirect
 	github.com/xo/terminfo v1.0.0 // indirect
 	golang.org/x/sync v0.25.0 // indirect
-	tuios.dev/plot v0.2.2-0.20261023124927-50c38920e301 // indirect
 )

@@ -460,8 +460,9 @@ Designed for at least 1,000 changed files of 10,000 lines each and up to 4,096 c
   wait until the terminal UI has closed.
 - **Drawing.** Only visible rows are built, and one file is kept in memory. Every state has a marker or a word besides
   its colour. Widths are counted in terminal cells by `cells` alone.
-- **Diagrams.** [sketch](https://pkg.go.dev/tuios.dev/sketch) draws them as text. It reports no positions, so a list of
-  nodes beside the drawing holds the selection.
+- **Diagrams.** `diagramview` lays them out itself, in layers from left to right (`layout.go`), and draws the visible
+  cells (`draw.go`). An edge that closes a cycle is laid out in reverse. A list of nodes beside the drawing holds the
+  selection.
 - **Known limits.** The terminal UI takes the mouse, so the terminal's own text selection needs its modifier key. A
   comment whose text the editor would change opens only in the browser.
 

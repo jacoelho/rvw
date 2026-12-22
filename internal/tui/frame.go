@@ -38,8 +38,10 @@ func (m *root) resize() {
 	m.tree.Resize(height)
 	m.diff.Resize(m.theme.Meter, m.diffWidth(), height)
 	m.diagrams.nodes.Resize(height)
-	m.diagrams.drawing.Describe(m.diagrams.nodes.Node())
-	m.diagrams.drawing.Resize(m.theme.Meter, m.diffWidth(), height)
+	if len(m.session.Diagrams) > 0 {
+		m.diagrams.drawing.Describe(m.diagrams.nodes.At())
+		m.diagrams.drawing.Resize(m.theme.Meter, m.diffWidth(), height)
+	}
 	m.changes.Resize(m.theme.Meter, m.diffWidth(), height)
 	if m.search != nil {
 		width, lines := m.searchSize()
