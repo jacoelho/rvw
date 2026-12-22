@@ -745,6 +745,18 @@ func (s *Server) postPageClosed(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNoContent)
 }
 
+// getPresence replies with headers alone and holds the connection until the client goes or the session
+// ends, which ends the reply cleanly. A client that cannot promise a close notice, because it may be
+// killed, is noticed by its connection instead.
+func (s *Server) getPresence(w http.ResponseWriter, r *http.Request) {
+	defer s.presence.hold(requestPage(r))()
+	w.WriteHeader(http.StatusOK)
+	if err := http.NewResponseController(w).Flush(); err != nil {
+		return // the client has gone
+	}
+	<-r.Context().Done()
+}
+
 // getStatus reports the current generation's line counts found since index `since` and whether
 // the change under review has changed. With check=1, from a visible page, it may run the change
 // check first (REQ-SES-014). It is not bound to a generation: the reply names the current one,

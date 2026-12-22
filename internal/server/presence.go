@@ -50,9 +50,11 @@ func requestPage(r *http.Request) pageID { return pageID(r.Header.Get(reviewapi.
 // presence is the single owner of the close grace (Q-42). A close notice arms one timer and marks
 // its page closed; a request from any page not marked closed disarms it; when it fires, gone
 // receives once. A closed page's request, such as a poll in flight when it closed, is no
-// presence. Each arm or disarm bumps gen, so a callback whose timer was replaced or stopped too
-// late sends nothing.
+// presence. A held connection is presence for as long as it lasts, and its end is a close notice.
+// Each arm or disarm bumps gen, so a callback whose timer was replaced or stopped too late sends
+// nothing.
 type presence struct {
+	held    map[pageID]int // held connections of each page that has one
 	timer   *time.Timer
 	gone    chan struct{} // capacity 1
 	closed  []pageID      // oldest first, at most closedPagesKept
@@ -63,14 +65,19 @@ type presence struct {
 }
 
 func newPresence(grace time.Duration) *presence {
-	return &presence{grace: grace, gone: make(chan struct{}, 1)}
+	return &presence{grace: grace, gone: make(chan struct{}, 1), held: make(map[pageID]int)}
 }
 
-// close records page's close notice: gone receives after the grace unless another page is seen
-// or stop comes first. A later notice restarts the grace.
+// close records page's close notice: gone receives after the grace unless another page is seen,
+// a page holds a connection or stop comes first. A later notice restarts the grace.
 func (p *presence) close(page pageID) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
+	p.leave(page)
+}
+
+// leave marks page closed and arms the timer unless a page holds a connection. The caller holds mu.
+func (p *presence) leave(page pageID) {
 	if p.stopped {
 		return
 	}
@@ -81,6 +88,9 @@ func (p *presence) close(page pageID) {
 		p.closed = append(p.closed, page)
 	}
 	p.disarm()
+	if len(p.held) > 0 {
+		return
+	}
 	gen := p.gen
 	p.timer = time.AfterFunc(p.grace, func() {
 		p.mu.Lock()
@@ -93,6 +103,25 @@ func (p *presence) close(page pageID) {
 		default:
 		}
 	})
+}
+
+// hold records that page holds a connection, until release: page is there again if it had closed.
+// The end of page's last connection is its close notice.
+func (p *presence) hold(page pageID) (release func()) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.closed = slices.DeleteFunc(p.closed, func(id pageID) bool { return id == page })
+	p.held[page]++
+	p.disarm()
+	return func() {
+		p.mu.Lock()
+		defer p.mu.Unlock()
+		if p.held[page]--; p.held[page] > 0 {
+			return
+		}
+		delete(p.held, page)
+		p.leave(page)
+	}
 }
 
 // seen records an authenticated request from page: unless that page has closed, a page is still

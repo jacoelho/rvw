@@ -3,8 +3,10 @@ module github.com/jacoelho/rvw
 go 1.27
 
 require (
+	charm.land/bubbletea/v2 v2.3.0
 	charm.land/cvt v1.0.1
-	github.com/charmbracelet/ultraviolet v0.0.0-20261125122737-8ed499892fb4
+	charm.land/lipgloss/v2 v2.1.1
+	github.com/charmbracelet/ultraviolet v0.0.0-20261204153200-39a299002c94
 	github.com/charmbracelet/x/ansi v0.12.1
 	github.com/creack/pty v1.1.24
 	golang.org/x/exp v0.0.0-20261206190424-7640f1e0f9bf
@@ -13,6 +15,7 @@ require (
 )
 
 require (
+	github.com/bits-and-blooms/bitset v1.24.6 // indirect
 	github.com/charmbracelet/colorprofile v0.4.3 // indirect
 	github.com/charmbracelet/x/exp/ordered v0.1.0 // indirect
 	github.com/charmbracelet/x/term v0.2.2 // indirect

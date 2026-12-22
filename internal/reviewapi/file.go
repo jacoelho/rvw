@@ -2,6 +2,7 @@ package reviewapi
 
 import (
 	"encoding/json/jsontext"
+	"encoding/json/v2"
 
 	"github.com/jacoelho/rvw/internal/highlight"
 	"github.com/jacoelho/rvw/internal/worddiff"
@@ -98,7 +99,7 @@ type Line struct { //nolint:govet // fieldalignment: field order is the JSON mem
 
 // Spans is a line's highlight spans on the wire: [{"c":class,"t":text}], with c omitted for
 // plain text. A conversion from []highlight.Span copies nothing.
-type Spans []highlight.Span
+type Spans []highlight.Span //nolint:recvcheck // decoding needs a pointer; encoding a value must work too
 
 // MarshalJSONTo writes the spans token by token, with no intermediate values.
 func (sp Spans) MarshalJSONTo(enc *jsontext.Encoder) error {
@@ -121,6 +122,22 @@ func (sp Spans) MarshalJSONTo(enc *jsontext.Encoder) error {
 	}
 	write(jsontext.EndArray)
 	return err
+}
+
+// UnmarshalJSONFrom reads what MarshalJSONTo writes.
+func (sp *Spans) UnmarshalJSONFrom(dec *jsontext.Decoder) error {
+	var spans []struct {
+		Class highlight.Class `json:"c"`
+		Text  string          `json:"t"`
+	}
+	if err := json.UnmarshalDecode(dec, &spans); err != nil {
+		return err
+	}
+	*sp = make(Spans, len(spans))
+	for i, x := range spans {
+		(*sp)[i] = highlight.Span{Class: x.Class, Text: x.Text}
+	}
+	return nil
 }
 
 // ContextLines is the reply of GET /api/file/context.

@@ -212,3 +212,8 @@ Case: `NO_COLOR=1 rvw attach`.
 
 Assumed: Equal results and an empty search follow the file order the human chose.
 Case: a change with review steps, and the human has switched the file list to Tree.
+
+## TUR-43 Focus when the TUI opens
+
+Assumed: The file list has the focus.
+Case: the human runs `rvw attach` and presses Down.

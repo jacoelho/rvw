@@ -17,6 +17,8 @@ const usage = `Usage:
   rvw uncommitted                         review uncommitted changes, untracked files included
   rvw validate --seed <file|-> <source>   check a seed against a source without starting a
                                           review; <source> is any of the forms above
+  rvw attach                              review in this terminal what a running rvw of this
+                                          worktree waits for
 
 The base ref defaults to the target of origin/HEAD. It goes directly after branch; write a ref
 named like an option in full (refs/heads/--json).
@@ -29,7 +31,7 @@ Options:
 
 rvw serves a review page on 127.0.0.1, opens it in the default browser, and blocks
 until the human finishes (exit 0, result on stdout), cancels (exit 3), closes the
-review page (exit 4, saved draft kept) or rvw is interrupted (exit 130 or 143, draft
+review everywhere (exit 4, saved draft kept) or rvw is interrupted (exit 130 or 143, draft
 kept). Errors exit 1; usage errors exit 2. rvw validate exits 0 when the seed is valid and 1
 when it is not, naming each rejected comment, step, diagram element and interface change on stderr.
 `
@@ -40,6 +42,8 @@ const (
 	modeReview mode = iota
 	// modeValidate checks the seed against the source instead of starting a review (REQ-CMT-015).
 	modeValidate
+	// modeAttach shows the review of a running rvw in this terminal.
+	modeAttach
 	modeHelp
 )
 
@@ -52,6 +56,7 @@ const (
 
 const (
 	wordValidate   = "validate"
+	wordAttach     = "attach"
 	optUncommitted = "--uncommitted"
 	optJSON        = "--json"
 	optSeed        = "--seed"
@@ -109,6 +114,9 @@ func isOption(tok string) bool {
 // (Definitions: base ref).
 func parseArgs(args []string) (command, error) {
 	var cmd command
+	if len(args) > 0 && args[0] == wordAttach {
+		return parseAttach(args[1:])
+	}
 	if len(args) > 0 && args[0] == wordValidate {
 		cmd.mode = modeValidate
 		args = args[1:]
@@ -179,6 +187,16 @@ func parseArgs(args []string) (command, error) {
 	}
 	cmd.request = req
 	return cmd, nil
+}
+
+func parseAttach(args []string) (command, error) {
+	if len(args) == 0 {
+		return command{mode: modeAttach}, nil
+	}
+	if args[0] == optHelp || args[0] == optHelpShort {
+		return command{mode: modeHelp}, nil
+	}
+	return command{}, fmt.Errorf("rvw attach takes no argument, got %q", args[0])
 }
 
 // parseSource turns the source words into a request: kind is the first word, baseRef the token

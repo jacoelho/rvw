@@ -271,8 +271,8 @@ func URL(addr, token string) string {
 func (s *Server) handler(addr string) http.Handler {
 	api := http.NewServeMux()
 	// Requests that read a generation's file indexes or facts, or write the draft, are bound to the
-	// generation the page shows; the session document is the current one's. Status, cancel and the
-	// close notice are not: they work while a refresh runs and from a page showing any generation.
+	// generation the page shows; the session document is the current one's. Status, cancel,
+	// presence and the close notice are not: they work while a refresh runs and from a page showing any generation.
 	api.HandleFunc("GET /api/session", s.loading(s.getSession))
 	api.HandleFunc("GET /api/arrangement", s.bound(s.getArrangement))
 	api.HandleFunc("GET /api/files", s.bound(s.getFiles))
@@ -295,6 +295,7 @@ func (s *Server) handler(addr string) http.Handler {
 	api.HandleFunc("POST /api/refresh", s.postRefresh)
 	api.HandleFunc("POST /api/cancel", s.postCancel)
 	api.HandleFunc("GET /api/status", s.getStatus)
+	api.HandleFunc("GET /api/presence", s.getPresence)
 	api.HandleFunc("POST /api/page-closed", s.postPageClosed)
 
 	assets := http.FileServerFS(s.cfg.Assets)

@@ -6,8 +6,9 @@ to do it and which rules keep it that way. Where it and the contract disagree, t
 
 ## Shape
 
-`rvw` is one blocking command serving one review session to one browser page over loopback. An agent runs it and blocks; a
-human reviews in the browser and finishes; `rvw` writes the review result to stdout and exits.
+`rvw` is one blocking command serving one review session over loopback. An agent runs it and blocks; a human reviews in
+the browser, or in a terminal with `rvw attach`, and finishes; `rvw` writes the review result to stdout and exits. The
+page and the terminal UI are clients of the same JSON API.
 
 ```text
 agent ──runs──▶ cmd/rvw ─── lifecycle, signals, stdout
@@ -24,7 +25,17 @@ agent ──runs──▶ cmd/rvw ─── lifecycle, signals, stdout
                         ├─ internal/reviewapi  the JSON API's bodies, headers and fixed values
                         ├─ internal/worddiff   word changes in paired lines
                         └─ web (embedded dist) ◀── browser
+
+human ──runs──▶ cmd/rvw attach
+                  ├─ internal/review    which reviews of this worktree run
+                  └─ internal/tui       the terminal UI: panels, keys, dialogs
+                        ├─ internal/tui/{filetree,diffview}  one component per panel
+                        ├─ internal/tui/{cells,rows,theme}   cell widths, scrolling, styles
+                        ├─ internal/visible       how a hidden character shows
+                        └─ internal/reviewclient  the JSON API as a Go client ──loopback──▶ internal/server
 ```
+
+The terminal UI reaches a review only through `reviewclient`: it imports neither `server`, `review` nor `source`.
 
 The composition root supplies the Go extractor to the server. The extractor depends on
 `iface` and `source`. Only `source` runs Git. Both `review` and `server` consume `iface`.
@@ -47,6 +58,11 @@ Each fact has one owner. Other modules ask the owner; none recomputes its rules.
 | `internal/server` | Loopback authentication, HTTP translation and validation, file slots, generation replacement, which files had a comment when a generation was made, the arrangement's version counter, background reads and analysis worker lifetime, session shutdown | Domain rules |
 | `internal/arrangement` | Where the file list shows each file and the shown order (review steps, the tree, rvw's groups) as pure functions of the files' facts, the steps and the filter; how well a file's paths match a search | How a fact is found, HTTP, what a client has collapsed |
 | `internal/reviewapi` | The JSON API's request and reply types, header names, fixed values and the span encoding, as data that a Go client can import too | Every rule: which values are valid, what a request means, limits |
+| `internal/reviewclient` | A client's side of the JSON API: which URLs it connects to, the token and page id on each request, a reply's meaning as an error (superseded, stale, ended, refused), holding a presence connection | What a client shows, when it asks |
+| `internal/tui` | The terminal program: its state, the one key table that gives each key's action and the hints on screen, focus, dialogs, which panels fit, when it polls and loads | Review rules, HTTP, finding a review |
+| `internal/tui/filetree`, `internal/tui/diffview` | One panel each: its rows, cursor, scrolling and drawing | Keys, requests, the other panel |
+| `internal/tui/cells`, `internal/tui/rows`, `internal/tui/theme` | How many cells text takes, cutting and overlaying lines; a cursor and a window over rows; the styles and markers of each role | What is drawn |
+| `internal/visible` | Which characters are hidden and how each is written. The page has its own copy of the rule; both are tested with `internal/visible/testdata/cases.json` | Styles |
 | `internal/round` | The review ledger, its store and lock, retention refs it names, round states, pre-set viewed marks, earlier comments and their statuses (see Review rounds) | Git commands, the draft, HTTP |
 | `cmd/rvw` | Arguments, defaulting an omitted base ref to origin/HEAD's target, `rvw validate` (resolve, `review.ValidateSeed`, a note when a draft file exists; no lock, draft, ledger or server), the session's start and end, signals, opening the browser, the stdout write, reading the ledger at start and recording a delivered round | Everything above |
 | `web` | Layout and interaction. One client (`Api`) decodes every reply at the boundary; one store (`State`) holds every draft and status fact and changes only after the server saved it; one `CommentEditor` owns a comment's save rules. `State` alone says whether a comment is saved; an editor's row placement derives from it; the editor owns only the base its writes assume. The search palette owns query parsing and its transient query and results; the server ranks the files. The tree renders the rows of the server's arrangement and owns what the human collapsed; navigation and the strip take the arrangement's order. The page loads the arrangement again when the filter, the order or Hide whitespace changes, or when the status poll's counter is above its version. The review strip (`strip.ts`) draws each file's viewed state from `State` in shown order and holds only which file is shown | Any rule the server owns: where a file shows and the shown order, gaps, vendored or generated status, result order, quote limits, the omission note, search-text rules |
@@ -136,6 +152,9 @@ Inside a boundary, values are trusted; there is no re-validation.
   load the draft, serve. The lock records the URL only once serving starts. A lock held with no URL recorded is
   retried for up to 0.5 s before it is reported as another session starting: a `git` child forked by rvw shares an
   open lock file until its exec closes it, so a lock released just before a fork stays held for that window.
+- **Running reviews.** The lock file also records the review's id, worktree, source and start time. `review.RunningReviews`
+  lists the records whose lock another process holds. It asks the kernel for the holder and never takes the lock, so a
+  review that starts at the same moment is not refused. A killed review leaves a record but no lock, so it is not listed.
 - **Draft retention.** A resumed draft ignores the seed's comments; its steps are placed on the restored snapshot and any path that names no changed file is dropped and named on stderr (REQ-CMT-014). A draft that cannot be restored is moved aside, not
   overwritten. At start, drafts unused for 30 days, and moved-aside drafts and temporary draft files older than
   30 days, are deleted.
@@ -168,7 +187,9 @@ Inside a boundary, values are trusted; there is no re-validation.
   back/forward cache takes a new id; when it fires,
   `Run` ends the session as page closed (exit 4, draft kept). A later notice restarts the grace. The page has one
   status poll loop; a restore from the back/forward cache or a sibling's close asks it to poll at once. `Run` stops the
-  presence when it returns; after that, notices and requests do nothing. Failure modes: a crashed browser sends no
+  presence when it returns; after that, notices and requests do nothing. A client that is a process holds
+  `GET /api/presence` open instead of sending a notice: the grace does not start while a connection is held, and it
+  starts when the last one closes, so a killed terminal ends the session as a closed page does. Failure modes: a crashed browser sends no
   notice, so Ctrl+C is needed; a sleeping machine sends neither notice nor polls, and its session survives; a frozen
   or cached sibling tab does not poll, so the session can end while it exists, keeping the draft; a closing tab's
   `BroadcastChannel` message can be lost under load, leaving the sibling's regular poll to keep the session, which

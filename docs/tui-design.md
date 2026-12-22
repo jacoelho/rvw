@@ -83,13 +83,12 @@ func attach(ctx context.Context, dir, worktree string, tty *os.File) error {
 	return err
 }
 
-func (r root) updateTree(ctx context.Context, msg tea.Msg) (root, tea.Cmd) {
-	tree, act, cmd := r.tree.Update(msg)
-	r.tree = tree
-	if act.Kind == filetree.Open {
-		return r, tea.Batch(cmd, r.openFile(ctx, act.File))
+func (r *root) moveList(n int) tea.Cmd {
+	r.tree.Move(n)
+	if file, ok := r.tree.File(); ok {
+		return r.wantFile(file)
 	}
-	return r, cmd
+	return nil
 }
 ```
 
@@ -161,9 +160,11 @@ refresh, which changes the draft key. The token is only in the file (TUL-6).
 ## Components
 
 Every component is a concrete struct field of the root. There is no shared component interface, registry or message
-bus. `Update` returns the new model and an `Action` value whose zero value means "nothing asked".
+bus. The root turns a key into an action through its one table and calls the component's method for it, such as `Move`
+or `Fold`. A component therefore knows no key, and the root reads the result, such as the selected file, instead of
+receiving a message. The column "What the user can ask" lists what each component offers.
 
-| Component | Its own state | Data given to it | Actions |
+| Component | Its own state | Data given to it | What the user can ask |
 | --- | --- | --- | --- |
 | `filetree` | selected file, toggles by row key, scroll, filter text | arrangement rows, viewed marks, counts | show file, go to diff, toggle viewed for a file or group, order changed, filter changed |
 | `diffview` | cursor line, range, scroll both ways, wrap, open gaps | one file's diff, its comments | comment on target, edit, delete, still applies, expand gap, toggle viewed, changed symbols |
@@ -177,9 +178,11 @@ bus. `Update` returns the new model and an `Action` value whose zero value means
 ```go
 // SetRows replaces the rows. The selected file and the collapsed groups stay, matched by file and row key.
 // Model keeps rows, so the caller must not change them.
-func (m *Model) SetRows(rows []reviewapi.Row)
-func (m Model) Update(msg tea.Msg) (Model, Action, tea.Cmd)
-func (m Model) View(t theme.Theme, focused bool) string
+func (m *Model) SetRows(rows []reviewapi.ArrangementRow)
+func (m *Model) Move(n int)
+func (m *Model) File() (int, bool)
+func (m *Model) Resize(height int)
+func (m *Model) View(t theme.Theme, f Facts, width int, cursor theme.Cursor) string
 ```
 
 Contracts that the signatures do not show:

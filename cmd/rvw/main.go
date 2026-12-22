@@ -128,9 +128,12 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	}
 
 	var code int
-	if cmd.mode == modeValidate {
+	switch cmd.mode {
+	case modeValidate:
 		code = validate(ctx, msg, cmd, stdin)
-	} else {
+	case modeAttach:
+		code = attach(ctx, msg)
+	default:
 		code = session(ctx, msg, cmd, stdin, stdout, &current)
 	}
 	if code == exitInterrupted {
@@ -305,10 +308,11 @@ func session(ctx context.Context, msg *slog.Logger, cmd command, stdin io.Reader
 	}
 	token := rand.Text()
 	url := server.URL(ln.Addr().String(), token)
-	if err = store.SetURL(url); err != nil {
+	running := review.Running{ID: rand.Text(), URL: url, Worktree: repo.TopLevel(), Source: src.String(), Started: time.Now()}
+	if err = store.SetRunning(running); err != nil {
 		return fail(errors.Join(err, ln.Close()))
 	}
-	drafts := &drafts{repo: repo, sess: sess, src: src, dir: dir, url: url, msg: msg}
+	drafts := &drafts{repo: repo, sess: sess, src: src, dir: dir, running: running, msg: msg}
 	srv := server.New(server.Config{
 		Session: sess, Ledger: ledger, Token: token, Assets: web.Assets(), Log: msg,
 		Deliver:   func(r review.Result) error { return deliver(stdout, r, cmd.format) },
@@ -318,6 +322,7 @@ func session(ctx context.Context, msg *slog.Logger, cmd command, stdin io.Reader
 	l := &live{srv: srv, sess: sess}
 	current.Store(l)
 	msg.Info("review at", "url", url)
+	msg.Info("to review in a terminal, run rvw attach in this worktree")
 	stopOpener := startOpener(ctx, msg, url)
 	outcome, err := srv.Run(ctx, ln)
 	stopOpener()
@@ -341,13 +346,13 @@ func session(ctx context.Context, msg *slog.Logger, cmd command, stdin io.Reader
 
 // drafts refreshes the session: it resolves the source again and opens the store of a new draft
 // key (REQ-SES-013). The session owns every store it is given.
-type drafts struct {
-	repo *source.Repo
-	sess *review.Session
-	msg  *slog.Logger
-	dir  string
-	url  string // the review URL, recorded in every store so another rvw can name it
-	src  source.Source
+type drafts struct { //nolint:govet // fieldalignment: there is one
+	repo    *source.Repo
+	sess    *review.Session
+	msg     *slog.Logger
+	dir     string
+	src     source.Source
+	running review.Running // recorded in every store, so that another rvw can find this one
 }
 
 // refresh resolves the session's source again and moves the session to it. On failure the
@@ -362,8 +367,8 @@ func (d *drafts) refresh(ctx context.Context) (review.Refreshed, error) {
 		if openErr != nil {
 			return nil, openErr
 		}
-		if urlErr := st.SetURL(d.url); urlErr != nil {
-			return nil, errors.Join(urlErr, st.Close())
+		if recordErr := st.SetRunning(d.running); recordErr != nil {
+			return nil, errors.Join(recordErr, st.Close())
 		}
 		return st, nil
 	}

@@ -104,7 +104,9 @@ linters:
             - $all
           allow:
             - $gostd
+            - charm.land/bubbletea/v2$
             - charm.land/cvt$
+            - charm.land/lipgloss/v2$
             - github.com/alecthomas/chroma/v2
             - github.com/charmbracelet/ultraviolet$
             - github.com/charmbracelet/x/ansi$
@@ -130,9 +132,11 @@ linters:
             - github.com/jacoelho/rvw/internal/iface$
             - github.com/jacoelho/rvw/internal/language/go/interfaces$
             - github.com/jacoelho/rvw/internal/review$
+            - github.com/jacoelho/rvw/internal/reviewclient$
             - github.com/jacoelho/rvw/internal/round$
             - github.com/jacoelho/rvw/internal/server$
             - github.com/jacoelho/rvw/internal/source$
+            - github.com/jacoelho/rvw/internal/tui$
             - github.com/jacoelho/rvw/web$
 
         server-production:
@@ -171,6 +175,96 @@ linters:
             - "!**/*_test.go"
           allow:
             - $gostd
+
+        reviewclient-production:
+          list-mode: strict
+          files:
+            - "**/internal/reviewclient/*.go"
+            - "!**/*_test.go"
+          allow:
+            - $gostd
+            - github.com/jacoelho/rvw/internal/reviewapi$
+
+        visible-production:
+          list-mode: strict
+          files:
+            - "**/internal/visible/*.go"
+            - "!**/*_test.go"
+          allow:
+            - $gostd
+
+        # The terminal UI is a client of the server: it reaches a review only through reviewclient.
+        tui-production:
+          list-mode: strict
+          files:
+            - "**/internal/tui/*.go"
+            - "!**/*_test.go"
+          allow:
+            - $gostd
+            - charm.land/bubbletea/v2$
+            - charm.land/lipgloss/v2$
+            - github.com/charmbracelet/x/ansi$
+            - github.com/jacoelho/rvw/internal/reviewapi$
+            - github.com/jacoelho/rvw/internal/reviewclient$
+            - github.com/jacoelho/rvw/internal/tui/cells$
+            - github.com/jacoelho/rvw/internal/tui/diffview$
+            - github.com/jacoelho/rvw/internal/tui/filetree$
+            - github.com/jacoelho/rvw/internal/tui/theme$
+
+        tui-cells-production:
+          list-mode: strict
+          files:
+            - "**/internal/tui/cells/*.go"
+            - "!**/*_test.go"
+          allow:
+            - $gostd
+            - charm.land/lipgloss/v2$
+            - github.com/charmbracelet/x/ansi$
+            - github.com/jacoelho/rvw/internal/visible$
+
+        tui-rows-production:
+          list-mode: strict
+          files:
+            - "**/internal/tui/rows/*.go"
+            - "!**/*_test.go"
+          allow:
+            - $gostd
+
+        tui-theme-production:
+          list-mode: strict
+          files:
+            - "**/internal/tui/theme/*.go"
+            - "!**/*_test.go"
+          allow:
+            - $gostd
+            - charm.land/lipgloss/v2$
+            - github.com/jacoelho/rvw/internal/tui/cells$
+
+        # A component gets data and draws it. It knows neither the client nor another component.
+        tui-diffview-production:
+          list-mode: strict
+          files:
+            - "**/internal/tui/diffview/*.go"
+            - "!**/*_test.go"
+          allow:
+            - $gostd
+            - github.com/jacoelho/rvw/internal/reviewapi$
+            - github.com/jacoelho/rvw/internal/tui/cells$
+            - github.com/jacoelho/rvw/internal/tui/rows$
+            - github.com/jacoelho/rvw/internal/tui/theme$
+            - charm.land/lipgloss/v2$
+
+        tui-filetree-production:
+          list-mode: strict
+          files:
+            - "**/internal/tui/filetree/*.go"
+            - "!**/*_test.go"
+          allow:
+            - $gostd
+            - github.com/jacoelho/rvw/internal/reviewapi$
+            - github.com/jacoelho/rvw/internal/tui/cells$
+            - github.com/jacoelho/rvw/internal/tui/rows$
+            - github.com/jacoelho/rvw/internal/tui/theme$
 
         round-production:
           list-mode: strict
@@ -316,6 +410,7 @@ linters:
         - empty
         - stdlib
         - generic
+        - charm.land/bubbletea/v2.Model
 
     dupl:
       threshold: 120

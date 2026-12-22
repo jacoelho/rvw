@@ -1,0 +1,256 @@
+// Package reviewclient is the Go client of the review server's API. It owns the session token, the
+// page id and the meaning of status codes; internal/reviewapi owns the bodies.
+package reviewclient
+
+import (
+	"bytes"
+	"context"
+	"crypto/rand"
+	"encoding/json/v2"
+	"errors"
+	"fmt"
+	"io"
+	"net"
+	"net/http"
+	"net/netip"
+	"net/url"
+	"strconv"
+	"strings"
+	"syscall"
+	"time"
+
+	"github.com/jacoelho/rvw/internal/reviewapi"
+)
+
+// maxReply bounds a reply's body. The largest is one file's diff, whose lines the server bounds.
+const maxReply = 256 << 20
+
+// maxReason bounds the reason read from an error reply.
+const maxReason = 4 << 10
+
+// Errors that a caller handles. Any other error is a *RefusedError or a failed connection.
+var (
+	// ErrSuperseded: the review moved to another generation. Load the session again.
+	ErrSuperseded = errors.New("the review moved to a new snapshot")
+	// ErrStaleEdit: the comment is not at the version the request named. Load the draft again.
+	ErrStaleEdit = errors.New("the comment was changed elsewhere")
+	// ErrEnded: the review was sent, discarded or ended.
+	ErrEnded = errors.New("the review has ended")
+)
+
+// RefusedError is a reply that refuses a request for a reason of its own.
+type RefusedError struct {
+	// Reason is the server's text. It may quote reviewed code.
+	Reason string
+	Status int
+}
+
+func (e *RefusedError) Error() string {
+	if e.Reason == "" {
+		return http.StatusText(e.Status)
+	}
+	return e.Reason
+}
+
+// Client talks to one running review. It is safe for concurrent use and never retries a request.
+type Client struct {
+	http  *http.Client
+	base  string
+	token string
+	page  string
+}
+
+// New returns a client for the review URL that rvw recorded. It does no I/O. Its error never holds the
+// URL, which contains the session token.
+func New(reviewURL string) (*Client, error) {
+	u, err := url.Parse(reviewURL)
+	if err != nil {
+		return nil, errors.New("the review URL is malformed")
+	}
+	addr, err := netip.ParseAddrPort(u.Host)
+	if err != nil || !addr.Addr().IsLoopback() || u.Scheme != "http" {
+		return nil, errors.New("the review URL does not name a loopback address")
+	}
+	token, ok := strings.CutPrefix(u.Fragment, "token=")
+	if !ok || token == "" {
+		return nil, errors.New("the review URL has no session token")
+	}
+	dialer := net.Dialer{Timeout: 5 * time.Second}
+	return &Client{
+		base: "http://" + u.Host, token: token, page: rand.Text(),
+		http: &http.Client{
+			// No proxy: the environment must not send the token anywhere else.
+			Transport:     &http.Transport{DialContext: dialer.DialContext, DisableCompression: true},
+			CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+		},
+	}, nil
+}
+
+// Session returns the review as it is now.
+func (c *Client) Session(ctx context.Context) (reviewapi.Session, error) {
+	var s reviewapi.Session
+	err := c.do(ctx, call{method: http.MethodGet, path: "/api/session"}, &s)
+	return s, err
+}
+
+// Status returns the review's progress, with the line counts found from countsFrom on: 0 at first, then
+// the last reply's Next.
+func (c *Client) Status(ctx context.Context, countsFrom int) (reviewapi.Status, error) {
+	var s reviewapi.Status
+	q := url.Values{"since": {strconv.Itoa(countsFrom)}}
+	err := c.do(ctx, call{method: http.MethodGet, path: "/api/status", query: q}, &s)
+	return s, err
+}
+
+// holdRetry is the wait before Hold connects again. holdTries is how many connections in a row may be
+// refused before Hold takes the review to be gone.
+const (
+	holdRetry = 200 * time.Millisecond
+	holdTries = 3
+)
+
+// Hold keeps this client counted as open until ctx ends, connecting again when the connection breaks.
+// It always returns an error: ErrEnded when the review ends, and the connection's error when nothing
+// answers any more, which means that rvw was killed.
+func (c *Client) Hold(ctx context.Context) error {
+	refused := 0
+	for {
+		err := c.holdOnce(ctx)
+		switch {
+		case ctx.Err() != nil:
+			return ctx.Err()
+		case err == nil:
+			return ErrEnded
+		case errors.Is(err, syscall.ECONNREFUSED):
+			if refused++; refused == holdTries {
+				return fmt.Errorf("the review no longer answers: %w", err)
+			}
+		default:
+			if _, ok := errors.AsType[*RefusedError](err); ok {
+				return err
+			}
+			refused = 0
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(holdRetry):
+		}
+	}
+}
+
+// holdOnce returns nil when the server ended the reply, which it does when the review ends.
+func (c *Client) holdOnce(ctx context.Context) error {
+	resp, err := c.send(ctx, call{method: http.MethodGet, path: "/api/presence"})
+	if err != nil {
+		return err
+	}
+	_, err = io.Copy(io.Discard, resp.Body)
+	return errors.Join(err, resp.Body.Close())
+}
+
+// At returns the calls that read or change generation id, which is Session.Generation. It does no I/O.
+func (c *Client) At(id uint64) Generation { return Generation{client: c, id: id} }
+
+// Generation is one snapshot of the review. Its calls return ErrSuperseded once the review has moved to
+// another. File arguments are indexes into its Session.Files.
+type Generation struct {
+	client *Client
+	id     uint64
+}
+
+// ID returns the generation's number.
+func (g Generation) ID() uint64 { return g.id }
+
+func (g Generation) get(ctx context.Context, path string, query url.Values, reply any) error {
+	return g.client.do(ctx, call{method: http.MethodGet, path: path, query: query, generation: g.id}, reply)
+}
+
+// Arrangement returns the changed-file list in order o, with the rows that filter leaves.
+func (g Generation) Arrangement(ctx context.Context, o reviewapi.Order, filter string) (reviewapi.Arrangement, error) {
+	var a reviewapi.Arrangement
+	err := g.get(ctx, "/api/arrangement", url.Values{"order": {string(o)}, "filter": {filter}}, &a)
+	return a, err
+}
+
+// File returns the snapshot diff of a file.
+func (g Generation) File(ctx context.Context, file int) (reviewapi.FileDiff, error) {
+	var d reviewapi.FileDiff
+	err := g.get(ctx, "/api/file", url.Values{"i": {strconv.Itoa(file)}}, &d)
+	return d, err
+}
+
+// call is one request. A zero generation names none.
+type call struct {
+	body       any
+	query      url.Values
+	method     string
+	path       string
+	generation uint64
+}
+
+// do sends the call and decodes its reply into reply, a pointer.
+func (c *Client) do(ctx context.Context, q call, reply any) (err error) {
+	resp, err := c.send(ctx, q)
+	if err != nil {
+		return err
+	}
+	defer func() { err = errors.Join(err, resp.Body.Close()) }()
+	if err := json.UnmarshalRead(http.MaxBytesReader(nil, resp.Body, maxReply), reply, json.RejectUnknownMembers(true)); err != nil {
+		return fmt.Errorf("read the reply of %s: %w", q.path, err)
+	}
+	return nil
+}
+
+// send returns the reply of a call that succeeded; the caller closes its body.
+func (c *Client) send(ctx context.Context, q call) (*http.Response, error) {
+	var body io.Reader = http.NoBody
+	if q.body != nil {
+		data, err := json.Marshal(q.body)
+		if err != nil {
+			return nil, fmt.Errorf("encode the request to %s: %w", q.path, err)
+		}
+		body = bytes.NewReader(data)
+	}
+	target := c.base + q.path
+	if len(q.query) > 0 {
+		target += "?" + q.query.Encode()
+	}
+	req, err := http.NewRequestWithContext(ctx, q.method, target, body)
+	if err != nil {
+		return nil, err
+	}
+	req.Header.Set("Authorization", "Bearer "+c.token)
+	req.Header.Set(reviewapi.PageHeader, c.page)
+	if q.body != nil {
+		req.Header.Set("Content-Type", "application/json")
+	}
+	if q.generation != 0 {
+		req.Header.Set(reviewapi.GenerationHeader, strconv.FormatUint(q.generation, 10))
+	}
+	resp, err := c.http.Do(req)
+	if err != nil {
+		return nil, err
+	}
+	if resp.StatusCode/100 == 2 {
+		return resp, nil
+	}
+	return nil, errors.Join(refusal(resp), resp.Body.Close())
+}
+
+// refusal is the error that an unsuccessful reply stands for.
+func refusal(resp *http.Response) error {
+	switch {
+	case resp.StatusCode == http.StatusGone:
+		return ErrEnded
+	case resp.StatusCode == http.StatusPreconditionFailed:
+		return ErrStaleEdit
+	case resp.StatusCode == http.StatusConflict && resp.Header.Get(reviewapi.GenerationHeader) != "":
+		return ErrSuperseded
+	}
+	reason, err := io.ReadAll(io.LimitReader(resp.Body, maxReason))
+	if err != nil {
+		return fmt.Errorf("read why the review refused the request: %w", err)
+	}
+	return &RefusedError{Status: resp.StatusCode, Reason: strings.TrimSpace(string(reason))}
+}
