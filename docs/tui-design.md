@@ -21,7 +21,7 @@ to them. When the TUI is built, this content moves into [architecture.md](archit
 ```text
 cmd/rvw ──▶ internal/pane          detect Rex or herdr, open a pane
    │  └───▶ internal/tui           root model, store, key routing, effects, layout
-   │           ├─▶ filetree  diffview  composer  diagramview  ifaceview  palette  finish  chooser
+   │           ├─▶ filetree  diffview  composer  diagramview  ifaceview  palette  finish
    │           │        └─▶ rows, theme
    │           └─▶ internal/reviewclient ──▶ internal/reviewapi
    └──────▶ internal/server ──▶ internal/arrangement
@@ -75,11 +75,11 @@ func attach(ctx context.Context, dir, worktree string, tty *os.File) error {
 	if len(running) == 0 {
 		return errors.New("no review runs in this worktree")
 	}
-	client, err := reviewclient.New(running[0].URL) // several: chooser first (TUL-8)
+	client, err := reviewclient.New(running[0].URL) // several: tui.Choose first (TUL-8)
 	if err != nil {
 		return err
 	}
-	_, err = tui.Run(ctx, tui.Config{Client: client, Terminal: tty})
+	_, err = tui.Run(ctx, tui.Config{Client: client, Terminal: tui.Terminal{File: tty, Environ: os.Environ()}})
 	return err
 }
 
@@ -142,6 +142,9 @@ func (h Host) Open(ctx context.Context, dir string, argv []string) error
 // RunningReviews returns the live reviews of worktree whose records are in dir, oldest first.
 func RunningReviews(dir, worktree string) ([]Running, error)
 
+// Choose asks which of several running reviews to open. It is false when the user quits instead.
+func Choose(ctx context.Context, terminal Terminal, choices []Choice) (index int, chosen bool, err error)
+
 // Run shows the review until the user quits, the review ends or ctx ends. It restores Terminal before it returns.
 func Run(ctx context.Context, c Config) (Outcome, error)
 ```
@@ -160,7 +163,8 @@ refresh, which changes the draft key. The token is only in the file (TUL-6).
 ## Components
 
 Every component is a concrete struct field of the root. There is no shared component interface, registry or message
-bus. The root turns a key into an action through its one table and calls the component's method for it, such as `Move`
+bus. The list of running reviews is not a component: it runs before there is a client, as a small program of its own in
+`internal/tui`. The root turns a key into an action through its one table and calls the component's method for it, such as `Move`
 or `Fold`. A component therefore knows no key, and the root reads the result, such as the selected file, instead of
 receiving a message. The column "What the user can ask" lists what each component offers.
 
@@ -173,7 +177,6 @@ receiving a message. The column "What the user can ask" lists what each componen
 | `ifaceview` | selected row, filter | one report page | next page, package filter, scope details, open file at line |
 | `palette` | query, selected result | ranked files, content matches | query changed, open file at line |
 | `finish` | selected control, summary text | comment counts, delivery state | send, copy, copy and send, discard review, edit, delete, delete all, add review comment |
-| `chooser` | selected review | running reviews | choose |
 
 ```go
 // SetRows replaces the rows. The selected file and the collapsed groups stay, matched by file and row key.

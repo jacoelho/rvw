@@ -6,12 +6,15 @@ import (
 )
 
 const (
-	keyCtrlC = "ctrl+c"
-	keyEnter = "enter"
-	keyEsc   = "esc"
-	keyTab   = "tab"
-	helpMove = "move"
-	helpQuit = "quit"
+	keyCtrlC   = "ctrl+c"
+	keyEnter   = "enter"
+	keyEsc     = "esc"
+	keyTab     = "tab"
+	keyUp      = "up"
+	keyDown    = "down"
+	keysUpDown = "↑ ↓"
+	helpMove   = "move"
+	helpQuit   = "quit"
 )
 
 // action is what a key does. The table below is the one place that ties keys to actions, so the bottom
@@ -36,6 +39,7 @@ const (
 	actAskQuit
 	actQuit
 	actClose
+	actChoose
 )
 
 type binding struct {
@@ -60,11 +64,12 @@ const (
 	modeDiff
 	modeQuitQuestion
 	modeKeysWindow
+	modeChooser
 )
 
 var (
 	moving = []entry{
-		{name: "↑ ↓", help: helpMove, bindings: []binding{{"up", actUp}, {"down", actDown}}},
+		{name: keysUpDown, help: helpMove, bindings: []binding{{keyUp, actUp}, {keyDown, actDown}}},
 		{name: "pgup pgdn", help: "move by a page", bindings: []binding{{"pgup", actPageUp}, {"pgdown", actPageDown}}},
 		{name: "home end", help: "first, last row", bindings: []binding{{"home", actHome}, {"end", actEnd}}},
 	}
@@ -94,8 +99,13 @@ var (
 		},
 		modeKeysWindow: {
 			{name: keyEsc, help: "close", hint: "close", bindings: []binding{{keyEsc, actClose}, {"?", actClose}, {"q", actClose}}},
-			{name: "↑ ↓", help: helpMove, hint: helpMove, bindings: []binding{{"up", actUp}, {"down", actDown}}},
+			{name: keysUpDown, help: helpMove, hint: helpMove, bindings: []binding{{keyUp, actUp}, {keyDown, actDown}}},
 			quitAlso,
+		},
+		modeChooser: {
+			{name: keyEnter, help: "open the review", hint: "open", bindings: []binding{{keyEnter, actChoose}}},
+			{name: keysUpDown, help: helpMove, hint: helpMove, bindings: []binding{{keyUp, actUp}, {keyDown, actDown}}},
+			{name: "q", help: helpQuit, hint: helpQuit, bindings: []binding{{"q", actQuit}, {keyEsc, actQuit}, {keyCtrlC, actQuit}}},
 		},
 	}
 )
@@ -108,7 +118,8 @@ func join(lists ...[]entry) []entry {
 	return out
 }
 
-func (m mode) dialog() bool { return m == modeQuitQuestion || m == modeKeysWindow }
+// dialog reports whether m has only its own keys, without the keys window.
+func (m mode) dialog() bool { return m == modeQuitQuestion || m == modeKeysWindow || m == modeChooser }
 
 // available lists what the keys do in a mode, most used first.
 func available(m mode) []entry {

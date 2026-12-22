@@ -269,7 +269,7 @@ func (m *root) mode() mode {
 
 func (m *root) act(a action) tea.Cmd {
 	switch a {
-	case actNone:
+	case actNone, actChoose:
 	case actUp:
 		return m.move(-1)
 	case actDown:

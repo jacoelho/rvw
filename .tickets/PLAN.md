@@ -32,7 +32,7 @@ Tickets 01 to 03 change the server and the web UI only, so the TUI starts on one
 - [x] [Show the same file order and groups in every client](02-server-file-order.md)
 - [x] [Rank file names for the file search on the server](03-server-file-ranking.md)
 - [x] [Review a running review with rvw attach](04-attach.md)
-- [ ] [Handle several reviews, lost terminals and other versions](05-several-clients.md)
+- [x] [Handle several reviews, lost terminals and other versions](05-several-clients.md)
 - [ ] [Fit the screen to the terminal](06-layout-and-colour.md)
 - [ ] [Write and edit comments](07-comments.md)
 - [ ] [Finish the review from the TUI](08-finish.md)
@@ -115,3 +115,4 @@ Tickets 01 to 03 change the server and the web UI only, so the TUI starts on one
 - TUR-41 Missing
 - TUR-42 Tested: internal/server/files_test.go TestFileSearchKeepsTheRequestedOrder
 - TUR-43 Tested: acceptance/04/attach_test.go TestFileListShowsFileAtCursor
+- TUL-29 Tested: internal/review/running_test.go TestRunningReviewsListsLiveReviewsOfTheWorktreeOldestFirst

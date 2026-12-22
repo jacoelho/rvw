@@ -209,6 +209,7 @@ linters:
             - github.com/jacoelho/rvw/internal/tui/cells$
             - github.com/jacoelho/rvw/internal/tui/diffview$
             - github.com/jacoelho/rvw/internal/tui/filetree$
+            - github.com/jacoelho/rvw/internal/tui/rows$
             - github.com/jacoelho/rvw/internal/tui/theme$
 
         tui-cells-production:

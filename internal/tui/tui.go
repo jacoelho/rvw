@@ -17,9 +17,14 @@ import (
 
 // Config is what Run needs.
 type Config struct {
-	Client *reviewclient.Client
-	// Terminal is read and written; stdin may hold the seed, and stdout belongs to the result.
-	Terminal *os.File
+	Client   *reviewclient.Client
+	Terminal Terminal
+}
+
+// Terminal is the terminal to draw on.
+type Terminal struct {
+	// File is read and written; stdin may hold the seed, and stdout belongs to the result.
+	File *os.File
 	// Environ describes the terminal, as os.Environ does: TERM, COLORTERM, NO_COLOR.
 	Environ []string
 }
@@ -40,21 +45,28 @@ func Run(ctx context.Context, c Config) (Outcome, error) {
 	reads, cancel := context.WithCancel(ctx)
 	defer cancel()
 	m := newRoot(reads, c.Client)
-	_, err := tea.NewProgram(m,
-		tea.WithContext(ctx),
-		tea.WithInput(c.Terminal),
-		tea.WithOutput(c.Terminal),
-		tea.WithEnvironment(c.Environ),
-		tea.WithoutSignalHandler(),
-	).Run()
-	if ctx.Err() != nil {
-		return Quit, ctx.Err()
-	}
-	if err != nil {
-		return Quit, fmt.Errorf("run the terminal UI: %w", err)
+	if err := runProgram(ctx, c.Terminal, m); err != nil {
+		return Quit, err
 	}
 	if errors.Is(m.failure, reviewclient.ErrEnded) {
 		return Ended, nil
 	}
 	return Quit, m.failure
+}
+
+func runProgram(ctx context.Context, t Terminal, m tea.Model) error {
+	_, err := tea.NewProgram(m,
+		tea.WithContext(ctx),
+		tea.WithInput(t.File),
+		tea.WithOutput(t.File),
+		tea.WithEnvironment(t.Environ),
+		tea.WithoutSignalHandler(),
+	).Run()
+	if ctx.Err() != nil {
+		return ctx.Err()
+	}
+	if err != nil {
+		return fmt.Errorf("run the terminal UI: %w", err)
+	}
+	return nil
 }

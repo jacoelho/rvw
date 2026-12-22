@@ -21,7 +21,11 @@ const (
 	chrome = 4
 )
 
-func (m *root) tooSmall() bool { return m.width < minWidth || m.height < minHeight }
+// tooSmall returns the text shown instead of the screen in a terminal below the minimum size.
+func tooSmall(width, height int) (string, bool) {
+	text := fmt.Sprintf("rvw needs %dx%d, this is %dx%d", minWidth, minHeight, width, height)
+	return text, width < minWidth || height < minHeight
+}
 
 func (m *root) resize() {
 	height := max(0, m.height-chrome)
@@ -41,8 +45,7 @@ func (m *root) frame() string {
 		return ""
 	}
 	fit := m.theme.Meter.Fit
-	if m.tooSmall() {
-		text := fmt.Sprintf("rvw needs %dx%d, this is %dx%d", minWidth, minHeight, m.width, m.height)
+	if text, small := tooSmall(m.width, m.height); small {
 		return m.theme.Text.Render(fit(text, m.width))
 	}
 	lines := []string{m.header()}

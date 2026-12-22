@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"log/slog"
 	"os"
+	"runtime/debug"
 
 	"github.com/jacoelho/rvw/internal/review"
 	"github.com/jacoelho/rvw/internal/reviewclient"
@@ -15,53 +16,79 @@ import (
 	"github.com/jacoelho/rvw/internal/tui"
 )
 
-// attach shows the running review of the current worktree in this terminal.
+// attach shows a running review of the current worktree in this terminal.
 func attach(ctx context.Context, msg *slog.Logger) int {
 	running, err := findRunning(ctx, msg)
-	if err != nil {
-		return failed(ctx, msg, "cannot attach to a review", err)
+	if err == nil {
+		err = show(ctx, running)
 	}
-	if err := show(ctx, running); err != nil {
-		return failed(ctx, msg, "the review in the terminal stopped", err)
+	if err != nil {
+		return failed(ctx, msg, "cannot show a review in this terminal", err)
 	}
 	return exitOK
 }
 
-func findRunning(ctx context.Context, msg *slog.Logger) (review.Running, error) {
+// findRunning returns at least one review.
+func findRunning(ctx context.Context, msg *slog.Logger) ([]review.Running, error) {
 	wd, err := os.Getwd()
 	if err != nil {
-		return review.Running{}, err
+		return nil, err
 	}
 	repo, err := source.Open(ctx, wd)
 	if err != nil {
-		return review.Running{}, err
+		return nil, err
 	}
 	defer closeRepo(msg, repo)
 	dir, err := review.DraftDir()
 	if err != nil {
-		return review.Running{}, err
+		return nil, err
 	}
 	running, err := review.RunningReviews(dir, repo.TopLevel())
 	if err != nil {
-		return review.Running{}, err
+		return nil, err
 	}
 	if len(running) == 0 {
-		return review.Running{}, errors.New("no review runs in this worktree")
+		return nil, errors.New("no review runs in this worktree")
 	}
-	return running[0], nil
+	return running, nil
 }
 
 // show runs the terminal UI on the controlling terminal, so that it works with stdin and stdout redirected.
-func show(ctx context.Context, running review.Running) (err error) {
-	client, err := reviewclient.New(running.URL)
-	if err != nil {
-		return err
-	}
-	terminal, err := os.OpenFile("/dev/tty", os.O_RDWR, 0)
+func show(ctx context.Context, running []review.Running) (err error) {
+	file, err := os.OpenFile("/dev/tty", os.O_RDWR, 0)
 	if err != nil {
 		return fmt.Errorf("open the terminal: %w", err)
 	}
-	defer func() { err = errors.Join(err, terminal.Close()) }()
-	_, err = tui.Run(ctx, tui.Config{Client: client, Terminal: terminal, Environ: os.Environ()})
+	defer func() { err = errors.Join(err, file.Close()) }()
+	terminal := tui.Terminal{File: file, Environ: os.Environ()}
+
+	choice := 0
+	if len(running) > 1 {
+		choices := make([]tui.Choice, len(running))
+		for i, r := range running {
+			choices[i] = tui.Choice{Source: r.Source, Started: r.Started}
+		}
+		var chosen bool
+		if choice, chosen, err = tui.Choose(ctx, terminal, choices); err != nil || !chosen {
+			return err
+		}
+	}
+	if running[choice].Build != buildVersion() {
+		return errors.New("this review was started by another version of rvw; finish it in the browser, or start it again with this version")
+	}
+	client, err := reviewclient.New(running[choice].URL)
+	if err != nil {
+		return err
+	}
+	_, err = tui.Run(ctx, tui.Config{Client: client, Terminal: terminal})
 	return err
+}
+
+// buildVersion names the commit rvw was built from, or its release tag.
+func buildVersion() string {
+	info, ok := debug.ReadBuildInfo()
+	if !ok {
+		return ""
+	}
+	return info.Main.Version
 }

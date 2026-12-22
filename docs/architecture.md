@@ -59,7 +59,7 @@ Each fact has one owner. Other modules ask the owner; none recomputes its rules.
 | `internal/arrangement` | Where the file list shows each file and the shown order (review steps, the tree, rvw's groups) as pure functions of the files' facts, the steps and the filter; how well a file's paths match a search | How a fact is found, HTTP, what a client has collapsed |
 | `internal/reviewapi` | The JSON API's request and reply types, header names, fixed values and the span encoding, as data that a Go client can import too | Every rule: which values are valid, what a request means, limits |
 | `internal/reviewclient` | A client's side of the JSON API: which URLs it connects to, the token and page id on each request, a reply's meaning as an error (superseded, stale, ended, refused), holding a presence connection | What a client shows, when it asks |
-| `internal/tui` | The terminal program: its state, the one key table that gives each key's action and the hints on screen, focus, dialogs, which panels fit, when it polls and loads | Review rules, HTTP, finding a review |
+| `internal/tui` | The terminal program: its state, the one key table that gives each key's action and the hints on screen, focus, dialogs, which panels fit, when it polls and loads; the list of running reviews to choose from | Review rules, HTTP, finding a review |
 | `internal/tui/filetree`, `internal/tui/diffview` | One panel each: its rows, cursor, scrolling and drawing | Keys, requests, the other panel |
 | `internal/tui/cells`, `internal/tui/rows`, `internal/tui/theme` | How many cells text takes, cutting and overlaying lines; a cursor and a window over rows; the styles and markers of each role | What is drawn |
 | `internal/visible` | Which characters are hidden and how each is written. The page has its own copy of the rule; both are tested with `internal/visible/testdata/cases.json` | Styles |
@@ -152,9 +152,11 @@ Inside a boundary, values are trusted; there is no re-validation.
   load the draft, serve. The lock records the URL only once serving starts. A lock held with no URL recorded is
   retried for up to 0.5 s before it is reported as another session starting: a `git` child forked by rvw shares an
   open lock file until its exec closes it, so a lock released just before a fork stays held for that window.
-- **Running reviews.** The lock file also records the review's id, worktree, source and start time. `review.RunningReviews`
+- **Running reviews.** The lock file also records the review's id, worktree, source, start time and build. `review.RunningReviews`
   lists the records whose lock another process holds. It asks the kernel for the holder and never takes the lock, so a
   review that starts at the same moment is not refused. A killed review leaves a record but no lock, so it is not listed.
+  `rvw attach` asks which review to open when it finds several, and refuses one whose build is not its own: the two ends
+  share no other version check. A build is the version Go records in the binary, which names the commit.
 - **Draft retention.** A resumed draft ignores the seed's comments; its steps are placed on the restored snapshot and any path that names no changed file is dropped and named on stderr (REQ-CMT-014). A draft that cannot be restored is moved aside, not
   overwritten. At start, drafts unused for 30 days, and moved-aside drafts and temporary draft files older than
   30 days, are deleted.

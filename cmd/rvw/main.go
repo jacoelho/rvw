@@ -308,7 +308,7 @@ func session(ctx context.Context, msg *slog.Logger, cmd command, stdin io.Reader
 	}
 	token := rand.Text()
 	url := server.URL(ln.Addr().String(), token)
-	running := review.Running{ID: rand.Text(), URL: url, Worktree: repo.TopLevel(), Source: src.String(), Started: time.Now()}
+	running := review.Running{ID: rand.Text(), URL: url, Worktree: repo.TopLevel(), Source: src.String(), Started: time.Now(), Build: buildVersion()}
 	if err = store.SetRunning(running); err != nil {
 		return fail(errors.Join(err, ln.Close()))
 	}

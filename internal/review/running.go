@@ -18,7 +18,7 @@ import (
 const maxRunningBytes = 16 << 10
 
 // Running is a review in progress, as its rvw process records it for other rvw processes.
-type Running struct { //nolint:govet // fieldalignment: field order is the JSON member order
+type Running struct {
 	// ID names the review in a command line. It stays the same across refreshes and is not secret.
 	ID string `json:"id"`
 	// URL holds the session token.
@@ -27,6 +27,8 @@ type Running struct { //nolint:govet // fieldalignment: field order is the JSON 
 	Worktree string    `json:"worktree"`
 	Source   string    `json:"source"`
 	Started  time.Time `json:"started"`
+	// Build is the version of the rvw that serves the review. A client must be of the same one.
+	Build string `json:"build"`
 }
 
 // RunningReviews returns the reviews in progress of worktree whose draft locks are in dir, the

@@ -142,3 +142,8 @@ Case: two builds from neighbouring commits, neither with a release tag.
 
 Rule: The TUI still opens in the terminal.
 Case: `cat seed.json | rvw last --seed - > review.md` at a shell prompt.
+
+## TUL-29 Order of the running reviews
+
+Assumed: `rvw attach` lists the reviews from the oldest start to the newest.
+Case: `rvw last` started at 9:00 and `rvw uncommitted` at 10:00 in one worktree.
