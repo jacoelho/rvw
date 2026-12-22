@@ -53,6 +53,32 @@ If the browser doesn't open, copy the URL from stderr into your browser while `r
 While a review is running, `rvw attach` in its worktree opens it in your terminal; `rvw attach <id>` opens one of
 several. Closing a terminal or a page keeps the review running while another one shows it.
 
+### In the terminal
+
+The terminal UI shows the same review as the page, with the file list beside the diff from 100 columns and one of them
+below that. `tab` moves between them. The bottom row names the most useful keys, and `?` lists every key.
+
+| Key | Action |
+| --- | --- |
+| `j` `k` | next, previous file |
+| `n` `p` | next, previous hunk |
+| `]` `[` | next, previous comment, also in other files |
+| `c`, `C` | comment on the line, on the file |
+| `V` | select lines, then `c` to comment on them |
+| `enter` | edit the comment at the cursor, or show the lines left out there |
+| `v` | mark the file viewed and go to the next one that is not; on a heading, mark all its files |
+| `/`, `ctrl+k` | filter the file list; search file names, and file contents after `#` |
+| `s`, `w`, `h` | side by side or unified; wrap long lines; hide whitespace changes |
+| `t`, `a` | the agent's order or the tree; the changes since your last review or all changes |
+| `S` | the changed declarations of a Go file |
+| `1` `2` `3` | the files, the agent's diagrams, the interface changes |
+| `r` | refresh to a new snapshot |
+| `o` | open the review in the browser |
+| `ctrl+s` | save a comment; open Finish, and there send the review |
+
+The mouse works too: click files, lines and buttons, drag across line numbers to select a range, and scroll. Because
+`rvw` takes the mouse, hold Option (iTerm2, Terminal) or Shift (most others) to select text in the terminal.
+
 ### In the browser
 
 - The file tree shows each changed file's status, line counts, comment count and viewed mark.

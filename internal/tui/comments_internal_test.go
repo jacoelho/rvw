@@ -26,7 +26,7 @@ func draftWith(draft uint64, comments ...reviewapi.Comment) draftLoaded {
 func reading(t *testing.T, paths ...string) *root {
 	t.Helper()
 	m := started(t, 120, 24, paths...)
-	m.Update(fileLoaded{request: m.request, diff: diffOf("line")})
+	m.Update(fileLoaded{request: m.fileRead.number, diff: diffOf("line")})
 	press(m, tea.KeyTab)
 	return m
 }
@@ -103,7 +103,7 @@ func TestOpenEditorSurvivesChangesFromElsewhere(t *testing.T) {
 		t.Errorf("after another client's comment the screen is\n%s", got)
 	}
 	m.Update(review(2, "0.go", "a.go", "b.go"))
-	m.Update(fileLoaded{request: m.request, diff: diffOf("line")})
+	m.Update(fileLoaded{request: m.fileRead.number, diff: diffOf("line")})
 	if got := shownText(m); m.shown != 1 || !strings.Contains(got, "hi") || !strings.Contains(got, "ctrl+s save") {
 		t.Errorf("after a new snapshot the screen is\n%s", got)
 	}
@@ -117,7 +117,7 @@ func TestCommentKeysReachOtherFiles(t *testing.T) {
 		c, _ := m.diff.Comment()
 		return c.ID
 	}
-	load := func() { m.Update(fileLoaded{request: m.request, diff: diffOf("line")}) }
+	load := func() { m.Update(fileLoaded{request: m.fileRead.number, diff: diffOf("line")}) }
 	press(m, ']', ']')
 	load()
 	if got := at(); m.shown != 2 || got != "c1" {

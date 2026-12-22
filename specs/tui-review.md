@@ -327,3 +327,58 @@ Case: the human clicks the same diagram node twice.
 
 Assumed: Only a drag that starts on a line number selects lines.
 Case: the human drags over the code of three lines.
+
+## TUR-66 Viewed on a heading
+
+Assumed: `v` marks every file under the heading viewed, or none of them when all are viewed already.
+Case: a directory with three files, one of them viewed.
+
+## TUR-67 Focus after marking a file viewed
+
+Assumed: The diff shows the next file that is not viewed, and the focus stays in its panel.
+Case: the human presses `v` while the diff has the focus.
+
+## TUR-68 Viewed mark that is not saved
+
+Assumed: The file stays not viewed, and the bottom row says why.
+Case: the disk is full when the human presses `v`.
+
+## TUR-69 Several notices at once
+
+Assumed: One shows at a time: outdated change, moved comments, limited rename detection, then the last round.
+Case: a refresh moved a comment and Git found only exact renames.
+
+## TUR-70 Closing the notice of an outdated change
+
+Assumed: It stays until the review is refreshed.
+Case: the human presses `Esc` after the agent committed again.
+
+## TUR-71 Escape among the files
+
+Assumed: Each press takes one step: close the notice, go from the diff to the list, clear the filter.
+Case: a notice shows while the human reads the diff of a filtered list.
+
+## TUR-72 Old line of a file that shows changes since the last review
+
+Assumed: The TUI changes to all changes and goes to the line there.
+Case: the human opens an interface change whose code is on the old side.
+
+## TUR-73 Opening a file that the filter hides
+
+Assumed: The filter is cleared.
+Case: the list shows only tests and a search result is another file.
+
+## TUR-74 Search window during a refresh
+
+Assumed: It stays open and searches the new snapshot for the same text.
+Case: another client refreshes while the human types a search.
+
+## TUR-75 Earlier comments without a file
+
+Assumed: The Finish screen lists them after the comments, only to read.
+Case: the last review commented on a file that has left the change.
+
+## TUR-76 First check for a newer change
+
+Assumed: It starts after the line counts are complete.
+Case: a review with 1,000 files opens.

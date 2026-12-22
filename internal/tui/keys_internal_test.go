@@ -8,7 +8,8 @@ import (
 var allModes = []mode{modeList, modeListGroup, modeDiff, modeOldSide, modeNewSide, modeCard, modeOldCard, modeSelecting,
 	modeEditor, modeFinishSummary, modeFinishComments, modeFinishButtons, modeDeleteAllQuestion, modeDiscardQuestion,
 	modeNotDelivered, modeLastWords, modeQuitQuestion, modeDropQuestion, modeDeleteQuestion, modeKeysWindow, modeChooser,
-	modeNode, modeNodeWithoutFiles, modeDrawing, modeNodeFiles}
+	modeNode, modeNodeWithoutFiles, modeDrawing, modeNodeFiles, modeEarlier, modeOldEarlier, modeGap, modeOldGap, modeFilter,
+	modeSearch, modeSymbols, modeMoved, modeChanges, modeDetails}
 
 const everything = ^content(0)
 
@@ -56,6 +57,31 @@ func TestEnterDoesNotAnswerTheQuitQuestion(t *testing.T) {
 	for key, want := range map[string]action{"enter": actNone, "y": actQuit, "n": actClose, "esc": actClose, "j": actNone} {
 		if got := resolve(modeQuitQuestion, everything, key); got != want {
 			t.Errorf("%q in the quit question does %d, want %d", key, got, want)
+		}
+	}
+}
+func TestKeysWindowListsEveryKeyOnceForAPanel(t *testing.T) {
+	t.Parallel()
+	for _, shown := range []mode{modeList, modeDiff, modeCard, modeNode, modeDetails} {
+		listed := map[string]bool{}
+		for _, s := range sections(shown, everything) {
+			inSection := map[string]bool{}
+			for _, e := range s.keys {
+				listed[e.name] = true
+				if row := e.name + " " + e.help; inSection[row] {
+					t.Errorf("mode %d: section %q lists %q twice", shown, s.title, row)
+				} else {
+					inSection[row] = true
+				}
+			}
+		}
+		for _, m := range allModes {
+			for _, e := range available(m, everything) {
+				question := e.name == "y" || e.name == "n"
+				if !question && m != modeNotDelivered && m != modeMoved && m != modeNodeFiles && m != modeKeysWindow && !listed[e.name] {
+					t.Errorf("mode %d: the keys window leaves out %q of mode %d", shown, e.name, m)
+				}
+			}
 		}
 	}
 }

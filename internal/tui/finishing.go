@@ -108,6 +108,7 @@ func (m *root) openFinish() {
 	m.diff.EndSelection()
 	m.finish = &finishing{}
 	m.finish.view.SetComments(m.session.Comments)
+	m.finish.view.SetEarlier(m.withoutFile())
 	m.setSummary(m.session.Summary)
 }
 

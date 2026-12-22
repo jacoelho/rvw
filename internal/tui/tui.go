@@ -20,7 +20,9 @@ import (
 type Config struct {
 	Client *reviewclient.Client
 	// Copy puts a text on the clipboard.
-	Copy     func(ctx context.Context, text string) error
+	Copy func(ctx context.Context, text string) error
+	// Browse shows the review in the browser. The TUI goes on.
+	Browse   func(ctx context.Context) error
 	Terminal Terminal
 }
 
@@ -51,7 +53,7 @@ func Run(ctx context.Context, c Config) (Outcome, error) {
 	reads, cancel := context.WithCancel(ctx)
 	defer cancel()
 	m := newRoot(reads, c.Client)
-	m.copyText = c.Copy
+	m.copyText, m.browse = c.Copy, c.Browse
 	err := runProgram(ctx, c.Terminal, m)
 	m.writes.finish(saveLimit, cancel)
 	if err != nil {

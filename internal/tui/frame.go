@@ -32,12 +32,17 @@ func tooSmall(width, height int) (string, bool) {
 }
 
 func (m *root) resize() {
-	height := max(0, m.height-chrome)
+	height := m.body()
 	m.tree.Resize(height)
 	m.diff.Resize(m.theme.Meter, m.diffWidth(), height)
 	m.diagrams.nodes.Resize(height)
 	m.diagrams.drawing.Describe(m.diagrams.nodes.Node())
 	m.diagrams.drawing.Resize(m.theme.Meter, m.diffWidth(), height)
+	m.changes.Resize(m.theme.Meter, m.diffWidth(), height)
+	if m.search != nil {
+		width, lines := m.searchSize()
+		m.search.Resize(m.theme.Meter, width, lines)
+	}
 	if m.finish != nil {
 		m.resizeFinish()
 	} else if e := m.editor; e != nil {
@@ -45,7 +50,16 @@ func (m *root) resize() {
 		_, y := e.text.Cursor()
 		m.diff.SetInset(&diffview.Inset{Replaces: e.id, At: e.at, Rows: e.text.Rows(), Focus: y})
 	}
-	m.keysTop = max(0, min(m.keysTop, len(m.keysLines())-m.dialogHeight()))
+	m.keysTop = max(0, min(m.keysTop, len(m.scrolledLines())-m.dialogHeight()))
+}
+
+// body is the lines of a panel's content.
+func (m *root) body() int {
+	height := m.height - chrome
+	if _, ok := m.notice(); ok {
+		height--
+	}
+	return max(0, height)
 }
 
 func (m *root) diffWidth() int {
@@ -64,10 +78,21 @@ func (m *root) View() tea.View {
 	return v
 }
 
-// textCursor returns where the terminal shows its cursor: in the editor, while that has the keys.
+// textCursor returns where the terminal shows its cursor: in the text that has the keys.
 func (m *root) textCursor() *tea.Cursor {
-	writing := m.mode() == modeEditor || m.mode() == modeFinishSummary
-	if _, small := tooSmall(m.width, m.height); small || !writing {
+	if _, small := tooSmall(m.width, m.height); small {
+		return nil
+	}
+	switch m.mode() {
+	case modeEditor, modeFinishSummary:
+	case modeFilter:
+		room := m.filterRoom(m.listCells())
+		return tea.NewCursor(len(filterSign)+m.filtering.Cursor(m.theme.Meter, room), 1)
+	case modeSearch:
+		left, top := m.boxAt(m.searchSize())
+		x, y := m.search.Cursor(m.theme.Meter)
+		return tea.NewCursor(left+2+x, top+1+y)
+	default:
 		return nil
 	}
 	if m.finish != nil {
@@ -80,10 +105,10 @@ func (m *root) textCursor() *tea.Cursor {
 	left, top := m.diff.InsetAt()
 	x, y := m.editor.text.Cursor()
 	x, y = x+left+m.width-m.diffWidth(), y+top
-	if y < 0 || y >= m.height-chrome || x >= m.width {
+	if y < 0 || y >= m.body() || x >= m.width {
 		return nil
 	}
-	return tea.NewCursor(x, y+chrome-1)
+	return tea.NewCursor(x, y+panelTop)
 }
 
 func (m *root) frame() string {
@@ -99,7 +124,10 @@ func (m *root) frame() string {
 		lines = append(lines, m.panels())
 	} else {
 		lines = append(lines, fit(" Loading…", m.width), m.rule(heavy, "", m.width))
-		lines = append(lines, blank(m.width, m.height-chrome))
+		lines = append(lines, blank(m.width, m.body()))
+	}
+	if n, ok := m.notice(); ok {
+		lines = append(lines, m.drawNotice(n))
 	}
 	lines = append(lines, m.bottom())
 	screen := strings.Join(lines, "\n")
@@ -125,9 +153,16 @@ func (m *root) frame() string {
 		return m.nodeFilesBox(screen)
 	case dialogEnded:
 		return m.ask(screen, m.endedTitle(), strings.TrimSpace(m.lastWords.text+"\n\n"+m.lastWords.copied))
-	case dialogKeys:
-		all := m.keysLines()
-		return m.overlay(screen, "Keys", all[m.keysTop:min(len(all), m.keysTop+m.dialogHeight())])
+	case dialogKeys, dialogMoved:
+		title, all := "Keys", m.scrolledLines()
+		if m.dialog == dialogMoved {
+			title = "Moved comments"
+		}
+		return m.overlay(screen, title, all[m.keysTop:min(len(all), m.keysTop+m.dialogHeight())])
+	case dialogSearch:
+		return m.searchBox(screen)
+	case dialogSymbols:
+		return m.symbolsBox(screen)
 	case dialogNone:
 	}
 	return screen
@@ -183,20 +218,26 @@ type tab struct {
 	view view
 }
 
-// tabs returns the views that have content.
+// tabs returns the views that may have content.
 func (m *root) tabs() []tab {
 	var out []tab
 	add := func(name string, count int, v view) {
-		if count == 0 && v != viewFiles {
-			return
-		}
 		if m.countsFit() {
 			name += fmt.Sprintf(" %d", count)
 		}
 		out = append(out, tab{name, v})
 	}
 	add("1 Files", len(m.session.Files), viewFiles)
-	add("2 Diagrams", len(m.session.Diagrams), viewDiagrams)
+	if n := len(m.session.Diagrams); n > 0 {
+		add("2 Diagrams", n, viewDiagrams)
+	}
+	if m.has()&hasInterface != 0 {
+		if n, ok := m.changes.Count(); ok {
+			add("3 Interface", n, viewInterface)
+		} else {
+			out = append(out, tab{"3 Interface", viewInterface})
+		}
+	}
 	return out
 }
 
@@ -224,8 +265,12 @@ func plural(n int, noun string) string {
 
 func (m *root) panels() string {
 	list, content := m.listPanel, m.diffPanel
-	if m.view == viewDiagrams {
+	switch m.view {
+	case viewDiagrams:
 		list, content = m.nodesPanel, m.drawingPanel
+	case viewInterface:
+		list, content = m.changesPanel, m.detailsPanel
+	case viewFiles:
 	}
 	if m.width < twoPanels {
 		if m.focused() == panelDiff {
@@ -233,7 +278,7 @@ func (m *root) panels() string {
 		}
 		return list(m.width)
 	}
-	left := strings.Split(list(listWidth-1), "\n")
+	left := strings.Split(list(m.listCells()), "\n")
 	right := strings.Split(content(m.diffWidth()), "\n")
 	for i := range left {
 		border := m.theme.Quiet.Render(" │")
@@ -303,9 +348,23 @@ func (m *root) cursor(p panel) theme.Cursor {
 	return theme.CursorResting
 }
 
+// listCells is the width of the left panel.
+func (m *root) listCells() int {
+	if m.width < twoPanels {
+		return m.width
+	}
+	return listWidth - 1
+}
+
 func (m *root) listPanel(width int) string {
+	if m.filter != "" && m.filter == m.unmatched {
+		return m.filterTitle(width) + "\n" + m.message(fmt.Sprintf("No file matches %q", m.filter), width)
+	}
+	if m.filter != "" || m.filtering != nil {
+		return m.filterTitle(width) + "\n" + m.tree.View(m.theme, m.facts, width, m.cursor(panelList))
+	}
 	order := "  tree order"
-	if len(m.session.Steps) > 0 {
+	if len(m.session.Steps) > 0 && m.order == reviewapi.OrderAgent {
 		order = "  agent order"
 	}
 	return m.title(panelList, " Files"+order, fmt.Sprint(len(m.session.Files)), width) + "\n" +
@@ -313,6 +372,9 @@ func (m *root) listPanel(width int) string {
 }
 
 func (m *root) diffPanel(width int) string {
+	if group, files, ok := m.group(); ok {
+		return m.groupPanel(width, group, files)
+	}
 	file := m.shown
 	if file == none {
 		file = m.wanted
@@ -332,12 +394,17 @@ func (m *root) diffPanel(width int) string {
 	if m.facts.Viewed[file] {
 		right = theme.Viewed + " viewed"
 	}
+	if round := m.roundText(file); round != "" {
+		if with := round + "  " + right; m.theme.Meter.Width(left+with)+2 <= width {
+			right = with
+		}
+	}
 	title := m.title(panelDiff, left, right, width) + "\n"
 	if m.diff.Split() {
 		title = m.ends(left, right, width, m.titleStyle(panelDiff)) + "\n" + m.sides() + "\n"
 	}
 	if m.shown == none {
-		return title + m.message(m.notice, width)
+		return title + m.message(m.placeholder, width)
 	}
 	cursor, inset := m.cursor(panelDiff), ""
 	if m.editor != nil && m.finish == nil {
@@ -347,7 +414,7 @@ func (m *root) diffPanel(width int) string {
 }
 
 func (m *root) message(text string, width int) string {
-	return m.theme.Quiet.Render(m.theme.Meter.Fit(" "+text, width)) + "\n" + blank(width, m.height-chrome-1)
+	return m.theme.Quiet.Render(m.theme.Meter.Fit(" "+text, width)) + "\n" + blank(width, m.body()-1)
 }
 
 const quitText = "Quit this view of the review?\n\n" +
@@ -355,10 +422,27 @@ const quitText = "Quit this view of the review?\n\n" +
 
 func (m *root) keysLines() []string {
 	var lines []string
-	for _, e := range available(m.panelMode(), m.has()) {
-		lines = append(lines, m.theme.Meter.Fit(e.name, 11)+e.help)
+	for _, s := range sections(m.panelMode(), m.has()) {
+		if s.title != "" {
+			lines = append(lines, "", s.title)
+		}
+		for _, e := range s.keys {
+			lines = append(lines, m.theme.Meter.Fit(e.name, 11)+e.help)
+		}
 	}
 	return lines
+}
+
+// scrolledLines is the text of the window that keysTop scrolls.
+func (m *root) scrolledLines() []string {
+	switch m.dialog {
+	case dialogKeys:
+		return m.keysLines()
+	case dialogMoved:
+		return m.movedLines()
+	default:
+		return nil
+	}
 }
 
 // dialogHeight is the most lines of text that a dialog shows.

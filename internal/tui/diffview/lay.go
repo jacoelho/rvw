@@ -2,6 +2,7 @@ package diffview
 
 import (
 	"fmt"
+	"slices"
 
 	"github.com/jacoelho/rvw/internal/reviewapi"
 )
@@ -10,8 +11,11 @@ type rowKind uint8
 
 const (
 	rowNote rowKind = iota
+	rowGap
+	rowHidden // a hunk of only whitespace, which stands for all its lines
 	rowHunk
 	rowLine
+	rowWrap // the rest of a wrapped line
 	rowNoEOL
 	rowCardHead
 	rowCardText
@@ -22,13 +26,24 @@ const (
 // row is a row of the view. A row of the unified view holds one line: a context line is both old and
 // new, and a changed line is only one. Side by side, a row holds the line of each side.
 type row struct {
-	old, new *reviewapi.Line    // of a line, and of the line that a no-end-of-line row is about
-	comment  *reviewapi.Comment // of a card
-	text     string             // of a note, a hunk row or a card
-	part     int                // which row of its card or of the inset it is
-	side     Side               // of a card or the inset
+	old, new *reviewapi.Line // of a line, and of the line that a no-end-of-line row is about
+	card     *card
+	text     string        // of a note, a gap, a hunk row or a card
+	gap      reviewapi.Gap // the lines that a gap row stands for
+	hunk     int           // the index of the hunk of a hunk row
+	part     int           // which row of its line, its card or the inset it is
+	side     Side          // of a card or the inset
 	kind     rowKind
 }
+
+// card is a comment as a box between the rows.
+type card struct {
+	comment         *reviewapi.Comment // nil for one of an earlier review
+	id, title, text string
+	at              Lines
+}
+
+func (r row) commentHead() bool { return r.kind == rowCardHead && r.card.comment != nil }
 
 // box reports whether the row is not part of the diff itself.
 func (r row) box() bool { return r.kind >= rowCardHead }
@@ -60,11 +75,11 @@ func linesOf(c *reviewapi.Comment) Lines {
 	return Lines{}
 }
 
-// box is a card, or the inset when it has no comment.
+// box is a card, or the inset when it has none.
 type box struct {
-	comment *reviewapi.Comment
-	at      Lines
-	drawn   bool
+	card  *card
+	at    Lines
+	drawn bool
 }
 
 // layout builds the rows of a view. Each box goes below its line, and below the row of the gap that hides
@@ -78,6 +93,9 @@ type layout struct {
 
 func (m *Model) lay() {
 	l := layout{view: m, byLine: make(map[Lines][]*box)}
+	for _, e := range m.earlier {
+		l.add(&card{id: e.ID, title: e.Title, text: e.Text, at: e.At}, e.At)
+	}
 	open := m.inset != nil
 	for i := range m.comments {
 		c := &m.comments[i]
@@ -86,7 +104,8 @@ func (m *Model) lay() {
 			open = false
 			continue
 		}
-		l.add(c, linesOf(c))
+		at := linesOf(c)
+		l.add(&card{comment: c, id: c.ID, title: authorName(c.Author) + "  " + at.String(), text: c.Body, at: at}, at)
 	}
 	if open {
 		l.add(nil, m.inset.At)
@@ -103,8 +122,13 @@ func (m *Model) lay() {
 	m.rows = l.rows
 }
 
-func (l *layout) add(c *reviewapi.Comment, at Lines) {
-	b := &box{comment: c, at: at}
+// add places a box at lines. The changes since a review have other lines on the old side than the comments
+// there are about, so those stand with the comments on the file.
+func (l *layout) add(c *card, at Lines) {
+	if !l.view.takes(at) {
+		at = Lines{}
+	}
+	b := &box{card: c, at: at}
 	l.boxes = append(l.boxes, b)
 	l.byLine[at.line()] = append(l.byLine[at.line()], b)
 }
@@ -115,7 +139,7 @@ func (l *layout) draw(b *box) {
 		return
 	}
 	b.drawn = true
-	if b.comment == nil {
+	if b.card == nil {
 		for i := range l.view.inset.Rows {
 			l.rows = append(l.rows, row{kind: rowInset, part: i, side: b.at.Side})
 		}
@@ -123,11 +147,11 @@ func (l *layout) draw(b *box) {
 	}
 	part := 0
 	put := func(kind rowKind, text string) {
-		l.rows = append(l.rows, row{kind: kind, comment: b.comment, text: text, part: part, side: b.at.Side})
+		l.rows = append(l.rows, row{kind: kind, card: b.card, text: text, part: part, side: b.at.Side})
 		part++
 	}
-	put(rowCardHead, authorName(b.comment.Author)+"  "+b.at.String())
-	for _, text := range l.view.meter.Wrap(b.comment.Body, l.view.BoxWidth()-2) {
+	put(rowCardHead, b.card.title)
+	for _, text := range l.view.meter.Wrap(b.card.text, l.view.BoxWidth()-2) {
 		put(rowCardText, text)
 	}
 	put(rowCardEnd, "")
@@ -166,10 +190,21 @@ func (l *layout) diff() {
 	if d.Large {
 		l.note("Large file: shown without syntax highlighting or context expansion.")
 	}
+	switch d.SinceUnavailable {
+	case reviewapi.SinceMissing:
+		l.note("The reviewed version is unavailable; showing all changes.")
+	case reviewapi.SinceNotText:
+		l.note("Changes since review cannot be shown as lines for this file; showing all changes.")
+	case "":
+	}
 	for i := range d.Hunks {
 		h := &d.Hunks[i]
 		l.gap(h.GapBefore)
-		l.rows = append(l.rows, row{kind: rowHunk, text: h.Header})
+		if l.hides(i) {
+			l.rows = append(l.rows, row{kind: rowHidden, hunk: i, text: "⋯ " + lineCount(changed(h)) + " changed only in whitespace"})
+			continue
+		}
+		l.rows = append(l.rows, row{kind: rowHunk, hunk: i, text: h.Header})
 		for j := range h.Blocks {
 			l.block(&h.Blocks[j])
 		}
@@ -179,24 +214,90 @@ func (l *layout) diff() {
 
 func (l *layout) note(text string) { l.rows = append(l.rows, row{kind: rowNote, text: text}) }
 
+// hides reports whether hunk i stands as one row: it changes only whitespace, the user has not opened it, and
+// no box is at its lines.
+func (l *layout) hides(i int) bool {
+	d := &l.view.diff
+	if !l.view.hides(i) {
+		return false
+	}
+	return !slices.ContainsFunc(l.boxes, func(b *box) bool { return !b.at.wholeFile() && hunkHas(&d.Hunks[i], b.at.line()) })
+}
+
+func (m *Model) hides(i int) bool {
+	return i < len(m.diff.WsOnly) && m.diff.WsOnly[i] && !m.unhidden[i]
+}
+
+func hunkHas(h *reviewapi.Hunk, at Lines) bool {
+	for i := range h.Blocks {
+		b := &h.Blocks[i]
+		for _, lines := range [][]reviewapi.Line{b.Context, b.Del, b.Add} {
+			if slices.ContainsFunc(lines, func(line reviewapi.Line) bool { return row{old: &line, new: &line}.lines(at.Side) == at }) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// changed counts the rows that the changes of a hunk take side by side.
+func changed(h *reviewapi.Hunk) int {
+	n := 0
+	for _, b := range h.Blocks {
+		n += max(len(b.Del), len(b.Add))
+	}
+	return n
+}
+
+func lineCount(n int) string {
+	if n == 1 {
+		return "1 line"
+	}
+	return fmt.Sprintf("%d lines", n)
+}
+
+// gap adds the lines of a gap that are loaded, and a row for each run of those that are not.
 func (l *layout) gap(g *reviewapi.Gap) {
 	if g == nil {
 		return
 	}
-	if n := g.To - g.From + 1; n == 1 {
-		l.note("⋯ 1 unchanged line")
-	} else {
-		l.note(fmt.Sprintf("⋯ %d unchanged lines", n))
-	}
-	for _, b := range l.boxes {
-		from := g.From
-		if b.at.Side == Old {
-			from = g.OldFrom
+	context := l.view.context
+	for n := g.From; n <= g.To; {
+		if line := context[n]; line != nil {
+			l.line(line, line)
+			n++
+			continue
 		}
-		if from <= b.at.End && b.at.End <= from+g.To-g.From {
+		rest := reviewapi.Gap{From: n, To: g.To, OldFrom: g.OldFrom + n - g.From}
+		if len(context) > 0 {
+			for rest.To = n; rest.To < g.To && context[rest.To+1] == nil; {
+				rest.To++
+			}
+		}
+		l.unloaded(rest)
+		n = rest.To + 1
+	}
+}
+
+func (l *layout) unloaded(g reviewapi.Gap) {
+	text := "⋯ 1 unchanged line"
+	if n := g.To - g.From + 1; n > 1 {
+		text = fmt.Sprintf("⋯ %d unchanged lines", n)
+	}
+	l.rows = append(l.rows, row{kind: rowGap, gap: g, text: text})
+	for _, b := range l.boxes {
+		if inGap(g, b.at.line()) {
 			l.draw(b)
 		}
 	}
+}
+
+func inGap(g reviewapi.Gap, at Lines) bool {
+	from := g.From
+	if at.Side == Old {
+		from = g.OldFrom
+	}
+	return from <= at.End && at.End <= from+g.To-g.From
 }
 
 func (l *layout) block(b *reviewapi.Block) {
@@ -226,6 +327,9 @@ func (l *layout) block(b *reviewapi.Block) {
 
 func (l *layout) line(before, after *reviewapi.Line) {
 	l.rows = append(l.rows, row{kind: rowLine, old: before, new: after})
+	for part := 1; part < l.view.rowsOf(before, after); part++ {
+		l.rows = append(l.rows, row{kind: rowWrap, old: before, new: after, part: part})
+	}
 	if (before != nil && before.NoEOL) || (after != nil && after.NoEOL) {
 		l.rows = append(l.rows, row{kind: rowNoEOL, old: ending(before), new: ending(after)})
 	}
@@ -240,6 +344,23 @@ func (l *layout) line(before, after *reviewapi.Line) {
 			}
 		}
 	}
+}
+
+// rowsOf returns the rows that a line takes, or a pair of lines side by side.
+func (m *Model) rowsOf(before, after *reviewapi.Line) int {
+	if !m.wrap {
+		return 1
+	}
+	n := 1
+	for _, half := range []struct {
+		line *reviewapi.Line
+		room int
+	}{{before, m.room(Old)}, {after, m.room(New)}} {
+		if half.line != nil && half.room > 0 {
+			n = max(n, (m.meter.LineWidth(half.line.Text)+half.room-1)/half.room)
+		}
+	}
+	return n
 }
 
 // ending returns the line when it has no end.

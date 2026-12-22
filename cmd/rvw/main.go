@@ -563,16 +563,23 @@ func deliver(stdout io.Writer, r review.Result, f format) error {
 
 // openBrowser asks macOS to open url. Failure is reported and the session keeps serving.
 func openBrowser(ctx context.Context, msg *slog.Logger, url string) {
+	if err := openURL(ctx, url); err != nil && ctx.Err() != context.Canceled {
+		msg.Warn("could not open the browser; open the URL yourself", "url", url, "err", err)
+	}
+}
+
+// openURL runs macOS's open.
+func openURL(ctx context.Context, url string) error {
 	ctx, cancel := context.WithTimeout(ctx, openTimeout)
 	defer cancel()
 	// G204: the executable is fixed and url is the session URL rvw built.
 	cmd := exec.CommandContext(ctx, "open", url) //nolint:gosec // see above
 	// A killed open's children could hold its output pipe; do not wait on them.
 	cmd.WaitDelay = time.Second
-	out, err := cmd.CombinedOutput()
-	if err != nil && ctx.Err() != context.Canceled {
-		msg.Warn("could not open the browser; open the URL yourself", "url", url, "err", errWithOutput(err, out))
+	if out, err := cmd.CombinedOutput(); err != nil {
+		return errWithOutput(err, out)
 	}
+	return nil
 }
 
 func errWithOutput(err error, out []byte) error {

@@ -18,21 +18,40 @@ type Facts struct {
 	Counts   map[int]reviewapi.FileCount
 	Comments map[int]int // the number of comments
 	Viewed   map[int]bool
+	Tags     map[int]string // a few characters on what happened since the last review
 	Files    []reviewapi.File
 }
 
 // Model is the list. The zero value is empty.
 type Model struct {
 	toggled map[string]bool // rows the user has folded or unfolded, by key
+	folds   map[string]bool // toggled of the whole list, while the rows are matches
 	rows    []reviewapi.ArrangementRow
 	shown   []int // indexes into rows, without what a collapsed row contains
 	cursor  int   // index into shown
 	window  rows.Window
+	matches bool // the rows are part of the list
+}
+
+// ShowMatches replaces the rows by those that match a filter, with every group as the rows say, whatever the
+// user has folded. SetRows brings the folded groups back. The cursor and the ownership are those of SetRows.
+func (m *Model) ShowMatches(list []reviewapi.ArrangementRow) {
+	if !m.matches {
+		m.folds, m.toggled, m.matches = m.toggled, nil, true
+	}
+	m.setRows(list)
 }
 
 // SetRows replaces the rows. The cursor stays on its row, then on its file, and otherwise goes to the
 // first file. Model keeps rows, so the caller must not change them.
 func (m *Model) SetRows(list []reviewapi.ArrangementRow) {
+	if m.matches {
+		m.toggled, m.folds, m.matches = m.folds, nil, false
+	}
+	m.setRows(list)
+}
+
+func (m *Model) setRows(list []reviewapi.ArrangementRow) {
 	was, had := m.row()
 	file, hadFile := m.File()
 	m.rows = list
@@ -131,12 +150,44 @@ func (m *Model) End() { m.cursor = rows.Clamp(len(m.shown), len(m.shown)) }
 // MoveFile moves the cursor to the next shown file, or to the previous one when step is negative. It
 // stays when there is none.
 func (m *Model) MoveFile(step int) {
+	m.moveShown(step, func(int) bool { return true })
+}
+
+// MoveToNext moves the cursor to the next shown file that want accepts. It returns false, and stays, when
+// there is none.
+func (m *Model) MoveToNext(want func(file int) bool) bool { return m.moveShown(1, want) }
+
+func (m *Model) moveShown(step int, want func(file int) bool) bool {
 	for i := m.cursor + step; 0 <= i && i < len(m.shown); i += step {
-		if m.rows[m.shown[i]].File != nil {
+		if f := m.rows[m.shown[i]].File; f != nil && want(*f) {
 			m.cursor = i
-			return
+			return true
 		}
 	}
+	return false
+}
+
+// Group returns the group at the cursor and the files in it at any depth, folded or not. It returns false on
+// a file or an empty list.
+func (m *Model) Group() (group reviewapi.ArrangementRow, files []int, ok bool) {
+	r, ok := m.row()
+	if !ok || r.File != nil {
+		return reviewapi.ArrangementRow{}, nil, false
+	}
+	return r, m.filesIn(m.shown[m.cursor]), true
+}
+
+func (m *Model) filesIn(group int) []int {
+	var files []int
+	for _, r := range m.rows[group+1:] {
+		if r.Depth <= m.rows[group].Depth {
+			break
+		}
+		if r.File != nil {
+			files = append(files, *r.File)
+		}
+	}
+	return files
 }
 
 // MoveToFile moves the cursor to the next file that want accepts, or to the previous one when step is
@@ -274,6 +325,9 @@ func fileText(f Facts, file int, label string) (left, right string) {
 	if n := f.Comments[file]; n > 0 {
 		parts = append(parts, fmt.Sprintf("%s%d", theme.Commented, n))
 	}
+	if tag := f.Tags[file]; tag != "" {
+		parts = append(parts, tag)
+	}
 	if c, ok := f.Counts[file]; ok {
 		parts = append(parts, CountText(c))
 	}
@@ -298,11 +352,8 @@ func CountText(c reviewapi.FileCount) string {
 // viewedIn counts the viewed files in row i, at any depth.
 func (m *Model) viewedIn(f Facts, i int) int {
 	n := 0
-	for _, r := range m.rows[i+1:] {
-		if r.Depth <= m.rows[i].Depth {
-			break
-		}
-		if r.File != nil && f.Viewed[*r.File] {
+	for _, file := range m.filesIn(i) {
+		if f.Viewed[file] {
 			n++
 		}
 	}

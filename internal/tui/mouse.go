@@ -9,7 +9,6 @@ import (
 
 	"github.com/jacoelho/rvw/internal/tui/diffview"
 	"github.com/jacoelho/rvw/internal/tui/finish"
-	"github.com/jacoelho/rvw/internal/tui/rows"
 )
 
 // wheelRows is the rows that one step of the wheel scrolls.
@@ -69,11 +68,10 @@ func (m *root) wheel(at tea.Mouse) {
 	}
 	list := m.over(at.X) == panelList
 	switch {
-	case m.dialog == dialogKeys:
+	case m.dialog == dialogKeys, m.dialog == dialogMoved:
 		m.keysTop += down * wheelRows
-	case m.dialog == dialogNodeFiles:
-		m.diagrams.at = rows.Clamp(m.diagrams.at+down, len(m.diagrams.files))
 	case m.dialog != dialogNone:
+		m.move(down)
 	case m.finish != nil:
 		m.finish.view.Move(down)
 	case m.view == viewDiagrams && list:
@@ -81,17 +79,24 @@ func (m *root) wheel(at tea.Mouse) {
 	case m.view == viewDiagrams:
 		m.diagrams.drawing.Move(down * wheelRows)
 		m.diagrams.drawing.Sideways(right * sidewaysStep)
+	case m.view == viewInterface && list:
+		m.changes.Scroll(down * wheelRows)
+	case m.view == viewInterface:
+		m.changes.Details().Scroll(down * wheelRows)
 	case list:
 		m.tree.Scroll(down * wheelRows)
 	default:
 		m.diff.Scroll(down * wheelRows)
+		m.diff.Sideways(right * sidewaysStep)
 	}
 }
 
-// click acts on what is at a cell. While a question, a window or an editor is open, clicks do nothing, so that
-// none loses a text.
+// click acts on what is at a cell. While a question, a window other than the search or an editor is open, clicks
+// do nothing, so that none loses a text.
 func (m *root) click(at tea.Mouse) tea.Cmd {
 	switch {
+	case m.dialog == dialogSearch:
+		return m.clickSearch(at)
 	case m.dialog != dialogNone || m.editor != nil:
 		return nil
 	case m.finish != nil:
@@ -101,7 +106,17 @@ func (m *root) click(at tea.Mouse) tea.Cmd {
 		return nil
 	}
 	line, p := at.Y-panelTop, m.over(at.X)
-	if line < 0 || line >= m.height-chrome {
+	if line < 0 || line >= m.body() {
+		return nil
+	}
+	m.filtering = nil
+	if m.view == viewInterface {
+		m.changesFocus = p
+		if p == panelList {
+			m.changes.Click(line)
+		} else {
+			m.changes.Details().Click(line)
+		}
 		return nil
 	}
 	if m.view == viewDiagrams {
@@ -119,6 +134,16 @@ func (m *root) click(at tea.Mouse) tea.Cmd {
 		return nil
 	}
 	return m.clickList(line)
+}
+
+// clickSearch opens the result at a cell of the search window.
+func (m *root) clickSearch(at tea.Mouse) tea.Cmd {
+	width, height := m.searchSize()
+	left, top := m.boxAt(width, height)
+	if x := at.X - left - 2; x >= 0 && x < width && m.search.Click(at.Y-top-1) {
+		return m.chooseFound()
+	}
+	return nil
 }
 
 func (m *root) clickList(line int) tea.Cmd {

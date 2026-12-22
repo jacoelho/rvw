@@ -47,6 +47,15 @@ func TestLineDrawsExactlyTheWindow(t *testing.T) {
 	}
 }
 
+func TestLineWidthIsWhatLineNeeds(t *testing.T) {
+	t.Parallel()
+	for text, want := range map[string]int{"": 0, "ab": 2, "ab\r": 2, "a\tb": 5, "日本": 4, "\x1b": len("<U+001B>")} {
+		if got := (cells.Meter{}).LineWidth(text); got != want {
+			t.Errorf("LineWidth(%+q) = %d, want %d", text, got, want)
+		}
+	}
+}
+
 func TestGraphemeMeterDrawsAnEmojiSequenceAsOneCharacter(t *testing.T) {
 	t.Parallel()
 	const technician = "👩\u200d💻"

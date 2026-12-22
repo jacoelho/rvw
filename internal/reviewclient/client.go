@@ -93,11 +93,28 @@ func (c *Client) Session(ctx context.Context) (reviewapi.Session, error) {
 	return s, err
 }
 
-// Status returns the review's progress, with the line counts found from countsFrom on: 0 at first, then
-// the last reply's Next.
-func (c *Client) Status(ctx context.Context, countsFrom int) (reviewapi.Status, error) {
+// StatusQuery says what a Status reply leaves out and what the server does for it.
+type StatusQuery struct {
+	// Counts is the last reply's Next, 0 at first. The reply has only the line counts found after that.
+	Counts int
+	// HasWhitespace reports that the client has the marks of a reply whose WhitespaceDone was set.
+	HasWhitespace bool
+	// Check has the server look, at most once in an interval of its own, whether the change under review has
+	// changed since the snapshot. The reply waits for that, so ask only when nothing else in it is urgent and
+	// the human can see the review.
+	Check bool
+}
+
+// Status returns the review's progress.
+func (c *Client) Status(ctx context.Context, sq StatusQuery) (reviewapi.Status, error) {
 	var s reviewapi.Status
-	q := url.Values{"since": {strconv.Itoa(countsFrom)}}
+	q := url.Values{"since": {strconv.Itoa(sq.Counts)}}
+	if sq.HasWhitespace {
+		q.Set("ws_known", "1")
+	}
+	if sq.Check {
+		q.Set("check", "1")
+	}
 	err := c.do(ctx, call{method: http.MethodGet, path: "/api/status", query: q}, &s)
 	return s, err
 }
@@ -178,11 +195,105 @@ func (g Generation) Arrangement(ctx context.Context, o reviewapi.Order, filter s
 	return a, err
 }
 
-// File returns the snapshot diff of a file.
-func (g Generation) File(ctx context.Context, file int) (reviewapi.FileDiff, error) {
+// FileQuery selects the diff of a file.
+type FileQuery struct {
+	// Scope reviewapi.ScopeSince asks for the interdiff since the last review. The reply's Scope tells whether
+	// there is one.
+	Scope reviewapi.FileScope
+	// File is the index in Session.Files.
+	File int
+	// MarkWhitespace asks for the reply's WsOnly.
+	MarkWhitespace bool
+}
+
+// File returns the diff of a file.
+func (g Generation) File(ctx context.Context, fq FileQuery) (reviewapi.FileDiff, error) {
 	var d reviewapi.FileDiff
-	err := g.get(ctx, "/api/file", url.Values{"i": {strconv.Itoa(file)}}, &d)
+	q := url.Values{"i": {strconv.Itoa(fq.File)}, "scope": {string(fq.Scope)}}
+	if fq.MarkWhitespace {
+		q.Set("ws", "1")
+	}
+	err := g.get(ctx, "/api/file", q, &d)
 	return d, err
+}
+
+// Context returns the lines from..to of a file, numbered on the new side, that the diff of that scope leaves
+// out.
+func (g Generation) Context(ctx context.Context, file int, scope reviewapi.FileScope, from, to int) (reviewapi.ContextLines, error) {
+	var lines reviewapi.ContextLines
+	q := url.Values{"i": {strconv.Itoa(file)}, "scope": {string(scope)}, "from": {strconv.Itoa(from)}, "to": {strconv.Itoa(to)}}
+	err := g.get(ctx, "/api/file/context", q, &lines)
+	return lines, err
+}
+
+// Files returns the files whose path matches query, best first. Order o decides between equal matches.
+func (g Generation) Files(ctx context.Context, query string, o reviewapi.Order) (reviewapi.Files, error) {
+	var files reviewapi.Files
+	err := g.get(ctx, "/api/files", url.Values{"q": {query}, "order": {string(o)}}, &files)
+	return files, err
+}
+
+// Search returns the lines of the changed files that hold text, which must keep to Session.Search.
+func (g Generation) Search(ctx context.Context, text string) (reviewapi.SearchResult, error) {
+	var found reviewapi.SearchResult
+	err := g.get(ctx, "/api/search", url.Values{"q": {text}}, &found)
+	return found, err
+}
+
+// ReportQuery selects rows of the report on interface changes. The zero value asks for the first rows of all.
+type ReportQuery struct {
+	// Row, when set, asks about one change of the agent, by its index in Session.Interface.
+	Row *int
+	// Filter is reviewapi.FilterAll when empty.
+	Filter reviewapi.ReportFilter
+	// Package leaves the rows of one package, unless it is empty.
+	Package string
+	// Offset is the first row, and Limit the most rows; 0 leaves the limit to the server.
+	Offset, Limit int
+}
+
+// Report returns rows of the report on interface changes, and the counts of all of it.
+func (g Generation) Report(ctx context.Context, rq ReportQuery) (reviewapi.ReportPage, error) {
+	q := url.Values{}
+	if rq.Filter != "" {
+		q.Set("filter", string(rq.Filter))
+	}
+	if rq.Package != "" {
+		q.Set("package", rq.Package)
+	}
+	if rq.Row != nil {
+		q.Set("row", strconv.Itoa(*rq.Row))
+	}
+	if rq.Offset != 0 {
+		q.Set("offset", strconv.Itoa(rq.Offset))
+	}
+	if rq.Limit != 0 {
+		q.Set("limit", strconv.Itoa(rq.Limit))
+	}
+	var page reviewapi.ReportPage
+	err := g.get(ctx, "/api/interface/derived", q, &page)
+	return page, err
+}
+
+// InterfaceQuote returns the code of one of the agent's interface changes, by its index in Session.Interface.
+func (g Generation) InterfaceQuote(ctx context.Context, change int) (reviewapi.InterfaceQuote, error) {
+	return g.quote(ctx, "/api/interface/quotes", "i", change)
+}
+
+// DerivedQuote returns the code of one of the changes that rvw found, by the ReportRow.Index of its row.
+func (g Generation) DerivedQuote(ctx context.Context, change int) (reviewapi.InterfaceQuote, error) {
+	return g.quote(ctx, "/api/interface/derived/quotes", "d", change)
+}
+
+func (g Generation) quote(ctx context.Context, path, parameter string, change int) (reviewapi.InterfaceQuote, error) {
+	var quotes []reviewapi.InterfaceQuote
+	if err := g.get(ctx, path, url.Values{parameter: {strconv.Itoa(change)}}, &quotes); err != nil {
+		return reviewapi.InterfaceQuote{}, err
+	}
+	if len(quotes) != 1 {
+		return reviewapi.InterfaceQuote{}, fmt.Errorf("the reply of %s has %d quotes, want 1", path, len(quotes))
+	}
+	return quotes[0], nil
 }
 
 // Draft returns the comments and the other parts of the review that its clients change.
@@ -227,6 +338,38 @@ func (g Generation) DeleteComments(ctx context.Context, comments []reviewapi.Com
 	return g.client.do(ctx, call{
 		method: http.MethodPost, path: "/api/comments/delete", generation: g.id, body: reviewapi.DeleteComments{Comments: comments},
 	}, nil)
+}
+
+// SetViewed marks files viewed, or not viewed.
+func (g Generation) SetViewed(ctx context.Context, files []int, viewed bool) error {
+	return g.client.do(ctx, call{
+		method: http.MethodPut, path: "/api/viewed", generation: g.id, body: reviewapi.SetViewed{Files: files, Viewed: viewed},
+	}, nil)
+}
+
+// SetHideWhitespace sets whether the review hides changes that are only in whitespace.
+func (g Generation) SetHideWhitespace(ctx context.Context, hide bool) error {
+	return g.client.do(ctx, call{
+		method: http.MethodPut, path: "/api/hide-whitespace", generation: g.id, body: reviewapi.SetHideWhitespace{Hide: hide},
+	}, nil)
+}
+
+// CopyEarlier adds a comment with the text of a comment of an earlier review. The caller chooses id, as for
+// CreateComment. A copy that exists already is returned instead.
+func (g Generation) CopyEarlier(ctx context.Context, earlier, id string) (reviewapi.Comment, error) {
+	var c reviewapi.Comment
+	err := g.client.do(ctx, call{
+		method: http.MethodPost, path: "/api/earlier/" + url.PathEscape(earlier) + "/copy", generation: g.id, body: reviewapi.CopyEarlier{ID: id},
+	}, &c)
+	return c, err
+}
+
+// Refresh has the server take a new snapshot of the change. Unless the reply says that nothing changed, the
+// review moves to another generation.
+func (g Generation) Refresh(ctx context.Context) (reviewapi.Refresh, error) {
+	var r reviewapi.Refresh
+	err := g.client.do(ctx, call{method: http.MethodPost, path: "/api/refresh", generation: g.id}, &r)
+	return r, err
 }
 
 // SetSummary replaces the summary of the review.

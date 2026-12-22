@@ -40,7 +40,7 @@ Tickets 01 to 03 change the server and the web UI only, so the TUI starts on one
 - [x] [Open the TUI in a pane beside the agent](10-pane.md)
 - [x] [Show diagrams](11-diagrams.md)
 - [x] [Use the mouse](12-mouse.md)
-- [ ] [Do everything the web UI does](13-parity.md)
+- [x] [Do everything the web UI does](13-parity.md)
 
 ## Gaps
 
@@ -146,3 +146,14 @@ Tickets 01 to 03 change the server and the web UI only, so the TUI starts on one
 - TUR-63 Tested: internal/tui/mouse_internal_test.go TestClickDoesNotLoseText
 - TUR-64 Tested: internal/tui/mouse_internal_test.go TestSecondClickOnANodeOpensItsFile
 - TUR-65 Tested: internal/tui/mouse_internal_test.go TestDragOverNumbersOnly
+- TUR-66 Tested: internal/tui/rounds_internal_test.go TestViewedOnAHeadingIsForAllItsFiles
+- TUR-67 Tested: internal/tui/rounds_internal_test.go TestViewedChangesOnlyAfterTheServerSaved
+- TUR-68 Tested: internal/tui/rounds_internal_test.go TestViewedChangesOnlyAfterTheServerSaved
+- TUR-69 Tested: internal/tui/rounds_internal_test.go TestNoticesComeOneAtATime
+- TUR-70 Tested: internal/tui/rounds_internal_test.go TestNoticesComeOneAtATime
+- TUR-71 Tested: internal/tui/rounds_internal_test.go TestEscGoesBackOneStepAtATime
+- TUR-72 Tested: internal/tui/rounds_internal_test.go TestOldLineOfAChangedFileShowsAllChanges
+- TUR-73 Tested: internal/tui/finding_internal_test.go TestOpeningAFileThatTheFilterHidesDropsTheFilter
+- TUR-74 Tested: internal/tui/finding_internal_test.go TestSearchGoesOnInANewSnapshot
+- TUR-75 Tested: internal/tui/rounds_internal_test.go TestEarlierCommentWithoutAFileIsReadOnFinish
+- TUR-76 Tested: internal/tui/rounds_internal_test.go TestChangeCheckWaitsForTheLineCounts

@@ -3,6 +3,7 @@
 package cells
 
 import (
+	"math"
 	"strings"
 	"unicode/utf8"
 
@@ -125,6 +126,17 @@ func (m Meter) Line(runs []Run, offset, width int, fill lipgloss.Style) string {
 		p.out.WriteString(fill.Render(strings.Repeat(" ", rest)))
 	}
 	return p.out.String()
+}
+
+// LineWidth returns the cells that Line needs for all of a line.
+func (m Meter) LineWidth(line string) int {
+	line = strings.TrimSuffix(line, "\r")
+	if !strings.ContainsFunc(line, func(r rune) bool { return r < ' ' || r > '~' }) {
+		return len(line)
+	}
+	p := painter{meter: m, from: math.MaxInt, to: math.MaxInt}
+	p.paint(line, 0, len(line), lipgloss.Style{})
+	return p.cell
 }
 
 // painter writes the cells from..to of a line.

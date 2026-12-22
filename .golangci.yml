@@ -106,6 +106,7 @@ linters:
             - $gostd
             - charm.land/bubbles/v2/key$
             - charm.land/bubbles/v2/textarea$
+            - charm.land/bubbles/v2/textinput$
             - charm.land/bubbletea/v2$
             - charm.land/cvt$
             - charm.land/lipgloss/v2$
@@ -229,6 +230,9 @@ linters:
             - github.com/jacoelho/rvw/internal/tui/diagramview$
             - github.com/jacoelho/rvw/internal/tui/diffview$
             - github.com/jacoelho/rvw/internal/tui/filetree$
+            - github.com/jacoelho/rvw/internal/tui/ifaceview$
+            - github.com/jacoelho/rvw/internal/tui/lineedit$
+            - github.com/jacoelho/rvw/internal/tui/palette$
             - github.com/jacoelho/rvw/internal/tui/rows$
             - github.com/jacoelho/rvw/internal/tui/theme$
 
@@ -304,6 +308,46 @@ linters:
             - charm.land/bubbletea/v2$
             - github.com/charmbracelet/x/ansi$
             - github.com/jacoelho/rvw/internal/tui/cells$
+            - github.com/jacoelho/rvw/internal/tui/theme$
+
+        tui-lineedit-production:
+          list-mode: strict
+          files:
+            - "**/internal/tui/lineedit/*.go"
+            - "!**/*_test.go"
+          allow:
+            - $gostd
+            - charm.land/bubbles/v2/key$
+            - charm.land/bubbles/v2/textinput$
+            - charm.land/bubbletea/v2$
+            - github.com/jacoelho/rvw/internal/tui/cells$
+            - github.com/jacoelho/rvw/internal/tui/theme$
+
+        tui-palette-production:
+          list-mode: strict
+          files:
+            - "**/internal/tui/palette/*.go"
+            - "!**/*_test.go"
+          allow:
+            - $gostd
+            - charm.land/bubbletea/v2$
+            - github.com/jacoelho/rvw/internal/reviewapi$
+            - github.com/jacoelho/rvw/internal/tui/cells$
+            - github.com/jacoelho/rvw/internal/tui/lineedit$
+            - github.com/jacoelho/rvw/internal/tui/rows$
+            - github.com/jacoelho/rvw/internal/tui/theme$
+            - github.com/jacoelho/rvw/internal/worddiff$
+
+        tui-ifaceview-production:
+          list-mode: strict
+          files:
+            - "**/internal/tui/ifaceview/*.go"
+            - "!**/*_test.go"
+          allow:
+            - $gostd
+            - github.com/jacoelho/rvw/internal/reviewapi$
+            - github.com/jacoelho/rvw/internal/tui/cells$
+            - github.com/jacoelho/rvw/internal/tui/rows$
             - github.com/jacoelho/rvw/internal/tui/theme$
 
         tui-finish-production:

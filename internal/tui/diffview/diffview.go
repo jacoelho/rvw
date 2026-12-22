@@ -28,6 +28,9 @@ type Model struct {
 	diff      reviewapi.FileDiff
 	notes     []string // instead of the diff, when the file has no lines to show
 	comments  []reviewapi.Comment
+	earlier   []Earlier
+	context   map[int]*reviewapi.Line // lines of gaps, by their number on the new side
+	unhidden  map[int]bool            // hunks of only whitespace that the user has opened, by index
 	inset     *Inset
 	rows      []row
 	numbers   int // cells of one line number, with the space before it
@@ -36,12 +39,21 @@ type Model struct {
 	top       int
 	width     int
 	page      int
+	left      int // the first cell of the code on the screen
 	meter     cells.Meter
+	wrap      bool
 	wanted    bool // the user chose side by side
 	split     bool // the rows are side by side
 	selecting bool
 	side      Side
 	selected  Side
+}
+
+// Earlier is a comment of an earlier review.
+type Earlier struct {
+	ID          string
+	Title, Text string
+	At          Lines
 }
 
 // Inset is a box between the rows that the caller draws, such as an editor.
@@ -58,7 +70,8 @@ const minNumbers = 5
 // Show replaces the diff, without comments, and puts the cursor on its first line. Model keeps d, so the
 // caller must not change it.
 func (m *Model) Show(f reviewapi.File, d reviewapi.FileDiff) {
-	m.diff, m.notes, m.comments, m.inset, m.selecting = d, nil, nil, nil, false
+	m.diff, m.notes, m.comments, m.earlier, m.inset, m.selecting = d, nil, nil, nil, nil, false
+	m.context, m.unhidden, m.left = make(map[int]*reviewapi.Line), make(map[int]bool), 0
 	if d.Kind != reviewapi.KindText {
 		m.notes = describe(f, d)
 	}
@@ -72,6 +85,14 @@ func (m *Model) Show(f reviewapi.File, d reviewapi.FileDiff) {
 // keeps list, so the caller must not change it.
 func (m *Model) SetComments(list []reviewapi.Comment) {
 	m.relay(func() { m.comments = list })
+}
+
+// SetEarlier replaces the comments of earlier reviews, which stand before the others below one line. Model
+// keeps list, so the caller must not change it.
+func (m *Model) SetEarlier(list []Earlier) {
+	if len(list) > 0 || len(m.earlier) > 0 {
+		m.relay(func() { m.earlier = list })
+	}
 }
 
 // SetInset makes room for a box and keeps it on the screen, or removes it when in is nil.
@@ -99,53 +120,60 @@ func (m *Model) nextLine(i int) int {
 
 // place is what a row is about, so that it can be found among other rows.
 type place struct {
-	comment string
-	line    row // the row's line, or the next one
-	part    int
-	nth     int // the row's position among those of the diff
-	split   bool
+	card string
+	row  row // the row, or the one above its card
+	part int
+	nth  int // the position of that row among those of the diff
 }
 
 func (m *Model) placeOf(i int) place {
-	p := place{nth: -1, split: m.split}
+	p := place{nth: -1}
 	if i >= len(m.rows) {
 		return p
 	}
-	if r := m.rows[i]; r.comment != nil {
-		p.comment, p.part = r.comment.ID, r.part
+	if r := m.rows[i]; r.card != nil {
+		p.card, p.part = r.card.id, r.part
 	}
 	for _, r := range m.rows[:i+1] {
 		if !r.box() {
-			p.nth++
+			p.nth, p.row = p.nth+1, r
 		}
 	}
-	for i > 0 && m.rows[i].box() {
-		i--
-	}
-	p.line = m.rows[m.nextLine(i)]
 	return p
 }
 
 // find returns the row of a place. When its card is gone, that is the row above it.
 func (m *Model) find(p place) int {
-	if p.comment != "" {
-		if i := slices.IndexFunc(m.rows, func(r row) bool { return r.comment != nil && r.comment.ID == p.comment }); i >= 0 {
-			for p.part > 0 && i+1 < len(m.rows) && m.rows[i+1].comment == m.rows[i].comment {
+	if p.card != "" {
+		if i := m.index(func(r row) bool { return r.card != nil && r.card.id == p.card }); i >= 0 {
+			for p.part > 0 && i+1 < len(m.rows) && m.rows[i+1].card == m.rows[i].card {
 				i, p.part = i+1, p.part-1
 			}
 			return i
 		}
 	}
-	if p.split != m.split {
-		first, second := p.line.new, p.line.old
+	at := -1
+	switch p.row.kind {
+	case rowLine, rowWrap, rowNoEOL:
+		first, second := p.row.new, p.row.old
 		if m.side == Old {
 			first, second = second, first
 		}
-		for _, line := range []*reviewapi.Line{first, second} {
-			if i := slices.IndexFunc(m.rows, func(r row) bool { return r.kind == rowLine && line != nil && (r.old == line || r.new == line) }); i >= 0 {
-				return i
+		for _, line := range []*reviewapi.Line{second, first} {
+			if i := m.index(func(r row) bool { return r.kind == rowLine && line != nil && (r.old == line || r.new == line) }); i >= 0 {
+				at = i
 			}
 		}
+	case rowHunk, rowHidden:
+		at = m.index(func(r row) bool { return (r.kind == rowHunk || r.kind == rowHidden) && r.hunk == p.row.hunk })
+	case rowGap:
+		at = m.index(func(r row) bool {
+			return r.kind == rowGap && r.gap.To >= p.row.gap.From || r.kind == rowLine && r.new != nil && r.new.New >= p.row.gap.From
+		})
+	case rowNote, rowCardHead, rowCardText, rowCardEnd, rowInset:
+	}
+	if at >= 0 {
+		return at
 	}
 	nth := -1
 	for i, r := range m.rows {
@@ -159,6 +187,8 @@ func (m *Model) find(p place) int {
 	return 0
 }
 
+func (m *Model) index(want func(row) bool) int { return slices.IndexFunc(m.rows, want) }
+
 // relay builds the rows again after change. The cursor and the selection stay on what they are on, at the
 // same height in the window.
 func (m *Model) relay(change func()) {
@@ -170,20 +200,29 @@ func (m *Model) relay(change func()) {
 	m.scroll()
 }
 
-// Move moves the cursor by n rows. Side by side, it passes the cards of the other side.
+// Move moves the cursor by n rows. It passes the further rows of a wrapped line and, side by side, the cards
+// of the other side.
 func (m *Model) Move(n int) {
 	step := 1
 	if n < 0 {
 		step = -1
 	}
-	to := rows.Clamp(m.cursor+n, len(m.rows))
-	for ; 0 <= to && to < len(m.rows); to += step {
-		if !m.split || !m.rows[to].box() || m.rows[to].side == m.side {
-			m.cursor = to
-			break
+	from := rows.Clamp(m.cursor+n, len(m.rows))
+	to := from
+	for 0 <= to && to < len(m.rows) && m.passes(m.rows[to]) {
+		to += step
+	}
+	if to < 0 || to >= len(m.rows) {
+		for to = from; to != m.cursor && m.passes(m.rows[to]); {
+			to -= step
 		}
 	}
+	m.cursor = to
 	m.scroll()
+}
+
+func (m *Model) passes(r row) bool {
+	return r.kind == rowWrap || m.split && r.box() && r.side != m.side
 }
 
 // Page moves the cursor by n windows.
@@ -198,7 +237,7 @@ func (m *Model) End() { m.Move(len(m.rows)) }
 // MoveHunk moves the cursor to the start of the next hunk, or of the previous one when step is negative.
 // It stays when there is none.
 func (m *Model) MoveHunk(step int) {
-	m.moveTo(step, func(r row) bool { return r.kind == rowHunk })
+	m.moveTo(step, func(r row) bool { return r.kind == rowHunk || r.kind == rowHidden })
 }
 
 // MoveComment moves the cursor to the next comment, or to the previous one when step is negative. It returns
@@ -208,7 +247,7 @@ func (m *Model) MoveComment(step int) bool {
 	if c, ok := m.Comment(); ok {
 		at = c.ID
 	}
-	return m.moveTo(step, func(r row) bool { return r.kind == rowCardHead && r.comment.ID != at })
+	return m.moveTo(step, func(r row) bool { return r.commentHead() && r.card.id != at })
 }
 
 // EnterComments moves the cursor to the first comment, or to the last one when step is negative.
@@ -218,7 +257,7 @@ func (m *Model) EnterComments(step int) {
 	if step < 0 {
 		m.cursor = len(m.rows)
 	}
-	if !m.moveTo(step, func(r row) bool { return r.kind == rowCardHead }) {
+	if !m.moveTo(step, func(r row) bool { return r.commentHead() }) {
 		m.cursor = was
 	}
 }
@@ -243,21 +282,37 @@ func (m *Model) goTo(i int) {
 
 // GoToComment moves the cursor to a comment, if the view has it.
 func (m *Model) GoToComment(id string) {
-	if i := slices.IndexFunc(m.rows, func(r row) bool { return r.kind == rowCardHead && r.comment.ID == id }); i >= 0 {
+	if i := slices.IndexFunc(m.rows, func(r row) bool { return r.commentHead() && r.card.id == id }); i >= 0 {
 		m.goTo(i)
 	}
 }
 
 // Comment returns the comment at the cursor.
 func (m *Model) Comment() (reviewapi.Comment, bool) {
-	if len(m.rows) == 0 || m.rows[m.cursor].comment == nil {
-		return reviewapi.Comment{}, false
+	if c := m.cardAt(); c != nil && c.comment != nil {
+		return *c.comment, true
 	}
-	return *m.rows[m.cursor].comment, true
+	return reviewapi.Comment{}, false
+}
+
+// Earlier returns the ID of the comment of an earlier review at the cursor.
+func (m *Model) Earlier() (string, bool) {
+	if c := m.cardAt(); c != nil && c.comment == nil {
+		return c.id, true
+	}
+	return "", false
+}
+
+func (m *Model) cardAt() *card {
+	if len(m.rows) == 0 {
+		return nil
+	}
+	return m.rows[m.cursor].card
 }
 
 // Lines returns the lines that a comment written now is about: the selected ones, those of the card at the
-// cursor, or the line at the cursor. It returns false when the cursor is on neither.
+// cursor, or the line at the cursor. It returns false when the cursor is on neither, and on the old side of
+// the changes since a review, whose lines are not those of the change.
 func (m *Model) Lines() (Lines, bool) {
 	if len(m.rows) == 0 {
 		return Lines{}, false
@@ -267,10 +322,23 @@ func (m *Model) Lines() (Lines, bool) {
 		from, to := m.rows[m.anchor].lines(m.selected).Start, r.lines(m.selected).Start
 		return Lines{Start: min(from, to), End: max(from, to), Side: m.selected}, true
 	}
-	if r.comment != nil {
-		return linesOf(r.comment), true
-	}
 	at := r.lines(m.sideOf(r))
+	if r.card != nil {
+		at = r.card.at
+	}
+	return at, m.takes(at) && (r.card != nil || !at.wholeFile())
+}
+
+func (m *Model) takes(at Lines) bool {
+	return at.wholeFile() || at.Side == New || m.diff.Scope != reviewapi.ScopeSince
+}
+
+// Line returns the line at the cursor, and false when the cursor is on none.
+func (m *Model) Line() (Lines, bool) {
+	if len(m.rows) == 0 {
+		return Lines{}, false
+	}
+	at := m.rows[m.cursor].lines(m.sideOf(m.rows[m.cursor]))
 	return at, !at.wholeFile()
 }
 
@@ -292,7 +360,7 @@ func (m *Model) Select() bool {
 	}
 	r := m.rows[m.cursor]
 	side := m.sideOf(r)
-	if r.kind != rowLine || r.lines(side).wholeFile() {
+	if r.kind != rowLine || r.lines(side).wholeFile() || !m.takes(r.lines(side)) {
 		return false
 	}
 	m.selecting, m.anchor, m.selected = true, m.cursor, side
@@ -313,6 +381,9 @@ func (m *Model) EndSelection() { m.selecting = false }
 // scroll keeps the cursor on the screen, or the inset while there is one.
 func (m *Model) scroll() {
 	first, focus, last := m.cursor, m.cursor, m.cursor
+	for last+1 < len(m.rows) && m.rows[last+1].kind == rowWrap {
+		last++
+	}
 	if at, ok := m.insetRow(); ok {
 		first, focus, last = at, at+m.inset.Focus, at+m.inset.Rows-1
 	}
@@ -336,7 +407,7 @@ func (m *Model) InsetAt() (x, y int) {
 		return 0, 0
 	}
 	x = 1 + m.gutter()
-	if m.split && m.inset.At.Side == New {
+	if m.split && m.rows[at].side == New {
 		x += m.LeftWidth() + 1
 	}
 	return x, at - m.top
@@ -351,6 +422,33 @@ func (m *Model) ToggleSplit() {
 
 // Split reports whether the sides are shown beside each other.
 func (m *Model) Split() bool { return m.split }
+
+// ToggleWrap changes between lines that go on in the next row and lines that end at the edge.
+func (m *Model) ToggleWrap() {
+	m.relay(func() { m.wrap, m.left = !m.wrap, 0 })
+}
+
+// Wrap reports whether long lines go on in the next row.
+func (m *Model) Wrap() bool { return m.wrap }
+
+// Sideways scrolls the code by n cells, as far as the lines on the screen go. Wrapped lines do not scroll.
+func (m *Model) Sideways(n int) {
+	if m.wrap {
+		return
+	}
+	most := 0
+	for _, r := range m.rows[min(m.top, len(m.rows)):min(m.top+m.page, len(m.rows))] {
+		if r.kind != rowLine {
+			continue
+		}
+		for side, line := range map[Side]*reviewapi.Line{Old: r.old, New: r.new} {
+			if line != nil {
+				most = max(most, m.meter.LineWidth(line.Text)-m.room(side))
+			}
+		}
+	}
+	m.left = max(0, min(m.left+n, max(most, m.left)))
+}
 
 // Side returns the side that has the cursor side by side.
 func (m *Model) Side() Side { return m.side }
@@ -372,7 +470,7 @@ func (m *Model) Resize(meter cells.Meter, width, height int) {
 	m.page = height
 	if meter != m.meter || width != m.width {
 		m.meter, m.width = meter, width
-		if len(m.comments) > 0 {
+		if m.wrap || len(m.comments)+len(m.earlier) > 0 {
 			m.relay(func() {})
 		}
 	}
@@ -397,6 +495,9 @@ func (m *Model) Click(x, y int) bool {
 	if y < 0 || y >= m.page || i >= len(m.rows) {
 		return false
 	}
+	for m.rows[i].kind == rowWrap {
+		i--
+	}
 	r := m.rows[i]
 	if m.split && !r.box() {
 		m.side = Old
@@ -405,7 +506,8 @@ func (m *Model) Click(x, y int) bool {
 		}
 	}
 	m.goTo(i)
-	return r.kind == rowLine && !r.lines(m.sideOf(r)).wholeFile() && x <= m.gutter()
+	at := r.lines(m.sideOf(r))
+	return r.kind == rowLine && !at.wholeFile() && m.takes(at) && x <= m.gutter()
 }
 
 // Drag selects the lines from the cursor of the last Click to line y of the view. Above and below the view it
@@ -435,7 +537,7 @@ func (m *Model) fit() {
 		if split && len(m.rows) > 0 {
 			if r := m.rows[m.cursor]; r.box() {
 				m.side = r.side
-			} else if at, ok := m.Lines(); ok && at.Side == Old {
+			} else if at, ok := m.Line(); ok && at.Side == Old {
 				m.side = Old
 			}
 		}

@@ -204,10 +204,7 @@ func (m *root) commentSaved(msg commentSaved) tea.Cmd {
 		return nil
 	}
 	if msg.generation == m.generation.ID() {
-		list := slices.DeleteFunc(slices.Clone(m.session.Comments), func(c reviewapi.Comment) bool { return c.ID == msg.comment.ID })
-		list = append(list, msg.comment)
-		slices.SortFunc(list, func(a, b reviewapi.Comment) int { return slices.Compare(a.Order[:], b.Order[:]) })
-		m.setComments(list)
+		m.putComment(msg.comment)
 	}
 	edited := e.version != 0
 	m.closeEditor()
@@ -219,6 +216,14 @@ func (m *root) commentSaved(msg commentSaved) tea.Cmd {
 	return nil
 }
 
+// putComment adds a comment or replaces the one with its ID.
+func (m *root) putComment(c reviewapi.Comment) {
+	list := slices.DeleteFunc(slices.Clone(m.session.Comments), func(other reviewapi.Comment) bool { return other.ID == c.ID })
+	list = append(list, c)
+	slices.SortFunc(list, func(a, b reviewapi.Comment) int { return slices.Compare(a.Order[:], b.Order[:]) })
+	m.setComments(list)
+}
+
 func (m *root) askDelete() {
 	if c, ok := m.commentAtCursor(); ok {
 		m.dialog, m.deleting = dialogDelete, c
@@ -227,13 +232,9 @@ func (m *root) askDelete() {
 
 func (m *root) deleteComment() tea.Cmd {
 	g, id, version := m.generation, m.deleting.ID, m.deleting.Version
-	cmd, ok := m.writes.add(func(ctx context.Context) tea.Msg {
+	return m.send(func(ctx context.Context) tea.Msg {
 		return commentDeleted{id: id, err: g.DeleteComment(ctx, id, version)}
 	})
-	if !ok {
-		m.flash = tooBusy
-	}
-	return cmd
 }
 
 func (m *root) commentDeleted(msg commentDeleted) tea.Cmd {
@@ -278,18 +279,19 @@ func (m *root) showDraft(msg draftLoaded) tea.Cmd {
 	m.setViewed(msg.draft.Viewed)
 	m.setSummary(msg.draft.Summary)
 	m.setComments(msg.draft.Comments)
+	reload := m.setWhitespace(msg.draft.HideWhitespace)
 	if !stale {
-		return nil
+		return reload
 	}
 	i := slices.IndexFunc(msg.draft.Comments, func(c reviewapi.Comment) bool { return c.ID == e.id })
 	if i < 0 {
 		e.id, e.version = "t-"+rand.Text(), 0
 		e.text.Notify("Not saved: the comment was deleted elsewhere. Save again to add it.")
-		return nil
+		return reload
 	}
 	e.version = msg.draft.Comments[i].Version
 	e.text.Notify("Not saved: the comment was changed elsewhere. Save again to replace it.")
-	return nil
+	return reload
 }
 
 // setComments replaces every comment, in the order of the result.
@@ -318,6 +320,7 @@ func (m *root) showComments() {
 		}
 	}
 	m.diff.SetComments(list)
+	m.showEarlier()
 }
 
 func (m *root) setViewed(files []int) {
@@ -335,21 +338,9 @@ func (m *root) moveComment(step int) tea.Cmd {
 			m.flash = "No more comments."
 			return nil
 		}
-		cmd := m.follow()
-		m.focus, m.seek = panelDiff, step
-		if cmd == nil {
-			m.enterComments()
-		}
-		return cmd
+		m.focus = panelDiff
+		return m.seekTo(seek{comment: step})
 	}
 	m.focus = panelDiff
-	return nil
-}
-
-// enterComments goes to the comment that moveComment looked for in another file.
-func (m *root) enterComments() {
-	if m.seek != 0 {
-		m.diff.EnterComments(m.seek)
-		m.seek = 0
-	}
+	return m.allForOldComment()
 }

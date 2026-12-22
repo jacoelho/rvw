@@ -51,9 +51,13 @@ type Parts struct {
 	Note string
 }
 
+// Earlier is a comment of an earlier review that belongs to no changed file. It can only be read.
+type Earlier struct{ Title, Text string }
+
 // Model is the state of the screen. The zero Model has the focus on the summary.
 type Model struct {
 	all, shown []reviewapi.Comment
+	earlier    []Earlier
 	cursor     int
 	top        int
 	width      int
@@ -96,6 +100,14 @@ func (m *Model) SetComments(comments []reviewapi.Comment) {
 	m.filter()
 }
 
+// SetEarlier replaces the earlier comments, which stand below the others.
+func (m *Model) SetEarlier(list []Earlier) {
+	m.earlier = list
+	m.Move(0)
+}
+
+func (m *Model) count() int { return len(m.shown) + len(m.earlier) }
+
 // ToggleAgentOnly shows only the agent's comments, or all again.
 func (m *Model) ToggleAgentOnly() {
 	m.agentOnly = !m.agentOnly
@@ -122,7 +134,7 @@ func (m *Model) Select(id string) {
 // Shown returns the comments that the filter leaves.
 func (m *Model) Shown() []reviewapi.Comment { return m.shown }
 
-// Comment returns the comment at the cursor.
+// Comment returns the comment at the cursor. It returns false on an earlier one.
 func (m *Model) Comment() (reviewapi.Comment, bool) {
 	if m.cursor >= len(m.shown) {
 		return reviewapi.Comment{}, false
@@ -132,7 +144,7 @@ func (m *Model) Comment() (reviewapi.Comment, bool) {
 
 // Move moves the cursor by n comments.
 func (m *Model) Move(n int) {
-	m.cursor = rows.Clamp(m.cursor+n, len(m.shown))
+	m.cursor = rows.Clamp(m.cursor+n, m.count())
 	m.scroll()
 }
 
@@ -140,12 +152,12 @@ func (m *Model) Move(n int) {
 func (m *Model) Page(n int) { m.Move(n * max(1, m.listHeight()/each-1)) }
 
 // Home moves the cursor to the first comment.
-func (m *Model) Home() { m.Move(-len(m.shown)) }
+func (m *Model) Home() { m.Move(-m.count()) }
 
 // End moves the cursor to the last comment.
-func (m *Model) End() { m.Move(len(m.shown)) }
+func (m *Model) End() { m.Move(m.count()) }
 
-func (m *Model) scroll() { m.top = rows.Scroll(m.top, m.cursor, m.listHeight()/each, len(m.shown)) }
+func (m *Model) scroll() { m.top = rows.Scroll(m.top, m.cursor, m.listHeight()/each, m.count()) }
 
 // Click moves the focus to the part at the cell x, y of the view, whose summary takes that many rows, and the
 // cursor to the comment there. It returns true on a button, which then has the focus.
@@ -165,7 +177,7 @@ func (m *Model) Click(x, y, summary int) bool {
 	switch {
 	case y < summary:
 		m.focus = Summary
-	case 0 <= line && line < m.listHeight()/each*each && m.top+line/each < len(m.shown):
+	case 0 <= line && line < m.listHeight()/each*each && m.top+line/each < m.count():
 		m.focus, m.cursor = Comments, m.top+line/each
 	}
 	m.scroll()
@@ -257,31 +269,42 @@ func (m *Model) heading(t theme.Theme) string {
 }
 
 func (m *Model) list(t theme.Theme, height int) []string {
-	if len(m.shown) == 0 && height > 0 {
+	if m.count() == 0 && height > 0 {
 		return []string{t.Quiet.Render(t.Meter.Fit("  None.", m.width))}
 	}
 	var out []string
-	for i := m.top; i < len(m.shown) && len(out)+each <= height; i++ {
-		c, cursor := &m.shown[i], theme.CursorNone
+	for i := m.top; i < m.count() && len(out)+each <= height; i++ {
+		cursor := theme.CursorNone
 		if i == m.cursor {
 			cursor = theme.CursorResting
 			if m.focus == Comments {
 				cursor = theme.CursorActive
 			}
 		}
-		author := "You"
-		if c.Author == reviewapi.Agent {
-			author = "Agent"
-		}
-		body, _, more := strings.Cut(c.Body, "\n")
+		title, body := m.texts(t, i)
+		body, _, more := strings.Cut(body, "\n")
 		if more {
 			body += " …"
 		}
 		out = append(out,
-			t.Row(cursor, t.Text).Render(t.Meter.Fit(cursor.Sign()+" "+t.Meter.Fit(author, 6)+place(c), m.width)),
+			t.Row(cursor, t.Text).Render(t.Meter.Fit(cursor.Sign()+" "+title, m.width)),
 			t.Row(cursor, t.Quiet).Render(t.Meter.Fit("        "+body, m.width)))
 	}
 	return out
+}
+
+// texts returns the title and the body of a row.
+func (m *Model) texts(t theme.Theme, i int) (title, body string) {
+	if i >= len(m.shown) {
+		e := m.earlier[i-len(m.shown)]
+		return "Earlier review, read-only  " + e.Title, e.Text
+	}
+	c := &m.shown[i]
+	author := "You"
+	if c.Author == reviewapi.Agent {
+		author = "Agent"
+	}
+	return t.Meter.Fit(author, 6) + place(c), c.Body
 }
 
 // place names what a comment is about.

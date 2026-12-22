@@ -2,6 +2,7 @@ package diffview
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 
 	"charm.land/lipgloss/v2"
@@ -38,6 +39,9 @@ func (m *Model) View(t theme.Theme, cursor theme.Cursor, inset string) string {
 
 // mark returns how row i shows the cursor.
 func (m *Model) mark(i int, cursor theme.Cursor) theme.Cursor {
+	for m.rows[i].kind == rowWrap {
+		i--
+	}
 	if i == m.cursor {
 		return cursor
 	}
@@ -99,7 +103,7 @@ func (m *Model) box(t theme.Theme, r row, cursor theme.Cursor, inset []string) s
 		return left + line + strings.Repeat(" ", max(0, width-t.Meter.Width(left)-m.BoxWidth()))
 	}
 	head, body, end, border := "╭ ", "│ ", "╰", t.Quiet
-	if m.rows[m.cursor].comment == r.comment {
+	if m.rows[m.cursor].card == r.card {
 		head, body, end, border = "┏ ", "┃ ", "┗", t.Focus
 	}
 	edge, style := body, t.Text
@@ -108,7 +112,10 @@ func (m *Model) box(t theme.Theme, r row, cursor theme.Cursor, inset []string) s
 		edge, style = head, t.Strong
 	case rowCardEnd:
 		edge = end
-	case rowCardText, rowNote, rowHunk, rowLine, rowNoEOL, rowInset:
+	case rowCardText, rowNote, rowGap, rowHidden, rowHunk, rowLine, rowWrap, rowNoEOL, rowInset:
+	}
+	if r.card.comment == nil && style.GetBold() {
+		style = t.Quiet
 	}
 	left += edge
 	room := width - t.Meter.Width(left)
@@ -121,13 +128,13 @@ func (m *Model) box(t theme.Theme, r row, cursor theme.Cursor, inset []string) s
 func (m *Model) unified(t theme.Theme, r row, cursor theme.Cursor) string {
 	gutter := m.gutter()
 	switch r.kind {
-	case rowNote:
+	case rowNote, rowGap, rowHidden:
 		return text(t, r.text, t.Quiet, gutter, m.width, cursor)
 	case rowHunk:
 		return text(t, r.text, t.Hunk, gutter, m.width, cursor)
 	case rowNoEOL:
 		return text(t, noEOL, t.Quiet, gutter, m.width, cursor)
-	case rowLine, rowCardHead, rowCardText, rowCardEnd, rowInset:
+	case rowLine, rowWrap, rowCardHead, rowCardText, rowCardEnd, rowInset:
 	}
 	line, change := r.new, theme.Unchanged
 	switch {
@@ -137,7 +144,7 @@ func (m *Model) unified(t theme.Theme, r row, cursor theme.Cursor) string {
 		line, change = r.old, theme.Deleted
 	}
 	numbers := number(line.Old, m.numbers) + number(line.New, m.numbers)
-	return code(t, line, numbers, change, m.width, cursor)
+	return m.code(t, line, numbers, change, r.part, m.width, cursor)
 }
 
 func (m *Model) pair(t theme.Theme, r row, cursor theme.Cursor) string {
@@ -155,14 +162,16 @@ func (m *Model) half(t theme.Theme, r row, side Side, width int, cursor theme.Cu
 	if side == Old {
 		line, change = r.old, theme.Deleted
 	}
+	// The text of a row about both sides is on the old one, and also where the cursor is.
+	otherSide := side == New && cursor == theme.CursorNone
 	switch r.kind {
-	case rowNote:
-		if side == New {
+	case rowNote, rowGap, rowHidden:
+		if otherSide {
 			r.text = ""
 		}
 		return text(t, r.text, t.Quiet, gutter, width, cursor)
 	case rowHunk:
-		if side == New {
+		if otherSide {
 			r.text = ""
 		}
 		return text(t, r.text, t.Hunk, gutter, width, cursor)
@@ -172,7 +181,7 @@ func (m *Model) half(t theme.Theme, r row, side Side, width int, cursor theme.Cu
 			note = noEOL
 		}
 		return text(t, note, t.Quiet, gutter, width, cursor)
-	case rowLine, rowCardHead, rowCardText, rowCardEnd, rowInset:
+	case rowLine, rowWrap, rowCardHead, rowCardText, rowCardEnd, rowInset:
 	}
 	if line == nil {
 		return text(t, strings.Repeat("╌", max(0, width-gutter-2)), t.Quiet, gutter, width, cursor)
@@ -184,7 +193,7 @@ func (m *Model) half(t theme.Theme, r row, side Side, width int, cursor theme.Cu
 	if r.old == r.new {
 		change = theme.Unchanged
 	}
-	return code(t, line, number(n, m.numbers-1), change, width, cursor)
+	return m.code(t, line, number(n, m.numbers-1), change, r.part, width, cursor)
 }
 
 // text draws a row that is not code, below the text of the code.
@@ -192,8 +201,25 @@ func text(t theme.Theme, s string, base lipgloss.Style, gutter, width int, curso
 	return t.Row(cursor, base).Render(t.Meter.Fit(cursor.Sign()+strings.Repeat(" ", gutter)+s, width))
 }
 
-// code draws a line of code after its numbers and its sign.
-func code(t theme.Theme, line *reviewapi.Line, numbers string, change theme.Change, width int, cursor theme.Cursor) string {
+// room is the cells for the code of a side, after its numbers and its sign.
+func (m *Model) room(side Side) int {
+	const signs = 4 // of the cursor and of the change, with the spaces around the latter
+	switch {
+	case !m.split:
+		return m.width - 2*m.numbers - signs
+	case side == Old:
+		return m.LeftWidth() - (m.numbers - 1) - signs
+	}
+	return m.width - m.LeftWidth() - 1 - (m.numbers - 1) - signs
+}
+
+// sinceReview reports whether a line was added after the last review of the file.
+func (m *Model) sinceReview(line *reviewapi.Line) bool {
+	return line.Old == 0 && slices.ContainsFunc(m.diff.SinceAdded, func(r [2]int) bool { return r[0] <= line.New && line.New <= r[1] })
+}
+
+// code draws one row of a line of code after its numbers and its sign, which only the first row has.
+func (m *Model) code(t theme.Theme, line *reviewapi.Line, numbers string, change theme.Change, part, width int, cursor theme.Cursor) string {
 	sign := " "
 	switch change {
 	case theme.Added:
@@ -202,13 +228,20 @@ func code(t theme.Theme, line *reviewapi.Line, numbers string, change theme.Chan
 		sign = "-"
 	case theme.Unchanged:
 	}
-	left := cursor.Sign() + numbers + " " + sign + " "
+	since := " "
+	if m.sinceReview(line) {
+		since = "▎"
+	}
+	left := cursor.Sign() + numbers + since + sign + " "
+	if part > 0 {
+		left = strings.Repeat(" ", t.Meter.Width(left))
+	}
 	gutter := t.Gutter(cursor, change)
 	room := width - t.Meter.Width(left)
 	if room <= 0 {
 		return gutter.Render(t.Meter.Fit(left, width))
 	}
-	return gutter.Render(left) + t.Meter.Line(runs(t, line, change, cursor), 0, room, t.Line(cursor, change))
+	return gutter.Render(left) + t.Meter.Line(runs(t, line, change, cursor), m.left+part*room, room, t.Line(cursor, change))
 }
 
 // runs cuts a line where its syntax or its changed words begin and end.

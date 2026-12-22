@@ -97,7 +97,14 @@ func runTUI(ctx context.Context, file *os.File, url string) (tui.Outcome, error)
 	if err != nil {
 		return tui.Quit, err
 	}
-	return tui.Run(ctx, tui.Config{Client: client, Copy: copyText, Terminal: terminalOf(file)})
+	browse := func(ctx context.Context) error {
+		if err := openURL(ctx, url); err != nil {
+			// The URL holds the session token, which must not reach the screen.
+			return errors.New(strings.ReplaceAll(err.Error(), url, "the review"))
+		}
+		return nil
+	}
+	return tui.Run(ctx, tui.Config{Client: client, Copy: copyText, Browse: browse, Terminal: terminalOf(file)})
 }
 
 // copyText puts text on the clipboard.

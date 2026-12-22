@@ -7,6 +7,7 @@ import (
 	tea "charm.land/bubbletea/v2"
 
 	"github.com/jacoelho/rvw/internal/tui/diagramview"
+	"github.com/jacoelho/rvw/internal/tui/diffview"
 	"github.com/jacoelho/rvw/internal/tui/rows"
 )
 
@@ -16,6 +17,7 @@ type view uint8
 const (
 	viewFiles view = iota
 	viewDiagrams
+	viewInterface
 )
 
 // diagramsView is the state of the diagrams in the root.
@@ -28,7 +30,7 @@ type diagramsView struct {
 	focus   panel
 }
 
-// sidewaysStep is the cells that one key press scrolls a drawing sideways.
+// sidewaysStep is the cells that one key press scrolls sideways.
 const sidewaysStep = 8
 
 func (m *root) has() content {
@@ -39,13 +41,27 @@ func (m *root) has() content {
 	if len(m.session.Diagrams) > 1 {
 		has |= hasSeveralDiagrams
 	}
+	if len(m.session.Interface) > 0 || m.session.Derives {
+		has |= hasInterface
+	}
+	if has&(hasDiagrams|hasInterface) != 0 {
+		has |= hasViews
+	}
+	if m.sinceOffered {
+		has |= hasRound
+	}
+	if len(m.session.Moved) > 0 && !m.movedClosed {
+		has |= hasMoved
+	}
 	return has
 }
 
 // setDiagrams follows a new review.
 func (m *root) setDiagrams() {
 	if len(m.session.Diagrams) == 0 {
-		m.view = viewFiles
+		if m.view == viewDiagrams {
+			m.view = viewFiles
+		}
 		return
 	}
 	m.showDiagram(m.diagrams.shown)
@@ -68,15 +84,11 @@ func (m *root) actInDiagrams(a action) tea.Cmd {
 		m.showDiagram(m.diagrams.shown + 1)
 	case actPreviousDiagram:
 		m.showDiagram(m.diagrams.shown - 1)
-	case actLeft:
-		m.diagrams.drawing.Sideways(-sidewaysStep)
-	case actRight:
-		m.diagrams.drawing.Sideways(sidewaysStep)
 	case actOpenNode:
 		return m.openNode()
 	case actOpenNodeFile:
 		m.dialog = dialogNone
-		return m.openFile(m.diagrams.files[m.diagrams.at])
+		return m.openAt(m.diagrams.files[m.diagrams.at], diffview.Lines{})
 	default:
 	}
 	return nil
@@ -86,18 +98,12 @@ func (m *root) actInDiagrams(a action) tea.Cmd {
 func (m *root) openNode() tea.Cmd {
 	files := m.diagrams.nodes.Node().Files
 	if len(files) == 1 {
-		return m.openFile(files[0])
+		return m.openAt(files[0], diffview.Lines{})
 	}
 	m.diagrams.files, m.diagrams.at = slices.Clone(files), 0
 	m.tree.Sort(m.diagrams.files)
 	m.dialog = dialogNodeFiles
 	return nil
-}
-
-func (m *root) openFile(file int) tea.Cmd {
-	m.tree.Reveal(file)
-	m.view, m.focus = viewFiles, panelDiff
-	return m.follow()
 }
 
 func (m *root) nodesPanel(width int) string {

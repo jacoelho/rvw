@@ -11,6 +11,9 @@ import (
 	"github.com/jacoelho/rvw/internal/reviewclient"
 	"github.com/jacoelho/rvw/internal/tui/diffview"
 	"github.com/jacoelho/rvw/internal/tui/filetree"
+	"github.com/jacoelho/rvw/internal/tui/ifaceview"
+	"github.com/jacoelho/rvw/internal/tui/lineedit"
+	"github.com/jacoelho/rvw/internal/tui/palette"
 	"github.com/jacoelho/rvw/internal/tui/rows"
 	"github.com/jacoelho/rvw/internal/tui/theme"
 )
@@ -33,8 +36,13 @@ const (
 	dialogDeleteAll
 	dialogDiscard
 	dialogNodeFiles
+	dialogSearch
+	dialogSymbols
+	dialogMoved
 	dialogEnded // the review is over, and the human has yet to read how
 )
+
+const loadingText = "Loading…"
 
 // none is the file index of no file.
 const none = -1
@@ -54,21 +62,43 @@ type root struct { //nolint:govet // fieldalignment: grouped by what the fields 
 	order       reviewapi.Order
 	facts       filetree.Facts
 	viewed      int
-	arrangement uint64 // the counter of the rows shown
-	draft       uint64 // the counter of the draft shown, 0 when that is the session's
-	draftAsked  bool   // a request for the draft is queued or running
+	arrangement uint64                     // the counter of the rows shown, 0 to load them again
+	all         []reviewapi.ArrangementRow // the last rows without a filter
+	draft       uint64                     // the counter of the draft shown, 0 when that is the session's
+	draftAsked  bool                       // a request for the draft is queued or running
 	writes      writer
 	countsNext  int
+	countsDone  bool
 	loaded      bool
-	reloading   bool // a review or arrangement request is running
+	reloading   bool // a review request is running
 
-	cancelFile context.CancelFunc
-	request    int // number of the last file request
-	wanted     int // file of the last request
-	shown      int // file in the diff view, or none
-	notice     string
-	waiting    bool // the last request is running
-	seek       int  // the way to go to a comment when the file has loaded, or 0
+	fileRead    read
+	contextRead read
+	rowsRead    read
+	searchRead  read
+	pageRead    read
+	quoteRead   read
+	wanted      int                // file of the last request
+	shown       int                // file in the diff view, or none
+	file        reviewapi.FileDiff // of shown
+	placeholder string             // in the place of the file while there is none
+	seek        seek
+
+	filter    string          // what the list is filtered by
+	filtering *lineedit.Model // nil when the filter does not have the keys
+	unmatched string          // the filter that matches no file
+	search    *palette.Model  // of dialogSearch
+	symbols   symbolsAt
+
+	outdated       bool                // the change moved on after this snapshot
+	round          string              // what happened since the last review, empty without one
+	scope          reviewapi.FileScope // what the human wants to see of files that changed since then
+	sinceOffered   bool
+	whitespace     []int // the files with only whitespace changes
+	whitespaceDone bool
+	movedClosed    bool // the notice with that name is closed
+	renamesClosed  bool
+	roundClosed    bool
 
 	tree     filetree.Model
 	diff     diffview.Model
@@ -84,17 +114,28 @@ type root struct { //nolint:govet // fieldalignment: grouped by what the fields 
 	view     view
 	diagrams diagramsView
 
+	changes      ifaceview.Model
+	changesFocus panel
+	derivation   reviewapi.DerivationState // that of the page shown
+	pageOf       ifaceview.Query           // the last request, if pageAsked
+	pageAsked    bool
+	pageFailed   bool
+	quoteOf      ifaceview.QuoteOf // the last request, if quoteAsked
+	quoteAsked   bool
+
 	finish      *finishing          // nil when the Finish screen is closed
 	deletingAll []reviewapi.Comment // what dialogDeleteAll asks about
 	lastWords   lastWords           // what dialogEnded shows
 	// copyText puts a text on the clipboard.
 	copyText func(ctx context.Context, text string) error
+	// browse shows the review in the browser.
+	browse func(ctx context.Context) error
 }
 
 func newRoot(reads context.Context, client *reviewclient.Client) *root {
 	return &root{
 		reads: reads, client: client, theme: new(screen).theme(), order: reviewapi.OrderAgent,
-		cancelFile: func() {}, wanted: none, shown: none, reloading: true, writes: writer{ctx: reads},
+		wanted: none, shown: none, reloading: true, writes: writer{ctx: reads}, scope: reviewapi.ScopeSince,
 	}
 }
 
@@ -103,7 +144,7 @@ func (m *root) Init() tea.Cmd { return tea.Batch(tea.RequestBackgroundColor, m.h
 func (m *root) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	cmd := m.update(msg)
 	m.resize()
-	return m, cmd
+	return m, tea.Batch(cmd, m.loadChanges())
 }
 
 func (m *root) update(msg tea.Msg) tea.Cmd {
@@ -117,7 +158,7 @@ func (m *root) update(msg tea.Msg) tea.Cmd {
 	case tea.KeyPressMsg:
 		return m.press(msg)
 	case tea.PasteMsg:
-		m.write(msg)
+		return m.write(msg)
 	case tea.MouseMsg:
 		return m.mouse(msg)
 	case written:
@@ -141,18 +182,35 @@ func (m *root) update(msg tea.Msg) tea.Cmd {
 	case reviewLoaded:
 		return m.showReview(msg)
 	case arrangementLoaded:
-		m.reloading = false
-		if msg.err != nil {
-			return m.readFailed(msg.err)
-		}
-		if msg.generation == m.generation.ID() {
-			return m.arrange(msg.arrangement)
-		}
+		return m.rowsLoaded(msg)
 	case fileLoaded:
 		return m.showFile(msg)
 	case loadingShown:
-		if m.waiting && msg.request == m.request {
-			m.shown, m.notice = none, "Loading…"
+		if m.fileRead.waiting && msg.request == m.fileRead.number {
+			m.shown, m.placeholder = none, loadingText
+		}
+	case contextLoaded:
+		return m.contextLoaded(msg)
+	case filesFound:
+		return m.filesFound(msg)
+	case matchesFound:
+		return m.matchesFound(msg)
+	case pageLoaded:
+		return m.pageLoaded(msg)
+	case quoteLoaded:
+		return m.quoteLoaded(msg)
+	case viewedSaved:
+		return m.viewedSaved(msg)
+	case whitespaceSaved:
+		return m.whitespaceSaved(msg)
+	case refreshed:
+		return m.refreshed(msg)
+	case earlierCopied:
+		return m.earlierCopied(msg)
+	case browsed:
+		m.flash = "Opened the review in the browser."
+		if msg.err != nil {
+			m.flash = "The browser did not open: " + msg.err.Error()
 		}
 	case statusDue:
 		return m.loadStatus()
@@ -175,13 +233,13 @@ func (m *root) press(msg tea.KeyPressMsg) tea.Cmd {
 		m.finish.note = ""
 	}
 	if a == actNone {
-		m.write(msg)
+		return m.write(msg)
 	}
 	return m.act(a)
 }
 
-// write edits the text of the editor or of the summary, when that has the keys.
-func (m *root) write(msg tea.Msg) {
+// write edits the text that has the keys, if one has.
+func (m *root) write(msg tea.Msg) tea.Cmd {
 	switch m.mode() {
 	case modeEditor:
 		if !m.editor.saving {
@@ -191,8 +249,17 @@ func (m *root) write(msg tea.Msg) {
 		if !m.finish.busy {
 			m.finish.summary.Update(msg)
 		}
+	case modeFilter:
+		if m.filtering.Update(msg) {
+			return m.setFilter(m.filtering.Text())
+		}
+	case modeSearch:
+		if m.search.Update(msg) {
+			return m.find()
+		}
 	default:
 	}
+	return nil
 }
 
 // end stops the program because the review is gone, unless the human has yet to learn whether the agent
@@ -232,13 +299,22 @@ func (m *root) showReview(msg reviewLoaded) tea.Cmd {
 	m.loaded = true
 	m.session = msg.session
 	m.generation = m.client.At(msg.session.Generation)
-	m.countsNext, m.wanted, m.draft = 0, none, 0
-	m.shown, m.notice = none, "Loading…"
+	m.countsNext, m.countsDone, m.wanted, m.draft = 0, false, none, 0
+	m.shown, m.placeholder = none, loadingText
+	m.outdated, m.movedClosed, m.scope = false, false, reviewapi.ScopeSince
+	m.whitespace, m.whitespaceDone = nil, false
+	for _, r := range []*read{&m.fileRead, &m.contextRead, &m.rowsRead, &m.searchRead, &m.pageRead, &m.quoteRead} {
+		r.stop()
+	}
+	m.changes.Reset(msg.session.Interface)
+	m.derivation, m.pageAsked, m.pageFailed, m.quoteAsked = "", false, false, false
 	m.facts = filetree.Facts{Files: msg.session.Files, Counts: make(map[int]reviewapi.FileCount)}
 	m.setViewed(msg.session.Viewed)
 	m.setComments(msg.session.Comments)
 	m.setSummary(msg.session.Summary)
-	m.tree.SetRows(msg.arrangement.Rows)
+	m.setRounds()
+	m.all = msg.arrangement.Rows
+	m.tree.SetRows(m.all)
 	for i, f := range msg.session.Files {
 		if was != "" && shownPath(f) == was {
 			m.tree.Select(i)
@@ -247,13 +323,36 @@ func (m *root) showReview(msg reviewLoaded) tea.Cmd {
 	}
 	m.arrangement = msg.arrangement.Version
 	m.setDiagrams()
+	if m.view == viewInterface && m.has()&hasInterface == 0 {
+		m.view = viewFiles
+	}
+	next := []tea.Cmd{m.keepDialog()}
+	if m.filter != "" {
+		next = append(next, m.loadRows())
+	}
 	if first {
 		if m.has()&hasDiagrams != 0 { // REQ-NAV-014
 			m.view = viewDiagrams
 		}
-		return tea.Batch(m.loadStatus(), m.follow())
+		next = append(next, m.loadStatus())
 	}
-	return m.follow()
+	return tea.Batch(append(next, m.follow())...)
+}
+
+// keepDialog closes the windows about the files of the snapshot before, except the search, which starts again
+// with its text.
+func (m *root) keepDialog() tea.Cmd {
+	switch m.dialog {
+	case dialogSearch:
+		text := m.search.Text()
+		m.search = palette.New(m.session.Files, m.shown, m.session.Search)
+		m.search.Update(tea.PasteMsg{Content: text})
+		return m.find()
+	case dialogNodeFiles, dialogSymbols, dialogMoved:
+		m.dialog = dialogNone
+	default:
+	}
+	return nil
 }
 
 func shownPath(f reviewapi.File) string {
@@ -261,12 +360,6 @@ func shownPath(f reviewapi.File) string {
 		return f.NewPath
 	}
 	return f.OldPath
-}
-
-func (m *root) arrange(a reviewapi.Arrangement) tea.Cmd {
-	m.arrangement = a.Version
-	m.tree.SetRows(a.Rows)
-	return m.follow()
 }
 
 // follow loads the file at the list's cursor when it is not the one wanted already.
@@ -279,19 +372,21 @@ func (m *root) follow() tea.Cmd {
 }
 
 func (m *root) showFile(msg fileLoaded) tea.Cmd {
-	if msg.request != m.request {
+	if !m.fileRead.ends(msg.request) {
 		return nil
 	}
-	m.waiting, m.dragging = false, false
+	m.dragging = false
 	if msg.err != nil {
-		m.shown, m.notice = none, "This file could not be loaded: "+msg.err.Error()
+		m.shown, m.placeholder = none, "This file could not be loaded: "+msg.err.Error()
 		return m.readFailed(msg.err)
 	}
-	m.shown = m.wanted
+	m.shown, m.file = m.wanted, msg.diff
+	if m.dialog == dialogSymbols && m.file.Symbols == nil {
+		m.dialog = dialogNone
+	}
 	m.diff.Show(m.session.Files[m.shown], msg.diff)
 	m.showComments()
-	m.enterComments()
-	return nil
+	return m.arrive()
 }
 
 func (m *root) applyStatus(msg statusLoaded) tea.Cmd {
@@ -309,13 +404,25 @@ func (m *root) applyStatus(msg statusLoaded) tea.Cmd {
 	for _, c := range s.Counts {
 		m.facts.Counts[c.I] = c
 	}
-	m.countsNext = s.Next
-	if !s.CountsDone || !s.GeneratedDone {
+	m.countsNext, m.countsDone = s.Next, s.CountsDone
+	m.outdated = m.outdated || s.Changed
+	if s.WhitespaceDone && !m.whitespaceDone {
+		m.whitespace, m.whitespaceDone = s.Whitespace, true
+		m.setRounds()
+	}
+	running := reviewapi.DerivationRunning
+	if m.pageFailed || m.derivation == running && s.Derivation != running {
+		m.pageAsked = false
+	}
+	switch {
+	case !s.CountsDone || !s.GeneratedDone:
 		wait = min(wait, pendingInterval)
+	case s.Derivation == running:
+		wait = min(wait, derivingInterval)
 	}
 	next := []tea.Cmd{m.statusAfter(wait)}
-	if s.Arrangement > m.arrangement {
-		next = append(next, m.reload(m.loadArrangement))
+	if s.Arrangement > m.arrangement && !m.rowsRead.waiting && !m.reloading {
+		next = append(next, m.loadRows())
 	}
 	if s.Draft != m.draft && !m.draftAsked {
 		next = append(next, m.readDraft())
@@ -351,6 +458,12 @@ func (m *root) mode() mode {
 		return modeDiscardQuestion
 	case dialogNodeFiles:
 		return modeNodeFiles
+	case dialogSearch:
+		return modeSearch
+	case dialogSymbols:
+		return modeSymbols
+	case dialogMoved:
+		return modeMoved
 	case dialogEnded:
 		if m.lastWords.review != "" {
 			return modeNotDelivered
@@ -367,6 +480,15 @@ func (m *root) panelMode() mode {
 	}
 	if m.finish != nil {
 		return m.finishMode()
+	}
+	if m.filtering != nil {
+		return modeFilter
+	}
+	if m.view == viewInterface {
+		if m.changesFocus == panelDiff {
+			return modeDetails
+		}
+		return modeChanges
 	}
 	if m.view == viewDiagrams {
 		switch {
@@ -388,6 +510,8 @@ func (m *root) panelMode() mode {
 
 func (m *root) diffMode() mode {
 	_, onCard := m.diff.Comment()
+	_, onEarlier := m.diff.Earlier()
+	onGap := m.diff.CanUnfold()
 	switch old := m.diff.Split() && m.diff.Side() == diffview.Old; {
 	case m.diff.Selecting():
 		return modeSelecting
@@ -395,6 +519,14 @@ func (m *root) diffMode() mode {
 		return modeOldCard
 	case onCard:
 		return modeCard
+	case onEarlier && old:
+		return modeOldEarlier
+	case onEarlier:
+		return modeEarlier
+	case onGap && old:
+		return modeOldGap
+	case onGap:
+		return modeGap
 	case old:
 		return modeOldSide
 	case m.diff.Split():
@@ -429,12 +561,10 @@ func (m *root) act(a action) tea.Cmd {
 		m.diff.SetSide(diffview.New)
 	case actSplit:
 		m.diff.ToggleSplit()
-	case actKeys:
-		m.dialog, m.keysTop = dialogKeys, 0
 	case actAskQuit:
 		m.dialog = dialogQuit
 	case actClose:
-		m.dialog = dialogNone
+		m.closeDialog()
 	case actQuit:
 		return tea.Quit
 	case actNextComment:
@@ -463,12 +593,80 @@ func (m *root) act(a action) tea.Cmd {
 	case actDropText:
 		m.dialog = dialogNone
 		m.closeEditor()
-	case actShowFiles, actShowDiagrams, actNextDiagram, actPreviousDiagram, actLeft, actRight, actOpenNode, actOpenNodeFile:
+	case actLeft, actRight:
+		m.sideways(a)
+	case actShowFiles, actShowDiagrams, actNextDiagram, actPreviousDiagram, actOpenNode, actOpenNodeFile:
 		return m.actInDiagrams(a)
-	default:
+	case actShowInterface, actNextChanges, actNextBreaking, actPreviousBreaking, actOpenChange, actOpenPart:
+		return m.actInInterface(a)
+	case actFinish, actCloseFinish, actSend, actNextControl, actPressButton, actAgentOnly, actCommentReview, actAskDeleteAll,
+		actDeleteAll, actDiscard, actCopyLast:
 		return m.actInFinish(a)
+	default:
+		return m.actOnReview(a)
 	}
 	return nil
+}
+
+// actOnReview does what is about the files, wherever the focus is.
+func (m *root) actOnReview(a action) tea.Cmd {
+	switch a {
+	case actKeys:
+		m.dialog, m.keysTop = dialogKeys, 0
+	case actShowMoved:
+		m.dialog, m.keysTop = dialogMoved, 0
+	case actBack:
+		return m.back()
+	case actViewed:
+		return m.toggleViewed()
+	case actRefresh:
+		return m.refresh()
+	case actWhitespace:
+		return m.toggleWhitespace()
+	case actOrder:
+		m.order = map[reviewapi.Order]reviewapi.Order{reviewapi.OrderAgent: reviewapi.OrderTree, reviewapi.OrderTree: reviewapi.OrderAgent}[m.order]
+		return m.loadRows()
+	case actBrowser:
+		return m.openBrowser()
+	case actScope:
+		return m.toggleScope()
+	case actWrap:
+		m.diff.ToggleWrap()
+	case actUnfold:
+		return m.unfold()
+	case actCopyEarlier:
+		return m.copyEarlier()
+	case actFilter:
+		m.openFilter()
+	case actKeepFilter:
+		m.filtering = nil
+	case actClearFilter:
+		return m.clearFilter()
+	case actSearch:
+		return m.openSearch()
+	case actOpenFound:
+		return m.chooseFound()
+	case actSymbols:
+		m.openSymbols()
+	case actOpenSymbol:
+		return m.openSymbol()
+	case actOtherSide:
+		m.symbols.old = !m.symbols.old
+	default:
+	}
+	return nil
+}
+
+func (m *root) sideways(a action) {
+	step := sidewaysStep
+	if a == actLeft {
+		step = -step
+	}
+	if m.view == viewDiagrams {
+		m.diagrams.drawing.Sideways(step)
+	} else {
+		m.diff.Sideways(step)
+	}
 }
 
 func (m *root) nextFile(step int) tea.Cmd {
@@ -479,8 +677,12 @@ func (m *root) nextFile(step int) tea.Cmd {
 
 // focused returns the panel of the shown view that has the keys.
 func (m *root) focused() panel {
-	if m.view == viewDiagrams {
+	switch m.view {
+	case viewDiagrams:
 		return m.diagrams.focus
+	case viewInterface:
+		return m.changesFocus
+	case viewFiles:
 	}
 	return m.focus
 }
@@ -490,6 +692,8 @@ func (m *root) nextPanel() {
 	switch {
 	case m.view == viewDiagrams:
 		m.diagrams.focus = panelDiff - m.diagrams.focus
+	case m.view == viewInterface:
+		m.changesFocus = panelDiff - m.changesFocus
 	case m.focus == panelList:
 		m.focus = panelDiff
 		m.diff.SetSide(diffview.New)
@@ -505,8 +709,12 @@ func (m *root) nextPanel() {
 
 func (m *root) move(n int) tea.Cmd {
 	switch {
-	case m.dialog == dialogKeys:
+	case m.dialog == dialogKeys, m.dialog == dialogMoved:
 		m.keysTop += n
+	case m.dialog == dialogSearch:
+		m.search.Move(n)
+	case m.dialog == dialogSymbols:
+		m.symbols.row = rows.Clamp(m.symbols.row+n, len(m.file.Symbols.Entries))
 	case m.dialog == dialogNodeFiles:
 		m.diagrams.at = rows.Clamp(m.diagrams.at+n, len(m.diagrams.files))
 	case m.finish != nil:
@@ -515,6 +723,10 @@ func (m *root) move(n int) tea.Cmd {
 		m.diagrams.drawing.Move(n)
 	case m.view == viewDiagrams:
 		m.diagrams.nodes.Move(n)
+	case m.view == viewInterface && m.changesFocus == panelDiff:
+		m.changes.Details().Move(n)
+	case m.view == viewInterface:
+		m.changes.Move(n)
 	case m.focus == panelDiff && m.diff.Selecting():
 		m.diff.Extend(n)
 	case m.focus == panelDiff:
@@ -534,6 +746,10 @@ type region interface {
 }
 
 func (m *root) jump(a action) tea.Cmd {
+	if m.dialog != dialogNone {
+		const all = 1 << 20
+		return m.move(map[action]int{actPageUp: -m.dialogHeight(), actPageDown: m.dialogHeight(), actHome: -all, actEnd: all}[a])
+	}
 	var r region = &m.tree
 	switch {
 	case m.finish != nil:
@@ -542,6 +758,10 @@ func (m *root) jump(a action) tea.Cmd {
 		r = &m.diagrams.drawing
 	case m.view == viewDiagrams:
 		r = &m.diagrams.nodes
+	case m.view == viewInterface && m.changesFocus == panelDiff:
+		r = m.changes.Details()
+	case m.view == viewInterface:
+		r = &m.changes
 	case m.focus == panelDiff:
 		r = &m.diff
 	}
