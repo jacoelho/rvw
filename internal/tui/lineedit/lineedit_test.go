@@ -34,6 +34,7 @@ func TestFieldShowsTheTextAroundItsCursor(t *testing.T) {
 		{"long, at its end", "abcdefghijkl", 0, "fghijkl ", 7},
 		{"long, at its start", "abcdefghijkl", 12, "abcdefg…", 0},
 		{"wide characters", "世界世界世界", 0, "界世界  ", 6},
+		{"accents", strings.Repeat("e\xcc\x81", 9), 1, strings.Repeat("e\xcc\x81", 8), 7},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

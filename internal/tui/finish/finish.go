@@ -87,12 +87,6 @@ func (m *Model) Next() {
 	m.scroll()
 }
 
-// FocusComments moves the focus to the comments.
-func (m *Model) FocusComments() {
-	m.focus = Comments
-	m.scroll()
-}
-
 // SetComments replaces the comments. The cursor stays on its comment, or on its row when that is gone.
 // Model keeps comments, so the caller must not change them.
 func (m *Model) SetComments(comments []reviewapi.Comment) {

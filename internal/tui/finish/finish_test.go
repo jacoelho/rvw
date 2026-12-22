@@ -79,7 +79,7 @@ func TestCommentAtTheCursorIsShown(t *testing.T) {
 	for _, height := range []int{7, 15, 16, 20} {
 		var m finish.Model
 		m.SetComments(list())
-		m.FocusComments()
+		m.Next()
 		m.Resize(36, height)
 		for range list() {
 			c, _ := m.Comment()

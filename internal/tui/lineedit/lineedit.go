@@ -2,56 +2,49 @@
 package lineedit
 
 import (
-	"charm.land/bubbles/v2/key"
-	"charm.land/bubbles/v2/textinput"
+	"strings"
+
 	tea "charm.land/bubbletea/v2"
 
 	"github.com/jacoelho/rvw/internal/tui/cells"
+	"github.com/jacoelho/rvw/internal/tui/textedit"
 	"github.com/jacoelho/rvw/internal/tui/theme"
 )
 
-// maxChars bounds a paste.
-const maxChars = 1024
+// maxBytes bounds a paste.
+const maxBytes = 1 << 12
 
 // Model is the field.
-type Model struct{ input textinput.Model }
+type Model struct{ text *textedit.Text }
 
 // New returns an empty field.
-func New() *Model {
-	in := textinput.New()
-	in.CharLimit = maxChars
-	in.SetVirtualCursor(false)
-	keys := &in.KeyMap
-	for _, b := range []*key.Binding{
-		&keys.Paste, &keys.DeleteAfterCursor, // the terminal pastes, and ctrl+k is not the field's
-		&keys.AcceptSuggestion, &keys.NextSuggestion, &keys.PrevSuggestion,
-	} {
-		b.SetEnabled(false)
-	}
-	in.Focus()
-	return &Model{in}
-}
+func New() *Model { return &Model{textedit.New("", maxBytes)} }
 
-// Update edits the text with a key or a paste. It reports whether the text is another one now.
+// Update edits the text with a key or a paste, whose line ends become spaces. It reports whether the text is
+// another one now.
 func (m *Model) Update(msg tea.Msg) bool {
-	was := m.input.Value()
-	m.input, _ = m.input.Update(msg)
-	return m.input.Value() != was
+	if paste, ok := msg.(tea.PasteMsg); ok {
+		msg = tea.PasteMsg{Content: strings.NewReplacer("\r\n", " ", "\n", " ", "\r", " ", "\t", " ").Replace(paste.Content)}
+	}
+	was := m.Text()
+	m.text.Update(msg)
+	return m.Text() != was
 }
 
 // Text returns the text.
-func (m *Model) Text() string { return m.input.Value() }
+func (m *Model) Text() string { return m.text.String() }
 
 // window returns the part of the text that is drawn, and the cell of the cursor in it. The cursor may be in
 // the cell after the text.
 func (m *Model) window(meter cells.Meter, width int) (text string, cursor int) {
-	all := []rune(m.input.Value())
-	at := min(m.input.Position(), len(all))
-	from := 0
-	for from < at && meter.Width(string(all[from:at])) >= width {
-		from++
+	from, at := 0, m.text.At()
+	cursor = meter.Width(m.Text()[:at])
+	for from < at && cursor >= width {
+		first := cells.Character(m.Text()[from:])
+		from += len(first)
+		cursor -= meter.Width(first)
 	}
-	return string(all[from:]), meter.Width(string(all[from:at]))
+	return m.Text()[from:], cursor
 }
 
 // Cursor returns the cell where the next character goes, in a field of width cells.
@@ -62,7 +55,7 @@ func (m *Model) Cursor(meter cells.Meter, width int) int {
 
 // View draws the field in width cells, or hint while it is empty.
 func (m *Model) View(t theme.Theme, width int, hint string) string {
-	if m.input.Value() == "" {
+	if m.Text() == "" {
 		return t.Quiet.Render(t.Meter.Fit(hint, width))
 	}
 	text, _ := m.window(t.Meter, width)

@@ -67,48 +67,87 @@ func (m Meter) CutStart(text string, width int) string {
 	return ellipsis + text
 }
 
-// Wrap breaks text into lines of at most width cells, after spaces where it can. Every line of text starts a
-// new one and keeps its indentation; tabs become spaces.
-func (m Meter) Wrap(text string, width int) []string {
-	width = max(2, width) // the widest character
-	var out []string
-	for line := range strings.SplitSeq(text, "\n") {
-		line = visible.Text(expandTabs(strings.TrimSuffix(line, "\r")))
-		for {
-			n := m.breakAt(line, width)
-			if n == len(line) {
-				break
-			}
-			out = append(out, strings.TrimRight(line[:n], " "))
-			line = line[n:]
-		}
-		out = append(out, line)
+// Character returns the first character of text as a reader sees it, such as an emoji sequence or a letter with
+// its accents.
+func Character(text string) string {
+	if len(text) == 1 || len(text) > 1 && text[0] < utf8.RuneSelf && text[1] < utf8.RuneSelf && text[0] != '\r' {
+		return text[:1]
 	}
-	return out
+	c, _ := ansi.FirstGraphemeCluster(text, ansi.GraphemeWidth)
+	return c
 }
 
-// breakAt returns the bytes of line that go on a line of width cells.
-func (m Meter) breakAt(line string, width int) int {
-	cell, space, word := 0, 0, false
-	for at := 0; at < len(line); {
-		cluster, w := ansi.FirstGraphemeCluster(line[at:], m.method)
-		if cluster == " " && word {
-			space = at + 1
+// Span is the bytes From..To of a text.
+type Span struct{ From, To int }
+
+// Break returns the lines of at most width cells that text makes, broken after spaces where it can. Every
+// line of text starts a new one, and its line end is in none. A space at the end of a line may stand past
+// width.
+func (m Meter) Break(text string, width int) []Span {
+	width = max(2, width) // the widest character
+	var out []Span
+	for from := 0; ; {
+		end := len(text)
+		if i := strings.IndexByte(text[from:], '\n'); i >= 0 {
+			end = from + i
 		}
-		if cell+w > width {
+		line := end
+		if end < len(text) && end > from && text[end-1] == '\r' {
+			line--
+		}
+		for {
+			to := m.breakAt(text, Span{from, line}, width)
+			out = append(out, Span{from, to})
+			if from = to; from == line {
+				break
+			}
+		}
+		if end == len(text) {
+			return out
+		}
+		from = end + 1
+	}
+}
+
+// breakAt returns where the first line of width cells of a span ends.
+func (m Meter) breakAt(text string, s Span, width int) int {
+	cell, space, word := 0, 0, false
+	for at := s.From; at < s.To; {
+		c := Character(text[at:s.To])
+		next, blank := at+len(c), c == " " || c == "\t"
+		if blank && word {
+			space = next
+		}
+		cell += m.method.StringWidth(m.Piece(text, Span{at, next}))
+		if cell > width && at > s.From {
 			if space > 0 {
 				return space
 			}
 			return at
 		}
-		word = word || cluster != " "
-		at, cell = at+len(cluster), cell+w
+		word = word || !blank
+		at = next
 	}
-	return len(line)
+	return s.To
 }
 
-func expandTabs(line string) string {
-	return strings.ReplaceAll(line, "\t", strings.Repeat(" ", TabWidth))
+// Piece returns a line that Break made as it is drawn: hidden characters are marked, and tabs are spaces.
+func (m Meter) Piece(text string, s Span) string {
+	return strings.ReplaceAll(visible.Slice(text, s.From, s.To), "\t", strings.Repeat(" ", TabWidth))
+}
+
+// Wrap returns the lines that Break makes of text as they are drawn.
+func (m Meter) Wrap(text string, width int) []string {
+	text = strings.TrimSuffix(text, "\r")
+	spans := m.Break(text, width)
+	out := make([]string, len(spans))
+	for i, s := range spans {
+		out[i] = m.Piece(text, s)
+		if i+1 < len(spans) && spans[i+1].From == s.To {
+			out[i] = strings.TrimRight(out[i], " ")
+		}
+	}
+	return out
 }
 
 // oneLine marks hidden characters and turns tabs and line ends, which a path may contain, into spaces.
