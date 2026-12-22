@@ -55,6 +55,7 @@ func requestPage(r *http.Request) pageID { return pageID(r.Header.Get(reviewapi.
 // nothing.
 type presence struct {
 	held    map[pageID]int // held connections of each page that has one
+	first   chan struct{}  // closed at the first held connection
 	timer   *time.Timer
 	gone    chan struct{} // capacity 1
 	closed  []pageID      // oldest first, at most closedPagesKept
@@ -65,7 +66,7 @@ type presence struct {
 }
 
 func newPresence(grace time.Duration) *presence {
-	return &presence{grace: grace, gone: make(chan struct{}, 1), held: make(map[pageID]int)}
+	return &presence{grace: grace, gone: make(chan struct{}, 1), held: make(map[pageID]int), first: make(chan struct{})}
 }
 
 // close records page's close notice: gone receives after the grace unless another page is seen,
@@ -112,6 +113,11 @@ func (p *presence) hold(page pageID) (release func()) {
 	defer p.mu.Unlock()
 	p.closed = slices.DeleteFunc(p.closed, func(id pageID) bool { return id == page })
 	p.held[page]++
+	select {
+	case <-p.first:
+	default:
+		close(p.first)
+	}
 	p.disarm()
 	return func() {
 		p.mu.Lock()

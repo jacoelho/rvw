@@ -66,6 +66,25 @@ func TestHeldConnectionKeepsSessionAfterAnotherPageCloses(t *testing.T) {
 	}
 }
 
+func TestHeldReportsTheFirstHeldConnection(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t, smallRepo(t), fixtureOptions{closeGrace: longGrace})
+	f.serveRun()
+	f.postPageClosed()
+	select {
+	case <-f.srv.Held():
+		t.Fatal("Held is closed before a client held a connection")
+	default:
+	}
+	closeConn(t, f.hold("pane"))
+	select {
+	case <-f.srv.Held():
+	default:
+		t.Error("Held is open after a client held a connection")
+	}
+	f.hold("terminal")
+}
+
 func TestReconnectKeepsSession(t *testing.T) {
 	t.Parallel()
 	f := newFixture(t, smallRepo(t), fixtureOptions{closeGrace: longGrace})

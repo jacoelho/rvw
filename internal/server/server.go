@@ -222,6 +222,9 @@ func (s *Server) Run(ctx context.Context, ln net.Listener) (Outcome, error) {
 	return outcome, runErr
 }
 
+// Held is closed once a client has held a presence connection, as the terminal UI does while it runs.
+func (s *Server) Held() <-chan struct{} { return s.presence.first }
+
 // Abandon ends the session now, giving up on any delivery in progress, and returns the session's
 // outcome: Finished, DeliveryFailed, Cancelled, PageClosed when Run ended the session because the
 // page closed, or Interrupted. It is safe to call concurrently with Run and handlers, is

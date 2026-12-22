@@ -1,7 +1,7 @@
 # rvw
 
 `rvw` is the human checkpoint in an agent loop. An agent runs one blocking command. You review the
-change in your browser and finish the review. `rvw` then prints your review on stdout for the
+change in a terminal or in your browser and finish the review. `rvw` then prints your review on stdout for the
 agent and exits.
 
 macOS only. Requires `git` 2.50 or newer on `PATH`.
@@ -46,8 +46,12 @@ Options:
 
 `rvw` listens on a random port of `127.0.0.1` and prints the review URL on stderr. When you type the
 command in a terminal, the review opens there, and the result is printed when it closes; you can redirect it with
-`rvw last > review.md`. When an agent runs it, or with `--web`, `rvw` opens the URL in your default browser. If the browser doesn't open, copy the URL from stderr into your browser
-while `rvw` is running. Keep the URL private.
+`rvw last > review.md`. When an agent runs it inside Rex or herdr, the review opens in a new pane beside the agent.
+Otherwise, with `--web`, or when the pane does not open within 10 seconds, `rvw` opens the URL in your default browser.
+If the browser doesn't open, copy the URL from stderr into your browser while `rvw` is running. Keep the URL private.
+
+While a review is running, `rvw attach` in its worktree opens it in your terminal; `rvw attach <id>` opens one of
+several. Closing a terminal or a page keeps the review running while another one shows it.
 
 ### In the browser
 

@@ -177,3 +177,13 @@ Case: the human types `rvw last`, then quits with `q` and `y`.
 
 Assumed: They appear after the TUI has closed.
 Case: `kill` ends rvw, which says that the draft is kept.
+
+## TUL-36 Attaching to an ID that does not run
+
+Assumed: `rvw attach` exits 1 naming the ID.
+Case: the human runs `rvw attach ABCD` after that review ended.
+
+## TUL-37 herdr pane whose command cannot be started
+
+Assumed: rvw closes the pane and opens the browser.
+Case: `herdr pane split` succeeds and `herdr pane run` fails.

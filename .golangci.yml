@@ -135,6 +135,7 @@ linters:
             - $gostd
             - github.com/jacoelho/rvw/internal/iface$
             - github.com/jacoelho/rvw/internal/language/go/interfaces$
+            - github.com/jacoelho/rvw/internal/pane$
             - github.com/jacoelho/rvw/internal/review$
             - github.com/jacoelho/rvw/internal/reviewclient$
             - github.com/jacoelho/rvw/internal/round$
@@ -194,6 +195,14 @@ linters:
           list-mode: strict
           files:
             - "**/internal/visible/*.go"
+            - "!**/*_test.go"
+          allow:
+            - $gostd
+
+        pane-production:
+          list-mode: strict
+          files:
+            - "**/internal/pane/*.go"
             - "!**/*_test.go"
           allow:
             - $gostd

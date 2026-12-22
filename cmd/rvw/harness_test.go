@@ -122,7 +122,8 @@ func (w *world) env(extra ...string) []string {
 	for _, kv := range os.Environ() {
 		k, _, _ := strings.Cut(kv, "=")
 		if strings.HasPrefix(k, "GIT_") || strings.HasPrefix(k, "RVW_TEST_") ||
-			k == "HOME" || k == "PATH" || k == "XDG_CONFIG_HOME" {
+			k == "HOME" || k == "PATH" || k == "XDG_CONFIG_HOME" ||
+			k == "REX_BLOCK" || k == "HERDR_ENV" || k == "HERDR_PANE_ID" {
 			continue
 		}
 		env = append(env, kv)

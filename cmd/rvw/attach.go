@@ -11,6 +11,7 @@ import (
 	"os"
 	"os/exec"
 	"runtime/debug"
+	"slices"
 	"strings"
 	"time"
 
@@ -20,9 +21,9 @@ import (
 	"github.com/jacoelho/rvw/internal/tui"
 )
 
-// attach shows a running review of the current worktree in this terminal.
-func attach(ctx context.Context, msg *slog.Logger) int {
-	running, err := findRunning(ctx, msg)
+// attach shows a running review of the current worktree in this terminal: the one with the ID, or any for an empty id.
+func attach(ctx context.Context, msg *slog.Logger, id string) int {
+	running, err := findRunning(ctx, msg, id)
 	if err == nil {
 		err = show(ctx, running)
 	}
@@ -33,7 +34,7 @@ func attach(ctx context.Context, msg *slog.Logger) int {
 }
 
 // findRunning returns at least one review.
-func findRunning(ctx context.Context, msg *slog.Logger) ([]review.Running, error) {
+func findRunning(ctx context.Context, msg *slog.Logger, id string) ([]review.Running, error) {
 	wd, err := os.Getwd()
 	if err != nil {
 		return nil, err
@@ -53,6 +54,12 @@ func findRunning(ctx context.Context, msg *slog.Logger) ([]review.Running, error
 	}
 	if len(running) == 0 {
 		return nil, errors.New("no review runs in this worktree")
+	}
+	if id != "" {
+		running = slices.DeleteFunc(running, func(r review.Running) bool { return r.ID != id })
+		if len(running) == 0 {
+			return nil, fmt.Errorf("no review with the ID %q runs in this worktree", id)
+		}
 	}
 	return running, nil
 }

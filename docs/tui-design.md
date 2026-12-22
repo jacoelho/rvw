@@ -160,7 +160,8 @@ result.
 The lock file holds the URL alone today, so no command can find "this worktree's reviews". It becomes
 `{id, url, worktree, source, started, build}`, still mode 0600. A record is live only while its lock is held; a killed
 rvw leaves its record behind. The pane runs `rvw attach <id>`: the ID is random, grants nothing, and survives a
-refresh, which changes the draft key. The token is only in the file (TUL-6).
+refresh, which changes the draft key. The token is only in the file (TUL-6). Without an ID, `rvw attach` asks which of
+several reviews of the worktree to open.
 
 ## Components
 
@@ -546,7 +547,8 @@ These hold wherever no dialog or editor is open:
   names a terminal that can draw. Its messages wait until the TUI has closed, and so does a result that goes to a
   terminal; a redirected result is written at once, so the TUI can still say that the write failed.
 - **Start by an agent:** rvw listens, writes the record, opens the pane and waits. When no TUI holds a presence connection after
-  10 s, it opens the browser (TUL-22). rvw keeps signal handling; Bubble Tea's own handler is off.
+  10 s, it opens the browser (TUL-22). `server.Held` tells it that one does. herdr types the command into a shell, so
+  the command replaces that shell with `exec`, and the pane closes with it. rvw keeps signal handling; Bubble Tea's own handler is off.
 - **Presence:** a lost connection starts the existing 10 s grace. The client connects again at once, which stops it.
   The browser keeps its close notice.
 - **Work:** one slot each for file, context, search, quotes and report. A new request cancels the old one, and a late

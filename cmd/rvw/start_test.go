@@ -86,6 +86,19 @@ func TestSignalGivesTheTerminalBack(t *testing.T) {
 	}
 }
 
+func TestAttachToAnUnknownReviewNamesIt(t *testing.T) {
+	t.Parallel()
+	w := terminalWorld(t)
+	w.Start(rvwBin, "last")
+	terminal := w.StartTerminal(support.TerminalOptions{}, rvwBin, "attach", "NOSUCHID")
+	if code := terminal.WaitExit(); code != exitFailure {
+		t.Errorf("exit %d, want %d", code, exitFailure)
+	}
+	if !terminal.Screen().Contains("NOSUCHID") {
+		t.Errorf("the terminal does not name the ID:\n%s", terminal.Screen())
+	}
+}
+
 func TestHeldWritesArriveInOrderAtRelease(t *testing.T) {
 	t.Parallel()
 	out := &strings.Builder{}

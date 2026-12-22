@@ -136,7 +136,7 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	case modeValidate:
 		code = validate(ctx, msg, cmd, stdin)
 	case modeAttach:
-		code = attach(ctx, msg)
+		code = attach(ctx, msg, cmd.reviewID)
 	default:
 		code = session(ctx, msg, notes, cmd, stdin, stdout, &current)
 	}
@@ -341,7 +341,8 @@ func session(ctx context.Context, msg *slog.Logger, notes *held, cmd command, st
 	opened := make(chan struct{})
 	go func() {
 		defer close(opened)
-		openReview(ctx, serving, msg, terminal, url)
+		o := opener{msg: msg, terminal: terminal, attached: srv.Held(), running: running, web: cmd.web}
+		o.open(ctx, serving)
 	}()
 	outcome, err := srv.Run(ctx, ln)
 	stopServing()

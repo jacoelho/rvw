@@ -15,6 +15,8 @@ import (
 
 	"golang.org/x/sys/unix"
 
+	"github.com/jacoelho/rvw/internal/pane"
+	"github.com/jacoelho/rvw/internal/review"
 	"github.com/jacoelho/rvw/internal/tui"
 )
 
@@ -23,6 +25,9 @@ const notesKept = 1 << 20
 
 // restoreLimit is how long an exit at the second signal waits for the terminal UI to give the terminal back.
 const restoreLimit = 3 * time.Second
+
+// paneLimit is how long the terminal UI may take to connect from a new pane before the browser opens.
+const paneLimit = 10 * time.Second
 
 // held passes writes on to w. While it holds, it keeps them until release instead.
 type held struct {
@@ -129,12 +134,25 @@ func (t *startTerminal) waitClosed() {
 	}
 }
 
-// openReview shows the review at url to the human: in the terminal t when there is one, otherwise or when that fails
-// in the browser. It returns when the terminal UI has closed or the browser was asked. The end of serving, a part of
-// ctx, stops the request to the browser but not the terminal UI, which can still have to show how the review ended.
-func openReview(ctx, serving context.Context, msg *slog.Logger, t *startTerminal, url string) {
-	if t != nil {
-		outcome, err := t.show(ctx, url)
+// opener shows a running review to the human.
+type opener struct {
+	msg      *slog.Logger
+	terminal *startTerminal  // nil unless a person started rvw in one
+	attached <-chan struct{} // closed when a terminal UI is connected
+	running  review.Running
+	web      bool // only the browser
+}
+
+// open shows the review in the terminal where rvw was started, else in a new pane, and in the browser when neither
+// is there or works. It returns when the terminal UI in this terminal has closed, or the review is open elsewhere. The
+// end of serving, a part of ctx, stops everything but the terminal UI in this terminal, which can still have to show
+// how the review ended.
+func (o *opener) open(ctx, serving context.Context) {
+	msg := o.msg
+	switch host, inPane := pane.Detect(os.Getenv); {
+	case o.web:
+	case o.terminal != nil:
+		outcome, err := o.terminal.show(ctx, o.running.URL)
 		if serving.Err() != nil {
 			return
 		}
@@ -145,7 +163,33 @@ func openReview(ctx, serving context.Context, msg *slog.Logger, t *startTerminal
 			return
 		}
 		msg.Warn("the terminal UI stopped; opening the browser", "err", err)
+	case inPane:
+		err := o.openPane(serving, host)
+		if err == nil || serving.Err() != nil {
+			return
+		}
+		msg.Warn("no terminal UI in a new pane; opening the browser", "err", err)
 	}
 	msg.Info("to review in a terminal, run rvw attach in this worktree")
-	openBrowser(serving, msg, url)
+	openBrowser(serving, msg, o.running.URL)
+}
+
+// openPane runs the terminal UI in a new pane and waits until it is connected. Its command line names the review by
+// the ID, because every user can read it and the URL holds the token.
+func (o *opener) openPane(ctx context.Context, host pane.Host) error {
+	ctx, cancel := context.WithTimeout(ctx, paneLimit)
+	defer cancel()
+	program, err := os.Executable()
+	if err != nil {
+		return err
+	}
+	if err := host.Open(ctx, o.running.Worktree, []string{program, wordAttach, o.running.ID}); err != nil {
+		return fmt.Errorf("open a pane: %w", err)
+	}
+	select {
+	case <-o.attached:
+		return nil
+	case <-ctx.Done():
+		return fmt.Errorf("the terminal UI did not start in the new pane: %w", ctx.Err())
+	}
 }
