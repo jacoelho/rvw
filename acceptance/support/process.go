@@ -4,11 +4,14 @@ package support
 
 import (
 	"bytes"
+	"errors"
+	"fmt"
 	"io"
 	"maps"
 	"net/http"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"regexp"
 	"strings"
 	"sync"
@@ -52,18 +55,51 @@ func (w *World) StartIn(dir, binary string, args ...string) *Process {
 }
 
 // StartWithPipe is Start with a pipe as the process's standard output, as an agent reads it. The caller
-// closes read, and Process.Stdout stays empty.
-func (w *World) StartWithPipe(binary string, args ...string) (p *Process, read *os.File) {
+// closes the reader, and Process.Stdout stays empty.
+func (w *World) StartWithPipe(binary string, args ...string) (*Process, *PipeReader) {
 	w.t.Helper()
-	read, write, err := os.Pipe()
+	path := filepath.Join(w.t.TempDir(), "stdout")
+	if err := syscall.Mkfifo(path, 0o600); err != nil {
+		w.t.Fatal(err)
+	}
+	// A FIFO opens for writing only once it has a reader, and for reading without a writer only when nonblocking.
+	read, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NONBLOCK, 0) //nolint:gosec // The path is in the test's own directory.
 	if err != nil {
 		w.t.Fatal(err)
 	}
-	p = w.start(w.Repo, write, &output{}, binary, args...)
+	write, err := os.OpenFile(path, os.O_WRONLY, 0) //nolint:gosec // The path is in the test's own directory.
+	if err != nil {
+		w.t.Fatal(err)
+	}
+	p := w.start(w.Repo, write, &output{}, binary, args...)
 	if err := write.Close(); err != nil {
 		w.t.Fatal(err)
 	}
-	return p, read
+	return p, &PipeReader{file: read}
+}
+
+// PipeReader is the reading end of a process's standard output.
+type PipeReader struct{ file *os.File }
+
+// Close closes the reading end and waits until no process holds it. A child that another test starts holds a
+// copy until it runs its program, and a write to the pipe succeeds until then.
+func (r *PipeReader) Close() error {
+	if err := r.file.Close(); err != nil {
+		return err
+	}
+	for deadline := time.Now().Add(waitLimit); time.Now().Before(deadline); time.Sleep(time.Millisecond) {
+		probe, err := os.OpenFile(r.file.Name(), os.O_WRONLY|syscall.O_NONBLOCK, 0)
+		if errors.Is(err, syscall.ENXIO) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		if err := probe.Close(); err != nil {
+			return err
+		}
+	}
+	return fmt.Errorf("another process still reads %s", r.file.Name())
 }
 
 // start gives the process stdout as its standard output; Process.Stdout reads collected.
