@@ -4,6 +4,8 @@ package support
 
 import (
 	"context"
+	"errors"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -43,16 +45,37 @@ func NewWorld(t *testing.T) *World {
 			t.Fatal(err)
 		}
 	}
-	w.FakeProgram("open", "#!/bin/sh\nexit 0\n")
+	if err := os.Symlink("/usr/bin/true", filepath.Join(w.programs, "open")); err != nil {
+		t.Fatal(err)
+	}
 	w.Git("init", "-q", "-b", "main")
 	return w
 }
 
-// FakeProgram puts an executable script first in the PATH of the world's processes.
+// FakeProgram puts an executable script for /bin/sh first in the PATH of the world's processes. It starts
+// the script once without running its commands: macOS checks a new executable at its first start, which on a
+// busy machine takes longer than the waits that the tests measure.
 func (w *World) FakeProgram(name, script string) {
 	w.t.Helper()
-	if err := os.WriteFile(filepath.Join(w.programs, name), []byte(script), 0o700); err != nil { //nolint:gosec // A program must be executable.
+	const shebang, firstStart = "#!/bin/sh\n", "ACCEPTANCE_FIRST_START"
+	commands, ok := strings.CutPrefix(script, shebang)
+	if !ok {
+		w.t.Fatalf("the fake %s does not start with %q", name, shebang)
+	}
+	path := filepath.Join(w.programs, name)
+	if err := os.Remove(path); err != nil && !errors.Is(err, fs.ErrNotExist) {
 		w.t.Fatal(err)
+	}
+	script = shebang + "[ -z \"$" + firstStart + "\" ] || exit 0\n" + commands
+	if err := os.WriteFile(path, []byte(script), 0o700); err != nil { //nolint:gosec // A program must be executable.
+		w.t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(w.t.Context(), waitLimit)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, path) //nolint:gosec // The world wrote the program.
+	cmd.Env = append(os.Environ(), firstStart+"=1")
+	if out, err := cmd.CombinedOutput(); err != nil {
+		w.t.Fatalf("start the fake %s: %v: %s", name, err, out)
 	}
 }
 

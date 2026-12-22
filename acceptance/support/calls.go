@@ -3,11 +3,9 @@
 package support
 
 import (
-	"context"
 	"errors"
 	"io/fs"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -15,20 +13,10 @@ import (
 )
 
 // RecordCalls puts a program first in the PATH of the world's processes that only records its calls for
-// Calls. It runs the program once and forgets that call: macOS checks a new executable at its first start,
-// which can take longer than a whole scripted review, and a call that is still starting when the review's
-// terminal closes would leave no record.
+// Calls.
 func (w *World) RecordCalls(name string) {
 	w.t.Helper()
 	w.FakeProgram(name, "#!/bin/sh\necho \"$*\" >>'"+w.callLog(name)+"'\n")
-	ctx, cancel := context.WithTimeout(w.t.Context(), waitLimit)
-	defer cancel()
-	if out, err := exec.CommandContext(ctx, filepath.Join(w.programs, name)).CombinedOutput(); err != nil { //nolint:gosec // The world wrote the program.
-		w.t.Fatalf("run the fake %s: %v: %s", name, err, out)
-	}
-	if err := os.Remove(w.callLog(name)); err != nil {
-		w.t.Fatal(err)
-	}
 }
 
 // Calls returns the arguments of each call to a program that RecordCalls set up, joined by spaces.
