@@ -6,6 +6,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 
@@ -77,6 +78,43 @@ func TestRequestsIdentifyTheClient(t *testing.T) {
 	}
 	if first, second := <-pages, <-pages; first == "" || first != second {
 		t.Errorf("page ids %q and %q; want one id", first, second)
+	}
+}
+
+func TestCommentRequests(t *testing.T) {
+	t.Parallel()
+	var got []string
+	c := newClient(t, func(w http.ResponseWriter, r *http.Request) {
+		body, err := io.ReadAll(r.Body)
+		if err != nil {
+			t.Error(err)
+		}
+		got = append(got, strings.Join([]string{r.Method, r.URL.Path, r.Header.Get("If-Match"), r.Header.Get("If-None-Match"), string(body)}, " "))
+		if r.Method == http.MethodDelete {
+			w.WriteHeader(http.StatusNoContent)
+			return
+		}
+		write(t, w, `{"id":"a","version":4,"author":"human","body":"x","target":{"target":"file"},"order":[0,0,0,0]}`)
+	})
+	file, line := 2, 17
+	g := c.At(7)
+	created, err := g.CreateComment(t.Context(), "a", reviewapi.Placement{File: &file, Kind: reviewapi.TargetLine, Side: reviewapi.New, Line: &line}, "x")
+	if err != nil || created.Version != 4 {
+		t.Errorf("CreateComment = %+v, %v", created, err)
+	}
+	if _, err := g.UpdateComment(t.Context(), "a", 4, "y"); err != nil {
+		t.Error(err)
+	}
+	if err := g.DeleteComment(t.Context(), "a", 5); err != nil {
+		t.Error(err)
+	}
+	want := []string{
+		`PUT /api/comments/a  * {"target":{"file":2,"line":17,"target":"line","side":"new"},"body":"x"}`,
+		`PUT /api/comments/a "4"  {"body":"y"}`,
+		`DELETE /api/comments/a "5"  `,
+	}
+	if !slices.Equal(got, want) {
+		t.Errorf("requests\n%s\nwant\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
 	}
 }
 

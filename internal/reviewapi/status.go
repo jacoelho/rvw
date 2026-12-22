@@ -21,6 +21,8 @@ type Status struct { //nolint:govet // fieldalignment: field order is the JSON m
 	Derivation DerivationState `json:"derivation"`
 	// Arrangement rises when the arrangement may have changed; see Arrangement.Version.
 	Arrangement uint64 `json:"arrangement"`
+	// Draft rises when a client changes the draft; see Draft.
+	Draft uint64 `json:"draft"`
 }
 
 // FileCount is the line counts of the changed file with index I.

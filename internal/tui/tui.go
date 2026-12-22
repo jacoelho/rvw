@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"time"
 
 	tea "charm.land/bubbletea/v2"
 
@@ -39,13 +40,18 @@ const (
 	Ended
 )
 
+// saveLimit is how long Run waits for the changes that the server has not confirmed when the user quits.
+const saveLimit = 2 * time.Second
+
 // Run shows the review until the user quits or the review ends. It restores Terminal before it returns.
 // Its error is ctx's when ctx ended first.
 func Run(ctx context.Context, c Config) (Outcome, error) {
 	reads, cancel := context.WithCancel(ctx)
 	defer cancel()
 	m := newRoot(reads, c.Client)
-	if err := runProgram(ctx, c.Terminal, m); err != nil {
+	err := runProgram(ctx, c.Terminal, m)
+	m.writes.finish(saveLimit, cancel)
+	if err != nil {
 		return Quit, err
 	}
 	if errors.Is(m.failure, reviewclient.ErrEnded) {

@@ -820,6 +820,13 @@ func (s *Session) Draft() Draft {
 	return v
 }
 
+// Revision rises with every change of the draft. Its values mean nothing to another session.
+func (s *Session) Revision() uint64 {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.rev
+}
+
 // Result builds the review result for the current draft without ending the session. Quoting
 // reads blobs, so it runs on a copy of the state without holding the lock.
 func (s *Session) Result(ctx context.Context) (Result, error) {

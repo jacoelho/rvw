@@ -5,6 +5,7 @@ import (
 	"errors"
 	"strings"
 	"testing"
+	"unicode"
 
 	tea "charm.land/bubbletea/v2"
 	"github.com/charmbracelet/x/ansi"
@@ -47,7 +48,11 @@ func started(t *testing.T, width, height int, paths ...string) *root {
 
 func press(m *root, keys ...rune) {
 	for _, k := range keys {
-		m.Update(tea.KeyPressMsg{Code: k, Text: string(k)})
+		msg := tea.KeyPressMsg{Code: k}
+		if unicode.IsPrint(k) {
+			msg.Text = string(k)
+		}
+		m.Update(msg)
 	}
 }
 
@@ -58,7 +63,7 @@ func TestFrameFillsTheTerminalAtEverySize(t *testing.T) {
 		for _, height := range []int{minHeight, 24} {
 			m := started(t, width, height, "a.go", "a/long/path/to/"+strings.Repeat(wide, 20)+".go")
 			m.Update(fileLoaded{request: m.request, diff: diffOf(strings.Repeat(wide, 60))})
-			for _, keys := range []string{"", "?", "\x1b", "q"} {
+			for _, keys := range []string{"", "?", "\x1b", "q", "nCa", "\x1b", "n\x1by"} {
 				press(m, []rune(keys)...)
 				lines := strings.Split(ansi.Strip(m.frame()), "\n")
 				if len(lines) != height {

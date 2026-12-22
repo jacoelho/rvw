@@ -5,7 +5,8 @@ import (
 	"testing"
 )
 
-var allModes = []mode{modeList, modeListGroup, modeDiff, modeOldSide, modeNewSide, modeQuitQuestion, modeKeysWindow, modeChooser}
+var allModes = []mode{modeList, modeListGroup, modeDiff, modeOldSide, modeNewSide, modeCard, modeOldCard, modeSelecting,
+	modeEditor, modeQuitQuestion, modeDropQuestion, modeDeleteQuestion, modeKeysWindow, modeChooser}
 
 func TestEachKeyHasOneMeaningInAMode(t *testing.T) {
 	t.Parallel()
@@ -39,7 +40,7 @@ func TestHintsAreDroppedWholeAndKeepTheKeysHint(t *testing.T) {
 					t.Errorf("mode %d at %d cells shows the cut hint %q", m, width, part)
 				}
 			}
-			if !m.dialog() && !strings.HasSuffix(row, "? keys") {
+			if !m.alone() && !strings.HasSuffix(row, "? keys") {
 				t.Errorf("mode %d at %d cells has no keys hint: %q", m, width, row)
 			}
 		}

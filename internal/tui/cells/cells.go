@@ -50,6 +50,50 @@ func (m Meter) Fit(text string, width int) string {
 	return text + strings.Repeat(" ", width-m.method.StringWidth(text))
 }
 
+// Wrap breaks text into lines of at most width cells, after spaces where it can. Every line of text starts a
+// new one and keeps its indentation; tabs become spaces.
+func (m Meter) Wrap(text string, width int) []string {
+	width = max(2, width) // the widest character
+	var out []string
+	for line := range strings.SplitSeq(text, "\n") {
+		line = visible.Text(expandTabs(strings.TrimSuffix(line, "\r")))
+		for {
+			n := m.breakAt(line, width)
+			if n == len(line) {
+				break
+			}
+			out = append(out, strings.TrimRight(line[:n], " "))
+			line = line[n:]
+		}
+		out = append(out, line)
+	}
+	return out
+}
+
+// breakAt returns the bytes of line that go on a line of width cells.
+func (m Meter) breakAt(line string, width int) int {
+	cell, space, word := 0, 0, false
+	for at := 0; at < len(line); {
+		cluster, w := ansi.FirstGraphemeCluster(line[at:], m.method)
+		if cluster == " " && word {
+			space = at + 1
+		}
+		if cell+w > width {
+			if space > 0 {
+				return space
+			}
+			return at
+		}
+		word = word || cluster != " "
+		at, cell = at+len(cluster), cell+w
+	}
+	return len(line)
+}
+
+func expandTabs(line string) string {
+	return strings.ReplaceAll(line, "\t", strings.Repeat(" ", TabWidth))
+}
+
 // oneLine marks hidden characters and turns tabs and line ends, which a path may contain, into spaces.
 func oneLine(text string) string {
 	return strings.Map(func(r rune) rune {

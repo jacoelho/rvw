@@ -90,7 +90,7 @@ func (m *root) loadFile(file int) tea.Cmd {
 	ctx, cancel := context.WithCancel(m.reads)
 	m.cancelFile = cancel
 	m.request++
-	m.wanted, m.waiting = file, true
+	m.wanted, m.waiting, m.seek = file, true, 0
 	g, request := m.generation, m.request
 	return tea.Batch(
 		func() tea.Msg {

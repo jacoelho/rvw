@@ -27,6 +27,8 @@ const (
 	dialogNone dialog = iota
 	dialogQuit
 	dialogKeys
+	dialogDrop
+	dialogDelete
 )
 
 // none is the file index of no file.
@@ -48,6 +50,9 @@ type root struct { //nolint:govet // fieldalignment: grouped by what the fields 
 	facts       filetree.Facts
 	viewed      int
 	arrangement uint64 // the counter of the rows shown
+	draft       uint64 // the counter of the draft shown, 0 when that is the session's
+	draftAsked  bool   // a request for the draft is queued or running
+	writes      writer
 	countsNext  int
 	loaded      bool
 	reloading   bool // a review or arrangement request is running
@@ -58,20 +63,24 @@ type root struct { //nolint:govet // fieldalignment: grouped by what the fields 
 	shown      int // file in the diff view, or none
 	notice     string
 	waiting    bool // the last request is running
+	seek       int  // the way to go to a comment when the file has loaded, or 0
 
-	tree    filetree.Model
-	diff    diffview.Model
-	width   int
-	height  int
-	keysTop int
-	focus   panel
-	dialog  dialog
+	tree     filetree.Model
+	diff     diffview.Model
+	editor   *editor           // nil when none is open
+	deleting reviewapi.Comment // what dialogDelete asks about
+	flash    string            // in the bottom row until the next key
+	width    int
+	height   int
+	keysTop  int
+	focus    panel
+	dialog   dialog
 }
 
 func newRoot(reads context.Context, client *reviewclient.Client) *root {
 	return &root{
 		reads: reads, client: client, theme: new(screen).theme(), order: reviewapi.OrderAgent,
-		cancelFile: func() {}, wanted: none, shown: none, reloading: true,
+		cancelFile: func() {}, wanted: none, shown: none, reloading: true, writes: writer{ctx: reads},
 	}
 }
 
@@ -92,7 +101,17 @@ func (m *root) update(msg tea.Msg) tea.Cmd {
 	case tea.WindowSizeMsg:
 		m.width, m.height = msg.Width, msg.Height
 	case tea.KeyPressMsg:
-		return m.act(resolve(m.mode(), msg.String()))
+		return m.press(msg)
+	case tea.PasteMsg:
+		m.write(msg)
+	case written:
+		return tea.Batch(m.writes.next(), m.update(msg.msg))
+	case draftLoaded:
+		return m.showDraft(msg)
+	case commentSaved:
+		return m.commentSaved(msg)
+	case commentDeleted:
+		return m.commentDeleted(msg)
 	case holdEnded:
 		return m.end(msg.err)
 	case reviewLoaded:
@@ -117,6 +136,22 @@ func (m *root) update(msg tea.Msg) tea.Cmd {
 		return m.applyStatus(msg)
 	}
 	return nil
+}
+
+func (m *root) press(msg tea.KeyPressMsg) tea.Cmd {
+	m.flash = ""
+	a := resolve(m.mode(), msg.String())
+	if a == actNone {
+		m.write(msg)
+	}
+	return m.act(a)
+}
+
+// write edits the text of the editor, when it has the keys.
+func (m *root) write(msg tea.Msg) {
+	if m.mode() == modeEditor && !m.editor.saving {
+		m.editor.text.Update(msg)
+	}
 }
 
 // end stops the program because the review is gone.
@@ -152,16 +187,11 @@ func (m *root) showReview(msg reviewLoaded) tea.Cmd {
 	m.loaded = true
 	m.session = msg.session
 	m.generation = m.client.At(msg.session.Generation)
-	m.countsNext, m.wanted = 0, none
-	m.facts = filetree.Facts{
-		Files:  msg.session.Files,
-		Counts: make(map[int]reviewapi.FileCount),
-		Viewed: make(map[int]bool, len(msg.session.Viewed)),
-	}
-	for _, i := range msg.session.Viewed {
-		m.facts.Viewed[i] = true
-	}
-	m.viewed = len(m.facts.Viewed)
+	m.countsNext, m.wanted, m.draft = 0, none, 0
+	m.shown, m.notice = none, "Loading…"
+	m.facts = filetree.Facts{Files: msg.session.Files, Counts: make(map[int]reviewapi.FileCount)}
+	m.setViewed(msg.session.Viewed)
+	m.setComments(msg.session.Comments)
 	m.tree.SetRows(msg.arrangement.Rows)
 	for i, f := range msg.session.Files {
 		if was != "" && shownPath(f) == was {
@@ -209,6 +239,8 @@ func (m *root) showFile(msg fileLoaded) tea.Cmd {
 	}
 	m.shown = m.wanted
 	m.diff.Show(m.session.Files[m.shown], msg.diff)
+	m.showComments()
+	m.enterComments()
 	return nil
 }
 
@@ -231,10 +263,14 @@ func (m *root) applyStatus(msg statusLoaded) tea.Cmd {
 	if !s.CountsDone || !s.GeneratedDone {
 		wait = min(wait, pendingInterval)
 	}
+	next := []tea.Cmd{m.statusAfter(wait)}
 	if s.Arrangement > m.arrangement {
-		return tea.Batch(m.statusAfter(wait), m.reload(m.loadArrangement))
+		next = append(next, m.reload(m.loadArrangement))
 	}
-	return m.statusAfter(wait)
+	if s.Draft != m.draft && !m.draftAsked {
+		next = append(next, m.readDraft())
+	}
+	return tea.Batch(next...)
 }
 
 func (m *root) statusAfter(wait time.Duration) tea.Cmd {
@@ -255,25 +291,43 @@ func (m *root) mode() mode {
 		return modeQuitQuestion
 	case dialogKeys:
 		return modeKeysWindow
+	case dialogDrop:
+		return modeDropQuestion
+	case dialogDelete:
+		return modeDeleteQuestion
 	case dialogNone:
 	}
 	return m.panelMode()
 }
 
 func (m *root) panelMode() mode {
+	if m.editor != nil {
+		return modeEditor
+	}
 	if m.focus == panelDiff {
-		if !m.diff.Split() {
-			return modeDiff
-		}
-		if m.diff.Side() == diffview.Old {
-			return modeOldSide
-		}
-		return modeNewSide
+		return m.diffMode()
 	}
 	if _, ok := m.tree.File(); !ok {
 		return modeListGroup
 	}
 	return modeList
+}
+
+func (m *root) diffMode() mode {
+	_, onCard := m.diff.Comment()
+	switch old := m.diff.Split() && m.diff.Side() == diffview.Old; {
+	case m.diff.Selecting():
+		return modeSelecting
+	case onCard && old:
+		return modeOldCard
+	case onCard:
+		return modeCard
+	case old:
+		return modeOldSide
+	case m.diff.Split():
+		return modeNewSide
+	}
+	return modeDiff
 }
 
 func (m *root) act(a action) tea.Cmd {
@@ -312,6 +366,32 @@ func (m *root) act(a action) tea.Cmd {
 		m.dialog = dialogNone
 	case actQuit:
 		return tea.Quit
+	case actNextComment:
+		return m.moveComment(1)
+	case actPreviousComment:
+		return m.moveComment(-1)
+	case actComment:
+		m.addComment()
+	case actCommentFile:
+		m.addFileComment()
+	case actEditComment:
+		m.editComment()
+	case actAskDelete:
+		m.askDelete()
+	case actDelete:
+		m.dialog = dialogNone
+		return m.deleteComment()
+	case actSelect:
+		m.selectLines()
+	case actEndSelection:
+		m.diff.EndSelection()
+	case actSave:
+		return m.save()
+	case actLeaveEditor:
+		m.leaveEditor()
+	case actDropText:
+		m.dialog = dialogNone
+		m.closeEditor()
 	}
 	return nil
 }
@@ -336,6 +416,8 @@ func (m *root) move(n int) tea.Cmd {
 	switch {
 	case m.dialog == dialogKeys:
 		m.keysTop += n
+	case m.focus == panelDiff && m.diff.Selecting():
+		m.diff.Extend(n)
 	case m.focus == panelDiff:
 		m.diff.Move(n)
 	default:

@@ -73,12 +73,12 @@ type CreateComment struct {
 // Placement is where a client creates a comment: a changed-file index, never a path. It takes
 // exactly the members its kind needs.
 type Placement struct {
-	File  *int       `json:"file"`
-	Line  *int       `json:"line"`
-	Start *int       `json:"start"`
-	End   *int       `json:"end"`
+	File  *int       `json:"file,omitzero"`
+	Line  *int       `json:"line,omitzero"`
+	Start *int       `json:"start,omitzero"`
+	End   *int       `json:"end,omitzero"`
 	Kind  TargetKind `json:"target"`
-	Side  Side       `json:"side"`
+	Side  Side       `json:"side,omitzero"`
 }
 
 // EditComment is the body of PUT /api/comments/{id} with If-Match.

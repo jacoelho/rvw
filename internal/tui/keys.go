@@ -15,6 +15,7 @@ const (
 	keysUpDown = "↑ ↓"
 	helpMove   = "move"
 	helpQuit   = "quit"
+	helpClose  = "close"
 )
 
 // action is what a key does. The table below is the one place that ties keys to actions, so the bottom
@@ -42,6 +43,18 @@ const (
 	actQuit
 	actClose
 	actChoose
+	actNextComment
+	actPreviousComment
+	actComment
+	actCommentFile
+	actEditComment
+	actAskDelete
+	actDelete
+	actSelect
+	actEndSelection
+	actSave
+	actLeaveEditor
+	actDropText
 )
 
 type binding struct {
@@ -57,7 +70,7 @@ type entry struct {
 	bindings []binding
 }
 
-// mode says which entries hold. The most specific one wins: a dialog, then the focused panel.
+// mode says which entries hold. The most specific one wins: a dialog, then the editor, then the focused panel.
 type mode uint8
 
 const (
@@ -66,7 +79,13 @@ const (
 	modeDiff
 	modeOldSide // of a diff that is side by side
 	modeNewSide
+	modeCard // a comment at the cursor of the diff
+	modeOldCard
+	modeSelecting
+	modeEditor
 	modeQuitQuestion
+	modeDropQuestion
+	modeDeleteQuestion
 	modeKeysWindow
 	modeChooser
 )
@@ -77,43 +96,69 @@ var (
 		{name: "pgup pgdn", help: "move by a page", bindings: []binding{{"pgup", actPageUp}, {"pgdown", actPageDown}}},
 		{name: "home end", help: "first, last row", bindings: []binding{{"home", actHome}, {"end", actEnd}}},
 	}
-	hunks   = entry{name: "n p", help: "next, previous hunk", hint: "hunk", bindings: []binding{{"n", actNextHunk}, {"p", actPreviousHunk}}}
-	split   = entry{name: "s", help: "show side by side", hint: "split", bindings: []binding{{"s", actSplit}}}
-	unified = entry{name: "s", help: "show unified", hint: "unified", bindings: []binding{{"s", actSplit}}}
-	toList  = entry{name: keyTab, help: "go to the list", hint: "list", bindings: []binding{{keyTab, actNextPanel}}}
+	files        = entry{name: "j k", help: "next, previous file", hint: "file", bindings: []binding{{"j", actNextFile}, {"k", actPreviousFile}}}
+	hunks        = entry{name: "n p", help: "next, previous hunk", hint: "hunk", bindings: []binding{{"n", actNextHunk}, {"p", actPreviousHunk}}}
+	comments     = entry{name: "] [", help: "next, previous comment", hint: "comments", bindings: []binding{{"]", actNextComment}, {"[", actPreviousComment}}}
+	comment      = entry{name: "c", help: "comment on the line", hint: "comment", bindings: []binding{{"c", actComment}}}
+	commentToo   = entry{name: "c", help: "comment on the same lines", hint: "new comment", bindings: []binding{{"c", actComment}}}
+	editCard     = entry{name: keyEnter, help: "edit the comment", hint: "edit", bindings: []binding{{keyEnter, actEditComment}}}
+	deleteCard   = entry{name: "x", help: "delete the comment", hint: "delete", bindings: []binding{{"x", actAskDelete}}}
+	selectLines  = entry{name: "V", help: "select lines to comment on", bindings: []binding{{"V", actSelect}}}
+	commentFile  = entry{name: "C", help: "comment on the file", bindings: []binding{{"C", actCommentFile}}}
+	split        = entry{name: "s", help: "show side by side", hint: "split", bindings: []binding{{"s", actSplit}}}
+	unified      = entry{name: "s", help: "show unified", hint: "unified", bindings: []binding{{"s", actSplit}}}
+	switchLayout = entry{name: "s", help: "side by side, unified", bindings: []binding{{"s", actSplit}}}
+	toList       = entry{name: keyTab, help: "go to the list", hint: "list", bindings: []binding{{keyTab, actNextPanel}}}
+	toNewSide    = entry{name: keyTab, help: "go to the new side", hint: "new side", bindings: []binding{{keyTab, actNextPanel}}}
+	nextPanel    = entry{name: keyTab, help: "next panel", bindings: []binding{{keyTab, actNextPanel}}}
+	quit         = entry{name: "q", help: helpQuit, hint: helpQuit, bindings: []binding{{"q", actAskQuit}, {keyCtrlC, actAskQuit}}}
+	keysEntry    = entry{name: "?", help: "keys", hint: "keys", bindings: []binding{{"?", actKeys}}}
+	quitAlso     = entry{name: keyCtrlC, help: helpQuit, bindings: []binding{{keyCtrlC, actAskQuit}}}
 	// ofDiff are the keys of the diff that also work while the list has the focus.
-	ofDiff = unhinted([]entry{
-		hunks,
-		{name: "s", help: "side by side, unified", bindings: []binding{{"s", actSplit}}},
-	})
-	everywhere = []entry{
-		{name: "j k", help: "next, previous file", hint: "file", bindings: []binding{{"j", actNextFile}, {"k", actPreviousFile}}},
-		{name: "q", help: helpQuit, hint: helpQuit, bindings: []binding{{"q", actAskQuit}, {keyCtrlC, actAskQuit}}},
-	}
-	keysEntry = entry{name: "?", help: "keys", hint: "keys", bindings: []binding{{"?", actKeys}}}
-	quitAlso  = entry{name: keyCtrlC, help: helpQuit, bindings: []binding{{keyCtrlC, actAskQuit}}}
+	ofDiff = unhinted([]entry{hunks, comments, switchLayout})
+	// onLine are the keys of the diff away from a comment, after those that differ by side.
+	onLine = []entry{files, hunks, comments}
 
 	entries = map[mode][]entry{
 		modeList: join([]entry{
 			{name: keyEnter, help: "go to the diff", hint: "go to diff", bindings: []binding{{keyEnter, actGoToDiff}}},
-			{name: keyTab, help: "next panel", bindings: []binding{{keyTab, actNextPanel}}},
-		}, everywhere, moving, ofDiff),
+			nextPanel, files, quit,
+		}, moving, ofDiff),
 		modeListGroup: join([]entry{
 			{name: keyEnter, help: "fold or unfold the group", hint: "fold", bindings: []binding{{keyEnter, actFold}}},
-			{name: keyTab, help: "next panel", bindings: []binding{{keyTab, actNextPanel}}},
-		}, everywhere, moving, ofDiff),
-		modeDiff:    join([]entry{toList, hunks, split}, everywhere, moving),
-		modeNewSide: join([]entry{toList, hunks, unified}, everywhere, moving),
-		modeOldSide: join([]entry{
-			{name: keyTab, help: "go to the new side", hint: "new side", bindings: []binding{{keyTab, actNextPanel}}},
-			hunks, unified,
-		}, everywhere, moving),
+			nextPanel, files, quit,
+		}, moving, ofDiff),
+		modeDiff:    join([]entry{comment, toList}, onLine, []entry{split, quit, selectLines, commentFile}, moving),
+		modeNewSide: join([]entry{comment, toList}, onLine, []entry{unified, quit, selectLines, commentFile}, moving),
+		modeOldSide: join([]entry{comment, toNewSide}, onLine, []entry{unified, quit, selectLines, commentFile}, moving),
+		modeCard:    join([]entry{editCard, deleteCard, toList, comments, commentToo, files, hunks, switchLayout, quit, commentFile}, moving),
+		modeOldCard: join([]entry{editCard, deleteCard, toNewSide, comments, commentToo, files, hunks, switchLayout, quit, commentFile}, moving),
+		modeSelecting: {
+			{name: "c", help: "comment on the lines", hint: "comment", bindings: []binding{{"c", actComment}}},
+			{name: keysUpDown, help: "extend the selection", hint: "extend", bindings: []binding{{keyUp, actUp}, {keyDown, actDown}}},
+			{name: keyEsc, help: "drop the selection", hint: "cancel", bindings: []binding{{keyEsc, actEndSelection}, {"V", actEndSelection}}},
+			quit,
+		},
+		modeEditor: {
+			{name: "ctrl+s", help: "save the comment", hint: "save", bindings: []binding{{"ctrl+s", actSave}}},
+			{name: keyEnter, help: "new line", hint: "new line"},
+			{name: keyEsc, help: "close the editor", hint: helpClose, bindings: []binding{{keyEsc, actLeaveEditor}}},
+			quitAlso,
+		},
+		modeDropQuestion: {
+			{name: "y", help: "drop the text", hint: "drop", bindings: []binding{{"y", actDropText}}},
+			{name: "n", help: "go on writing", hint: "go on writing", bindings: []binding{{"n", actClose}, {keyEsc, actClose}}},
+		},
+		modeDeleteQuestion: {
+			{name: "y", help: "delete the comment", hint: "delete", bindings: []binding{{"y", actDelete}}},
+			{name: "n", help: "keep the comment", hint: "keep", bindings: []binding{{"n", actClose}, {keyEsc, actClose}}},
+		},
 		modeQuitQuestion: {
 			{name: "y", help: helpQuit, hint: helpQuit, bindings: []binding{{"y", actQuit}}},
 			{name: "n", help: "go on reviewing", hint: "go on reviewing", bindings: []binding{{"n", actClose}, {keyEsc, actClose}}},
 		},
 		modeKeysWindow: {
-			{name: keyEsc, help: "close", hint: "close", bindings: []binding{{keyEsc, actClose}, {"?", actClose}, {"q", actClose}}},
+			{name: keyEsc, help: helpClose, hint: helpClose, bindings: []binding{{keyEsc, actClose}, {"?", actClose}, {"q", actClose}}},
 			{name: keysUpDown, help: helpMove, hint: helpMove, bindings: []binding{{keyUp, actUp}, {keyDown, actDown}}},
 			quitAlso,
 		},
@@ -142,12 +187,19 @@ func unhinted(list []entry) []entry {
 	return out
 }
 
-// dialog reports whether m has only its own keys, without the keys window.
-func (m mode) dialog() bool { return m == modeQuitQuestion || m == modeKeysWindow || m == modeChooser }
+// alone reports whether m has only its own keys, without the one for the keys window.
+func (m mode) alone() bool {
+	switch m {
+	case modeEditor, modeQuitQuestion, modeDropQuestion, modeDeleteQuestion, modeKeysWindow, modeChooser:
+		return true
+	case modeList, modeListGroup, modeDiff, modeOldSide, modeNewSide, modeCard, modeOldCard, modeSelecting:
+	}
+	return false
+}
 
 // available lists what the keys do in a mode, most used first.
 func available(m mode) []entry {
-	if m.dialog() {
+	if m.alone() {
 		return entries[m]
 	}
 	return append(slices.Clip(entries[m]), keysEntry)
@@ -169,7 +221,7 @@ func resolve(m mode, key string) action {
 func hints(m mode, width int) string {
 	const gap = "  "
 	last := ""
-	if !m.dialog() {
+	if !m.alone() {
 		last = gap + keysEntry.name + " " + keysEntry.hint
 	}
 	var row strings.Builder

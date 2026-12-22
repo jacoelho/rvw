@@ -14,36 +14,112 @@ import (
 
 const noEOL = "\\ No newline at end of file"
 
-// View draws the diff in the size of the last Resize, with its cursor drawn as cursor.
-func (m *Model) View(t theme.Theme, cursor theme.Cursor) string {
+// View draws the diff in the size of the last Resize, with its cursor drawn as cursor and the lines of
+// inset in the place of the inset.
+func (m *Model) View(t theme.Theme, cursor theme.Cursor, inset string) string {
+	drawn := strings.Split(inset, "\n")
 	lines := make([]string, 0, m.page)
 	for i := m.top; i < len(m.rows) && len(lines) < m.page; i++ {
-		mark := theme.CursorNone
-		if i == m.cursor {
-			mark = cursor
-		}
-		if m.split {
-			lines = append(lines, m.pair(t, m.rows[i], mark))
-		} else {
-			lines = append(lines, m.unified(t, m.rows[i], mark))
+		r, mark := m.rows[i], m.mark(i, cursor)
+		switch {
+		case r.box():
+			lines = append(lines, m.beside(t, r.side, m.box(t, r, mark, drawn)))
+		case m.split:
+			lines = append(lines, m.pair(t, r, mark))
+		default:
+			lines = append(lines, m.unified(t, r, mark))
 		}
 	}
 	for len(lines) < m.page {
-		empty := strings.Repeat(" ", max(0, m.width))
-		if m.split {
-			left := m.LeftWidth()
-			empty = strings.Repeat(" ", left) + t.Quiet.Render("│") + strings.Repeat(" ", m.width-left-1)
-		}
-		lines = append(lines, empty)
+		lines = append(lines, m.beside(t, New, strings.Repeat(" ", m.boxRow(New))))
 	}
 	return strings.Join(lines, "\n")
+}
+
+// mark returns how row i shows the cursor.
+func (m *Model) mark(i int, cursor theme.Cursor) theme.Cursor {
+	if i == m.cursor {
+		return cursor
+	}
+	if !m.selecting || i < min(m.anchor, m.cursor) || i > max(m.anchor, m.cursor) {
+		return theme.CursorNone
+	}
+	if r := m.rows[i]; r.kind != rowLine || r.lines(m.selected).wholeFile() {
+		return theme.CursorNone
+	}
+	return theme.CursorSelected
 }
 
 // LeftWidth is the width of the old side, side by side. One cell separates it from the new side.
 func (m *Model) LeftWidth() int { return (m.width - 1) / 2 }
 
+// gutter is the cells between the sign of the cursor and the text of a row that is not code.
+func (m *Model) gutter() int {
+	if m.split {
+		return m.numbers
+	}
+	return 2*m.numbers + 1
+}
+
+// BoxWidth is the cells that a card or the inset may take.
+func (m *Model) BoxWidth() int { return max(0, m.boxRow(Old)-1-m.gutter()) }
+
+// boxRow is the width of a row that belongs to one side.
+func (m *Model) boxRow(side Side) int {
+	switch {
+	case !m.split:
+		return max(0, m.width)
+	case side == Old:
+		return m.LeftWidth()
+	}
+	return m.width - m.LeftWidth() - 1
+}
+
+// beside completes the row of one side with an empty other side.
+func (m *Model) beside(t theme.Theme, side Side, drawn string) string {
+	if !m.split {
+		return drawn
+	}
+	border := t.Quiet.Render("│")
+	if side == Old {
+		return drawn + border + strings.Repeat(" ", m.boxRow(New))
+	}
+	return strings.Repeat(" ", m.LeftWidth()) + border + drawn
+}
+
+// box draws a row of a card or of the inset. The card with the cursor has a heavy border.
+func (m *Model) box(t theme.Theme, r row, cursor theme.Cursor, inset []string) string {
+	width := m.boxRow(r.side)
+	left := cursor.Sign() + strings.Repeat(" ", m.gutter())
+	if r.kind == rowInset {
+		line := ""
+		if r.part < len(inset) {
+			line = inset[r.part]
+		}
+		return left + line + strings.Repeat(" ", max(0, width-t.Meter.Width(left)-m.BoxWidth()))
+	}
+	head, body, end, border := "╭ ", "│ ", "╰", t.Quiet
+	if m.rows[m.cursor].comment == r.comment {
+		head, body, end, border = "┏ ", "┃ ", "┗", t.Focus
+	}
+	edge, style := body, t.Text
+	switch r.kind {
+	case rowCardHead:
+		edge, style = head, t.Strong
+	case rowCardEnd:
+		edge = end
+	case rowCardText, rowNote, rowHunk, rowLine, rowNoEOL, rowInset:
+	}
+	left += edge
+	room := width - t.Meter.Width(left)
+	if room <= 0 {
+		return t.Row(cursor, border).Render(t.Meter.Fit(left, width))
+	}
+	return t.Row(cursor, border).Render(left) + t.Row(cursor, style).Render(t.Meter.Fit(r.text, room))
+}
+
 func (m *Model) unified(t theme.Theme, r row, cursor theme.Cursor) string {
-	gutter := 2*m.numbers + 1
+	gutter := m.gutter()
 	switch r.kind {
 	case rowNote:
 		return text(t, r.text, t.Quiet, gutter, m.width, cursor)
@@ -51,7 +127,7 @@ func (m *Model) unified(t theme.Theme, r row, cursor theme.Cursor) string {
 		return text(t, r.text, t.Hunk, gutter, m.width, cursor)
 	case rowNoEOL:
 		return text(t, noEOL, t.Quiet, gutter, m.width, cursor)
-	case rowLine:
+	case rowLine, rowCardHead, rowCardText, rowCardEnd, rowInset:
 	}
 	line, change := r.new, theme.Unchanged
 	switch {
@@ -74,7 +150,7 @@ func (m *Model) half(t theme.Theme, r row, side Side, width int, cursor theme.Cu
 	if side != m.side {
 		cursor = theme.CursorNone
 	}
-	gutter := m.numbers
+	gutter := m.gutter()
 	line, change := r.new, theme.Added
 	if side == Old {
 		line, change = r.old, theme.Deleted
@@ -96,7 +172,7 @@ func (m *Model) half(t theme.Theme, r row, side Side, width int, cursor theme.Cu
 			note = noEOL
 		}
 		return text(t, note, t.Quiet, gutter, width, cursor)
-	case rowLine:
+	case rowLine, rowCardHead, rowCardText, rowCardEnd, rowInset:
 	}
 	if line == nil {
 		return text(t, strings.Repeat("╌", max(0, width-gutter-2)), t.Quiet, gutter, width, cursor)

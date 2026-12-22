@@ -180,22 +180,68 @@ func (g Generation) File(ctx context.Context, file int) (reviewapi.FileDiff, err
 	return d, err
 }
 
-// call is one request. A zero generation names none.
+// Draft returns the comments and the other parts of the review that its clients change.
+func (g Generation) Draft(ctx context.Context) (reviewapi.Draft, error) {
+	var d reviewapi.Draft
+	err := g.get(ctx, "/api/draft", nil, &d)
+	return d, err
+}
+
+// CreateComment adds a comment. The caller chooses the id, so that a call whose reply was lost can be made
+// again: the server then returns the comment that the first call made. ErrStaleEdit means that another
+// comment has the id.
+func (g Generation) CreateComment(ctx context.Context, id string, at reviewapi.Placement, body string) (reviewapi.Comment, error) {
+	var c reviewapi.Comment
+	err := g.client.do(ctx, call{
+		method: http.MethodPut, path: commentPath(id), generation: g.id,
+		body: reviewapi.CreateComment{Target: &at, Body: body}, condition: "If-None-Match", tag: "*",
+	}, &c)
+	return c, err
+}
+
+// UpdateComment replaces the body of a comment that the caller knows at version.
+func (g Generation) UpdateComment(ctx context.Context, id string, version int64, body string) (reviewapi.Comment, error) {
+	var c reviewapi.Comment
+	err := g.client.do(ctx, call{
+		method: http.MethodPut, path: commentPath(id), generation: g.id,
+		body: reviewapi.EditComment{Body: body}, condition: "If-Match", tag: versionTag(version),
+	}, &c)
+	return c, err
+}
+
+// DeleteComment removes a comment that the caller knows at version. A comment that is gone already is no
+// error.
+func (g Generation) DeleteComment(ctx context.Context, id string, version int64) error {
+	return g.client.do(ctx, call{
+		method: http.MethodDelete, path: commentPath(id), generation: g.id, condition: "If-Match", tag: versionTag(version),
+	}, nil)
+}
+
+func commentPath(id string) string { return "/api/comments/" + url.PathEscape(id) }
+
+func versionTag(version int64) string { return strconv.Quote(strconv.FormatInt(version, 10)) }
+
+// call is one request. A zero generation names none, and an empty condition header sends none.
 type call struct {
 	body       any
 	query      url.Values
 	method     string
 	path       string
+	condition  string
+	tag        string
 	generation uint64
 }
 
-// do sends the call and decodes its reply into reply, a pointer.
+// do sends the call and decodes its reply into reply, a pointer, or nil for a reply without a body.
 func (c *Client) do(ctx context.Context, q call, reply any) (err error) {
 	resp, err := c.send(ctx, q)
 	if err != nil {
 		return err
 	}
 	defer func() { err = errors.Join(err, resp.Body.Close()) }()
+	if reply == nil {
+		return nil
+	}
 	if err := json.UnmarshalRead(http.MaxBytesReader(nil, resp.Body, maxReply), reply, json.RejectUnknownMembers(true)); err != nil {
 		return fmt.Errorf("read the reply of %s: %w", q.path, err)
 	}
@@ -224,6 +270,9 @@ func (c *Client) send(ctx context.Context, q call) (*http.Response, error) {
 	req.Header.Set(reviewapi.PageHeader, c.page)
 	if q.body != nil {
 		req.Header.Set("Content-Type", "application/json")
+	}
+	if q.condition != "" {
+		req.Header.Set(q.condition, q.tag)
 	}
 	if q.generation != 0 {
 		req.Header.Set(reviewapi.GenerationHeader, strconv.FormatUint(q.generation, 10))

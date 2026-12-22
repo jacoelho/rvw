@@ -21,6 +21,8 @@ const (
 	listWidth = 32
 	// chrome is the lines around the panels: the header, the titles, the rule and the bottom row.
 	chrome = 4
+	// minEditor is the fewest rows for an editor: its box and two lines.
+	minEditor = 4
 )
 
 // tooSmall returns the text shown instead of the screen in a terminal below the minimum size.
@@ -32,7 +34,12 @@ func tooSmall(width, height int) (string, bool) {
 func (m *root) resize() {
 	height := max(0, m.height-chrome)
 	m.tree.Resize(height)
-	m.diff.Resize(m.diffWidth(), height)
+	m.diff.Resize(m.theme.Meter, m.diffWidth(), height)
+	if e := m.editor; e != nil {
+		e.text.Resize(m.theme.Meter, m.diff.BoxWidth(), max(minEditor, height/2))
+		_, y := e.text.Cursor()
+		m.diff.SetInset(&diffview.Inset{Replaces: e.id, At: e.at, Rows: e.text.Rows(), Focus: y})
+	}
 	m.keysTop = max(0, min(m.keysTop, len(m.keysLines())-m.dialogHeight()))
 }
 
@@ -46,7 +53,22 @@ func (m *root) diffWidth() int {
 func (m *root) View() tea.View {
 	v := tea.NewView(m.frame())
 	v.AltScreen = true
+	v.Cursor = m.textCursor()
 	return v
+}
+
+// textCursor returns where the terminal shows its cursor: in the editor, while that has the keys.
+func (m *root) textCursor() *tea.Cursor {
+	if _, small := tooSmall(m.width, m.height); small || m.mode() != modeEditor {
+		return nil
+	}
+	left, top := m.diff.InsetAt()
+	x, y := m.editor.text.Cursor()
+	x, y = x+left+m.width-m.diffWidth(), y+top
+	if y < 0 || y >= m.height-chrome || x >= m.width {
+		return nil
+	}
+	return tea.NewCursor(x, y+chrome-1)
 }
 
 func (m *root) frame() string {
@@ -64,17 +86,33 @@ func (m *root) frame() string {
 		lines = append(lines, fit(" Loading…", m.width), m.rule(heavy, "", m.width))
 		lines = append(lines, blank(m.width, m.height-chrome))
 	}
-	lines = append(lines, m.theme.Quiet.Render(fit(" "+hints(m.mode(), m.width-1), m.width)))
+	lines = append(lines, m.bottom())
 	screen := strings.Join(lines, "\n")
 	switch m.dialog {
 	case dialogQuit:
-		return m.ask(screen, "Quit", quitText)
+		text := quitText
+		if m.editor != nil && m.editor.text.Changed() {
+			text += "\n\nThe text you are writing is unsaved. Quitting loses it."
+		}
+		return m.ask(screen, "Quit", text)
+	case dialogDrop:
+		return m.ask(screen, "Unsaved text", "Drop the text you wrote?")
+	case dialogDelete:
+		return m.ask(screen, "Delete", "Delete this comment?\n\n"+m.theme.Meter.Fit(m.deleting.Body, min(askWidth, m.width-4)))
 	case dialogKeys:
 		all := m.keysLines()
 		return m.overlay(screen, "Keys", all[m.keysTop:min(len(all), m.keysTop+m.dialogHeight())])
 	case dialogNone:
 	}
 	return screen
+}
+
+// bottom draws the last row: a message, or the keys.
+func (m *root) bottom() string {
+	if m.flash != "" && !m.mode().alone() {
+		return m.theme.Text.Render(m.theme.Meter.Fit(" "+m.flash, m.width))
+	}
+	return m.theme.Quiet.Render(m.theme.Meter.Fit(" "+hints(m.mode(), m.width-1), m.width))
 }
 
 func blank(width, height int) string {
@@ -232,7 +270,11 @@ func (m *root) diffPanel(width int) string {
 	if m.shown == none {
 		return title + m.message(m.notice, width)
 	}
-	return title + m.diff.View(m.theme, m.cursor(panelDiff))
+	cursor, inset := m.cursor(panelDiff), ""
+	if m.editor != nil {
+		cursor, inset = theme.CursorResting, m.editor.text.View(m.theme)
+	}
+	return title + m.diff.View(m.theme, cursor, inset)
 }
 
 func (m *root) message(text string, width int) string {
@@ -253,10 +295,12 @@ func (m *root) keysLines() []string {
 // dialogHeight is the most lines of text that a dialog shows.
 func (m *root) dialogHeight() int { return max(1, m.height-chrome) }
 
+// askWidth is the widest text of a question.
+const askWidth = 48
+
 // ask draws a dialog with a question, in lines that fit the screen.
 func (m *root) ask(screen, title, text string) string {
-	const widest = 48
-	return m.overlay(screen, title, strings.Split(ansi.Wordwrap(text, min(widest, m.width-4), ""), "\n"))
+	return m.overlay(screen, title, strings.Split(ansi.Wordwrap(text, min(askWidth, m.width-4), ""), "\n"))
 }
 
 // overlay draws a dialog over the screen, in the middle and above the bottom row.

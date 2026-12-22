@@ -121,19 +121,28 @@ export interface EarlierPlacement {
 /** How far rename detection ran for the changed-file list. */
 export type RenameDetection = "full" | "missing_blobs" | "limit_exceeded";
 
-export interface Session {
-  readonly source: string;
-  readonly renameDetection: RenameDetection;
-  readonly files: readonly ChangedFile[];
+/** The part of a review that its pages and terminals change. */
+export interface DraftFields {
   readonly comments: readonly Comment[];
   readonly summary: string;
   readonly viewed: readonly number[];
+  /** The draft's Hide whitespace setting (REQ-DIFF-012). */
+  readonly hideWhitespace: boolean;
+}
+
+export interface Draft extends DraftFields {
+  /** StatusReply.draft for this content. */
+  readonly revision: number;
+}
+
+export interface Session extends DraftFields {
+  readonly source: string;
+  readonly renameDetection: RenameDetection;
+  readonly files: readonly ChangedFile[];
   readonly quoteLimits: QuoteLimits;
   readonly searchLimits: SearchLimits;
   /** How often to poll GET /api/status, in milliseconds; the server derives it from its close grace (Q-42). */
   readonly statusIntervalMs: number;
-  /** The draft's Hide whitespace setting (REQ-DIFF-012). */
-  readonly hideWhitespace: boolean;
   /** The newest delivery the review ledger records, or undefined when it records none. */
   readonly lastReviewAt: Date | undefined;
   readonly earlier: readonly EarlierComment[];
@@ -396,6 +405,8 @@ export interface StatusReply {
   readonly derivation: DeriveState;
   /** Rises when the arrangement may have changed. */
   readonly arrangement: number;
+  /** Rises when a client changes the draft. */
+  readonly draft: number;
 }
 
 /**
@@ -640,6 +651,12 @@ export class Api {
   /** Unchanged lines from..to of a gap; since asks for a gap of the interdiff. */
   async context(i: number, from: number, to: number, since: boolean, signal?: AbortSignal): Promise<ContextLines> {
     return toContextLines(await this.json("GET", `/api/file/context?i=${i}&from=${from}&to=${to}${since ? "&scope=since" : ""}`, undefined, signal));
+  }
+
+  /** The draft as it is now. */
+  async draft(): Promise<Draft> {
+    const o = obj(await this.json("GET", "/api/draft"), "draft");
+    return { ...toDraftFields(o), revision: num(o["draft"], "draft counter") };
   }
 
   /**
@@ -956,20 +973,26 @@ function toFile(v: unknown): ChangedFile {
   };
 }
 
+function toDraftFields(o: Record<string, unknown>): DraftFields {
+  return {
+    comments: arr(o["comments"], "comments").map(toComment),
+    summary: str(o["summary"], "summary"),
+    viewed: arr(o["viewed"], "viewed").map((i) => num(i, "viewed index")),
+    hideWhitespace: bool(o["hide_whitespace"], "hide_whitespace"),
+  };
+}
+
 function toSession(v: unknown): Session {
   const o = obj(v, "session");
   const files = arr(o["files"], "files").map(toFile);
   return {
+    ...toDraftFields(o),
     source: str(o["source"], "source"),
     renameDetection: oneOf(o["rename_detection"], ["full", "missing_blobs", "limit_exceeded"] as const, "rename_detection"),
     files,
-    comments: arr(o["comments"], "comments").map(toComment),
-    summary: str(o["summary"], "summary"),
-    viewed: arr(o["viewed"], "viewed").map((i) => num(i, "viewed index")),
     quoteLimits: toQuoteLimits(o["quotes"]),
     searchLimits: toSearchLimits(o["search"]),
     statusIntervalMs: toStatusInterval(o["status_interval_ms"]),
-    hideWhitespace: bool(o["hide_whitespace"], "hide_whitespace"),
     lastReviewAt: o["last_review_at"] === undefined ? undefined : date(o["last_review_at"], "last_review_at"),
     earlier: o["earlier"] === undefined ? [] : arr(o["earlier"], "earlier").map((e) => toEarlier(e, files.length)),
     generation: toGeneration(o["generation"]),
@@ -1302,6 +1325,7 @@ function toStatus(v: unknown): StatusReply {
     whitespaceError: optStr(o["whitespace_error"], "whitespace_error") ?? "",
     derivation: oneOf(o["derivation"], DERIVE_STATES, "derivation"),
     arrangement: num(o["arrangement"], "arrangement counter"),
+    draft: num(o["draft"], "draft counter"),
   };
 }
 

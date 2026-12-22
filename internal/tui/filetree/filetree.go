@@ -14,9 +14,10 @@ import (
 
 // Facts is what the list shows about the files, by file index.
 type Facts struct {
-	Counts map[int]reviewapi.FileCount
-	Viewed map[int]bool
-	Files  []reviewapi.File
+	Counts   map[int]reviewapi.FileCount
+	Comments map[int]int // the number of comments
+	Viewed   map[int]bool
+	Files    []reviewapi.File
 }
 
 // Model is the list. The zero value is empty.
@@ -115,16 +116,49 @@ func (m *Model) MoveFile(step int) {
 	}
 }
 
+// MoveToFile moves the cursor to the next file that want accepts, or to the previous one when step is
+// negative, and expands the groups around it. It returns false, and stays, when there is none.
+func (m *Model) MoveToFile(step int, want func(file int) bool) bool {
+	if len(m.shown) == 0 {
+		return false
+	}
+	for i := m.shown[m.cursor] + step; 0 <= i && i < len(m.rows); i += step {
+		if f := m.rows[i].File; f != nil && want(*f) {
+			m.expandAbove(i)
+			m.cursor = slices.Index(m.shown, i)
+			return true
+		}
+	}
+	return false
+}
+
+func (m *Model) expandAbove(i int) {
+	depth := m.rows[i].Depth
+	for ; i >= 0 && depth > 0; i-- {
+		if r := m.rows[i]; r.Depth < depth {
+			depth = r.Depth
+			if m.collapsed(r) {
+				m.toggle(r)
+			}
+		}
+	}
+	m.show()
+}
+
+func (m *Model) toggle(r reviewapi.ArrangementRow) {
+	if m.toggled == nil {
+		m.toggled = make(map[string]bool)
+	}
+	m.toggled[r.Key] = !m.toggled[r.Key]
+}
+
 // Fold collapses or expands the group at the cursor. It returns false when there is none.
 func (m *Model) Fold() bool {
 	r, ok := m.row()
 	if !ok || r.File != nil || r.Kind == reviewapi.ArrangementOther {
 		return false
 	}
-	if m.toggled == nil {
-		m.toggled = make(map[string]bool)
-	}
-	m.toggled[r.Key] = !m.toggled[r.Key]
+	m.toggle(r)
 	m.show()
 	return true
 }
@@ -203,10 +237,14 @@ func fileText(f Facts, file int, label string) (left, right string) {
 		viewed = theme.Viewed
 	}
 	left = " " + viewed + " " + string(f.Files[file].Status) + " " + label
-	if c, ok := f.Counts[file]; ok {
-		right = CountText(c)
+	var parts []string
+	if n := f.Comments[file]; n > 0 {
+		parts = append(parts, fmt.Sprintf("%s%d", theme.Commented, n))
 	}
-	return left, right
+	if c, ok := f.Counts[file]; ok {
+		parts = append(parts, CountText(c))
+	}
+	return left, strings.Join(parts, " ")
 }
 
 // CountText is a file's line counts as the UI shows them.

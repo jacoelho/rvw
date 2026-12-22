@@ -1,7 +1,7 @@
 // The page's copy of the review. The server is authoritative: State is the one writer of every
 // fact here, and applies a change only after the server has saved it.
 
-import { type Api, type ChangedFile, type Comment, type CommentSite, type DeriveState, compareOrder, type Diagram, type EarlierComment, type InterfaceChange, type EarlierPlacement, type EarlierStatus, HttpError, type LineCount, type MovedComment, type Placement, type QuoteLimits, type RenameDetection, type ReviewStep, type SearchLimits, type Session, type Side } from "./api";
+import { type Api, type ChangedFile, type Comment, type CommentSite, type DeriveState, compareOrder, type Diagram, type DraftFields, type EarlierComment, type InterfaceChange, type EarlierPlacement, type EarlierStatus, HttpError, type LineCount, type MovedComment, type Placement, type QuoteLimits, type RenameDetection, type ReviewStep, type SearchLimits, type Session, type Side } from "./api";
 
 /**
  * What changed, for listeners to refresh only what shows it:
@@ -17,7 +17,7 @@ import { type Api, type ChangedFile, type Comment, type CommentSite, type Derive
 export type Change = "draft" | "counts" | "generated" | "changed" | "superseded" | "whitespace" | "hide" | "derivation";
 
 /** The server calls State makes. */
-export type ReviewApi = Pick<Api, "session" | "createComment" | "editComment" | "deleteComment" | "deleteComments" | "setViewed" | "setSummary" | "status" | "setHideWhitespace" | "copyEarlier">;
+export type ReviewApi = Pick<Api, "draft" | "createComment" | "editComment" | "deleteComment" | "deleteComments" | "setViewed" | "setSummary" | "status" | "setHideWhitespace" | "copyEarlier">;
 
 /**
  * How saving a comment ended. A refused save (412) reloads the comments from the server first.
@@ -67,6 +67,8 @@ export class State {
   private hideWs: boolean;
   private deriveState: DeriveState;
   private arrangementCounter = 0;
+  /** The revision of the draft last loaded; 0 is none. */
+  private draftRevision = 0;
   private readonly listeners = new Set<(c: Change) => void>();
   /** The last write in flight; writes run one at a time, so they apply in the order they were made. */
   private writing: Promise<unknown> = Promise.resolve();
@@ -298,6 +300,8 @@ export class State {
       return;
     }
     this.arrangementCounter = s.arrangement;
+    // Loaded between writes, so a reply from before a write cannot undo it here.
+    if (s.draft !== this.draftRevision) await this.write(() => this.reload());
     if (s.changed !== this.sourceChanged) {
       this.sourceChanged = s.changed;
       this.notify("changed");
@@ -379,13 +383,32 @@ export class State {
     return comment ? { kind: "changed", comment } : { kind: "deleted" };
   }
 
-  /** Replaces the comments with the server's. */
+  /** Replaces the draft with the server's. */
   private async reload(): Promise<ReadonlyMap<string, Comment>> {
-    const s = await this.api.session();
+    const d = await this.api.draft();
+    this.draftRevision = d.revision;
+    this.summaryValue = d.summary;
+    const changed = !this.shows(d);
     this.commentById.clear();
-    for (const c of s.comments) this.commentById.set(c.id, c);
-    this.notify("draft");
+    for (const c of d.comments) this.commentById.set(c.id, c);
+    this.viewedFiles.clear();
+    for (const i of d.viewed) this.viewedFiles.add(i);
+    if (changed) this.notify("draft");
+    if (d.hideWhitespace !== this.hideWs) {
+      this.hideWs = d.hideWhitespace;
+      this.notify("hide");
+    }
     return this.commentById;
+  }
+
+  /** Whether this copy holds d's comments and viewed marks. A comment's version names its content. */
+  private shows(d: DraftFields): boolean {
+    return (
+      d.comments.length === this.commentById.size &&
+      d.comments.every((c) => this.commentById.get(c.id)?.version === c.version) &&
+      d.viewed.length === this.viewedFiles.size &&
+      d.viewed.every((i) => this.viewedFiles.has(i))
+    );
   }
 
   private notify(c: Change): void {

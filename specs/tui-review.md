@@ -227,3 +227,33 @@ Case: a comment in green on an added line.
 
 Assumed: The TUI uses its colours for a dark background.
 Case: a terminal that never answers the question for its background colour.
+
+## TUR-46 Comment changed elsewhere during an edit
+
+Assumed: The save is refused with the reason, the text stays, and a second save replaces the other edit.
+Case: the human edits a comment in the TUI while the browser saves another text for it.
+
+## TUR-47 Comment deleted elsewhere during an edit
+
+Assumed: The save is refused with the reason, the text stays, and a second save adds it as a new comment.
+Case: the human edits a comment in the TUI while the browser deletes it.
+
+## TUR-48 Saving an empty comment
+
+Assumed: Nothing is saved, and the editor stays open and asks for text.
+Case: the human types one space and presses Ctrl+S.
+
+## TUR-49 Comment that the terminal editor cannot keep
+
+Assumed: The editor does not open, and the bottom row tells the human to edit the comment in the browser.
+Case: an agent comment that contains a terminal escape character.
+
+## TUR-50 Next comment after the last one of a file
+
+Assumed: `]` goes to the first comment of the next file that has one, and stops at the last comment.
+Case: comments in the first and the third file, and the cursor is on the one in the first.
+
+## TUR-51 Quitting while a comment is being saved
+
+Assumed: The TUI waits up to 2 seconds for the save before it exits.
+Case: the human presses Ctrl+S, then at once Ctrl+C and `y`.

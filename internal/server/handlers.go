@@ -161,16 +161,8 @@ func (s *Server) getSession(w http.ResponseWriter, r *http.Request, g *generatio
 		}
 		out.Earlier = append(out.Earlier, j)
 	}
-	v := s.cfg.Session.Draft()
-	out.Comments = make([]reviewapi.Comment, len(v.Comments))
-	for k, c := range v.Comments {
-		out.Comments[k] = toCommentJSON(c)
-	}
-	out.Viewed = make([]int, len(v.Viewed))
-	for k, m := range v.Viewed {
-		out.Viewed[k] = m.File
-	}
-	out.Summary, out.HideWhitespace = v.Summary, v.HideWhitespace
+	d := s.draft()
+	out.Comments, out.Viewed, out.Summary, out.HideWhitespace = d.Comments, d.Viewed, d.Summary, d.HideWhitespace
 	for _, st := range s.cfg.Session.Steps() {
 		out.Steps = append(out.Steps, reviewapi.Step{Title: st.Title, Note: st.Note, Files: st.Files})
 	}
@@ -183,6 +175,27 @@ func (s *Server) getSession(w http.ResponseWriter, r *http.Request, g *generatio
 	out.Derives = g.reads.derived.eligible()
 	s.writeJSON(w, out)
 	s.facts.sessionServed()
+}
+
+func (s *Server) getDraft(w http.ResponseWriter, _ *http.Request) {
+	s.writeJSON(w, s.draft())
+}
+
+func (s *Server) draft() reviewapi.Draft {
+	// Read first, so a write in between makes a client load the draft once more instead of missing it.
+	revision := s.cfg.Session.Revision()
+	v := s.cfg.Session.Draft()
+	out := reviewapi.Draft{
+		Comments: make([]reviewapi.Comment, len(v.Comments)), Summary: v.Summary,
+		Viewed: make([]int, len(v.Viewed)), HideWhitespace: v.HideWhitespace, Draft: revision,
+	}
+	for k, c := range v.Comments {
+		out.Comments[k] = toCommentJSON(c)
+	}
+	for k, m := range v.Viewed {
+		out.Viewed[k] = m.File
+	}
+	return out
 }
 
 // getFile returns file i's diff. With scope=since it is the interdiff when the file has one
@@ -794,7 +807,7 @@ func (s *Server) getStatus(w http.ResponseWriter, r *http.Request) {
 		Generated: v.generated, GeneratedDone: v.genDone, GeneratedError: v.genErr,
 		Whitespace: v.ws, WhitespaceDone: v.wsDone, WhitespaceError: v.wsErr,
 		Derivation:  reviewapi.DerivationState(g.reads.derived.report.Load().State),
-		Arrangement: s.arranged.Load(),
+		Arrangement: s.arranged.Load(), Draft: s.cfg.Session.Revision(),
 	}
 	for k, fc := range v.counts {
 		out.Counts[k] = reviewapi.FileCount{I: fc.i, Added: fc.c.Added, Deleted: fc.c.Deleted, Binary: fc.c.Binary}

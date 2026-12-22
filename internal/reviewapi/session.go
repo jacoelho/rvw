@@ -32,6 +32,16 @@ type Session struct { //nolint:govet // fieldalignment: field order is the JSON 
 	Derives bool `json:"derives,omitzero"`
 }
 
+// Draft is the reply of GET /api/draft: the part of a Session that the clients of a review change.
+type Draft struct {
+	Comments       []Comment `json:"comments"`
+	Summary        string    `json:"summary"`
+	Viewed         []int     `json:"viewed"`
+	HideWhitespace bool      `json:"hide_whitespace"`
+	// Draft is Status.Draft for this content.
+	Draft uint64 `json:"draft"`
+}
+
 // RenameDetection says whether Git looked for every rename.
 type RenameDetection string
 

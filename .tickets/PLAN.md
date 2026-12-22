@@ -34,7 +34,7 @@ Tickets 01 to 03 change the server and the web UI only, so the TUI starts on one
 - [x] [Review a running review with rvw attach](04-attach.md)
 - [x] [Handle several reviews, lost terminals and other versions](05-several-clients.md)
 - [x] [Fit the screen to the terminal](06-layout-and-colour.md)
-- [ ] [Write and edit comments](07-comments.md)
+- [x] [Write and edit comments](07-comments.md)
 - [ ] [Finish the review from the TUI](08-finish.md)
 - [ ] [Run the TUI when a human starts rvw in a terminal](09-human-terminal.md)
 - [ ] [Open the TUI in a pane beside the agent](10-pane.md)
@@ -118,3 +118,9 @@ Tickets 01 to 03 change the server and the web UI only, so the TUI starts on one
 - TUL-29 Tested: internal/review/running_test.go TestRunningReviewsListsLiveReviewsOfTheWorktreeOldestFirst
 - TUR-44 Tested: internal/tui/theme/theme_test.go TestTextIsReadable
 - TUR-45 Tested: internal/tui/screen_internal_test.go TestTerminalWithoutAnswerGetsDarkColours
+- TUR-46 Tested: internal/tui/comments_internal_test.go TestSaveOverAnotherClientsEditAsksAgain
+- TUR-47 Tested: internal/tui/comments_internal_test.go TestSaveOfACommentDeletedElsewhereAddsIt
+- TUR-48 Tested: internal/tui/comments_internal_test.go TestBlankCommentIsNotSent
+- TUR-49 Tested: internal/tui/composer/composer_test.go TestTextThatWouldChangeIsRefused
+- TUR-50 Tested: internal/tui/comments_internal_test.go TestCommentKeysReachOtherFiles
+- TUR-51 Tested: internal/tui/writer_internal_test.go TestFinishRunsEachPendingWriteOnce

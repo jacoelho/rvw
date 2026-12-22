@@ -19,8 +19,8 @@ func view(m *diffview.Model, height int) string {
 }
 
 func viewWide(m *diffview.Model, width, height int) string {
-	m.Resize(width, height)
-	lines := strings.Split(ansi.Strip(m.View(theme.New(cells.Meter{}, theme.Dark), theme.CursorActive)), "\n")
+	m.Resize(cells.Meter{}, width, height)
+	lines := strings.Split(ansi.Strip(m.View(theme.New(cells.Meter{}, theme.Dark), theme.CursorActive, "")), "\n")
 	for i := range lines {
 		lines[i] = strings.TrimRight(lines[i], " ")
 	}
@@ -90,7 +90,7 @@ func TestMoveHunkStopsAtTheLastHunk(t *testing.T) {
 func TestSideBySide(t *testing.T) {
 	t.Parallel()
 	var m diffview.Model
-	m.Resize(100, 8)
+	m.Resize(cells.Meter{}, 100, 8)
 	m.Show(reviewapi.File{}, reviewapi.FileDiff{Kind: reviewapi.KindText, Hunks: []reviewapi.Hunk{{
 		Header: "@@ -1,3 +1,2 @@",
 		Blocks: []reviewapi.Block{
@@ -135,9 +135,9 @@ func TestChangedWordsAndSyntaxKeepTheText(t *testing.T) {
 			Spans: reviewapi.Spans{{Text: emoji + " := "}, {Class: highlight.ClassKeyword, Text: "old"}},
 		}},
 	}}}}})
-	m.Resize(40, 2)
+	m.Resize(cells.Meter{}, 40, 2)
 	plain := theme.New(cells.Meter{}, theme.NoColor)
-	got := m.View(plain, theme.CursorResting)
+	got := m.View(plain, theme.CursorResting, "")
 	if want := plain.Word(theme.CursorResting, theme.Added).Render("old"); !strings.Contains(got, want) {
 		t.Errorf("the changed word is not %q in %q", want, got)
 	}

@@ -50,14 +50,16 @@ All routes keep the existing authentication, Host check and generation header.
 | --- | --- | --- |
 | New `GET /api/arrangement?order=agent\|tree&filter=` | `{"version":3,"order":[4,0,1],"rows":[{"kind":"vendored","key":"d:vendor","label":"vendor","depth":0,"count":2,"collapsed":true},{"kind":"file","key":"f:4","label":"api.go","depth":1,"file":4}]}` | One owner for order and groups. `order` ignores the filter. A row contains the deeper rows after it. `collapsed` is the starting state; a client keeps its own toggles by `key` |
 | New `GET /api/files?q=` | `{"files":[{"file":4,"ranges":[[0,3]]}]}`, best first, at most 50, as the page shows today | One copy of the ranking rule |
-| New `GET /api/draft` | The session's `comments`, `summary`, `viewed`, `hide_whitespace`, plus `draft` | Reload after another client's write (TUL-12) without the whole session |
+| New `GET /api/draft` | The session's `comments`, `summary`, `viewed`, `hide_whitespace`, plus the counter `draft` | Reload after another client's write (TUL-12) without the whole session |
 | New `GET /api/presence` | Reply headers at once, then no bytes until the session ends | A lost connection is that client's close notice (TUL-11) |
 | `GET /api/status` gains `draft` and `arrangement` | Counters | Say when to reload each. `arrangement` rises when generated or whitespace-only marks land, or Hide whitespace changes |
-| Draft writes return a `Rvw-Draft` header | The counter after the write | A client that sees exactly one more than it knew made the only change, and does not reload |
 | `maxStatusInterval` 5 s to 4 s | | At 5 s plus one request, TUL-12's 5 s limit fails |
 
 `draft` is one counter in `review.Session`, raised under the lock that saves the draft. It starts at 1 for each
-process and is not persisted.
+process and is not persisted. The reply of `/api/session` does not have it: a client starts from 0, and reads the draft
+once when the first status names another value. A client's own write also raises it, so each write causes one more
+read of the draft. A header with the counter on each write was rejected: it saves that one small read, and costs a
+second rule for when a counter is current.
 
 Files that already had a comment are grouped from the comments present when the generation started. Today each page
 load decides this again, so two clients could show different orders (TUR-21).
@@ -118,7 +120,7 @@ func (g Generation) Finish(ctx context.Context) (reviewapi.Delivery, error)
 ```
 
 The other generation-bound routes follow the same form: context, quotes, search, derived report, delete, viewed,
-hide whitespace, earlier copy, summary and result. Draft writes also return the `Rvw-Draft` counter.
+hide whitespace, earlier copy, summary and result.
 
 - A generation-bound call without a generation does not compile, because those methods exist only on `Generation`.
 - `Client` is safe for concurrent use. Results belong to the caller. There is no `Close`.
@@ -190,15 +192,17 @@ func (m *Model) View(t theme.Theme, f Facts, width int, cursor theme.Cursor) str
 
 Contracts that the signatures do not show:
 
-- **The editor under a line.** `diffview.ReserveRows(target, height)` keeps rows free and `Reserved()` says where they
-  are. The root draws `composer` there, so the two never import each other. When the line scrolls away, the text stays
-  and a status line says where the editor is.
+- **The editor under a line.** `diffview.SetInset` keeps rows free below a line or in place of a comment, and
+  `InsetAt` says where they are. The root draws `composer` there, so the two never import each other. While the editor
+  is open, the diff scrolls with the text cursor.
+- **One write at a time.** The root sends the changes of the draft, and the reads of it, from one queue of at most 64.
+  So a reply never shows an older draft than the reply before it. After the human quits, the queue has 2 s to finish.
 - **The root alone changes review state**, and only after the server saved it, as `State` does on the web.
 - **Copies share memory.** A kept copy of a `composer.Model` changes when the current one is edited, because Bubbles'
   text area shares its buffer. Keep `Text()`, never an old model.
 - **Text the editor alters.** Bubbles turns a tab into four spaces, a CRLF into two line ends, drops control
   characters and cuts at 10,000 lines. Bodies are already stored with LF. Saving untouched text sends nothing. A
-  comment over the line limit opens read-only.
+  comment that would lose anything but its tabs does not open, and the bottom row names the browser instead.
 - **Word ranges** are UTF-16 offsets on the wire. One function in `worddiff` converts them to byte offsets.
 - **Hidden characters** become marks in the TUI, as on the web; Q-70 rejects doing it on the server. The Go port and
   `visible.ts` are tested against one shared file of cases.

@@ -57,7 +57,7 @@ const (
 	minCloseGrace = 2 * time.Millisecond
 	// maxStatusInterval caps the UI's status poll; with defaultCheckInterval it keeps the change
 	// notice within REQ-SES-010's 20 s.
-	maxStatusInterval = 5 * time.Second
+	maxStatusInterval = 4 * time.Second
 	// defaultCheckInterval is Config.CheckInterval's default (REQ-SES-014).
 	defaultCheckInterval = 10 * time.Second
 	readHeaderTimout     = 10 * time.Second
@@ -274,6 +274,7 @@ func (s *Server) handler(addr string) http.Handler {
 	// generation the page shows; the session document is the current one's. Status, cancel,
 	// presence and the close notice are not: they work while a refresh runs and from a page showing any generation.
 	api.HandleFunc("GET /api/session", s.loading(s.getSession))
+	api.HandleFunc("GET /api/draft", s.bound(draftOnly(s.getDraft)))
 	api.HandleFunc("GET /api/arrangement", s.bound(s.getArrangement))
 	api.HandleFunc("GET /api/files", s.bound(s.getFiles))
 	api.HandleFunc("GET /api/file", s.bound(s.getFile))

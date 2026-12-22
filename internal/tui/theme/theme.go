@@ -11,17 +11,22 @@ import (
 	"github.com/jacoelho/rvw/internal/tui/cells"
 )
 
-// Viewed is the sign of a viewed file.
-const Viewed = "✓"
+// The signs of a viewed file and, before their number, of comments.
+const (
+	Viewed    = "✓"
+	Commented = "●"
+)
 
 // Cursor says how a row shows the cursor of its panel.
 type Cursor uint8
 
-// The cursors: none, that of a panel without the focus, and that of the panel with it.
+// The cursors: none, that of a panel without the focus, that of the panel with it, and a row that is
+// selected together with the row at the cursor.
 const (
 	CursorNone Cursor = iota
 	CursorResting
 	CursorActive
+	CursorSelected
 )
 
 // Sign returns the mark in a row's first column.
@@ -31,6 +36,8 @@ func (c Cursor) Sign() string {
 		return "▸"
 	case CursorResting:
 		return "·"
+	case CursorSelected:
+		return "┃"
 	case CursorNone:
 	}
 	return " "
@@ -128,15 +135,15 @@ func New(m cells.Meter, p Palette) Theme {
 	}
 }
 
-// Row returns base, or the style of the row at the active cursor.
+// Row returns base, or the style of a row at the active cursor or in its selection.
 func (t Theme) Row(c Cursor, base lipgloss.Style) lipgloss.Style {
-	if c != CursorActive {
+	if c != CursorActive && c != CursorSelected {
 		return base
 	}
 	if _, none := base.GetBackground().(lipgloss.NoColor); none && t.cursor != nil {
 		base = base.Background(t.cursor)
 	}
-	return base.Bold(true)
+	return base.Bold(c == CursorActive || base.GetBold())
 }
 
 // Gutter returns the style of a line's number and sign.
