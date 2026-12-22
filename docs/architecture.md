@@ -438,7 +438,7 @@ Designed for at least 1,000 changed files of 10,000 lines each and up to 4,096 c
   A ref under `refs/rvw/` that `KeepTrees` could not have written (another name, or not a commit) is never listed,
   deleted or counted.
 
-## Terminal UI (contract revision 23, proposed)
+## Terminal UI (contract revision 23)
 
 [Q-72](decisions.md#q-72--terminal-ui) records the decision.
 

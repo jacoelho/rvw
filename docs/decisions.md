@@ -1932,7 +1932,7 @@ Rejected:
 
 ## Q-72 — Terminal UI
 
-Asked for by the repository owner on 2026-12-22; proposed for contract revision 23. Agents run inside terminal
+Accepted by the repository owner on 2026-12-22 for contract revision 23. Agents run inside terminal
 multiplexers such as Rex and herdr, where a browser window takes the human away from the agent. rvw therefore gets a
 terminal UI for the same review.
 

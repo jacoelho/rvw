@@ -210,195 +210,195 @@ Case: `NO_COLOR=1 rvw attach`.
 
 ## TUR-42 Order of equal search results
 
-Assumed: Equal results and an empty search follow the file order the human chose.
+Rule: Equal results and an empty search follow the file order the human chose.
 Case: a change with review steps, and the human has switched the file list to Tree.
 
 ## TUR-43 Focus when the TUI opens
 
-Assumed: The file list has the focus.
+Rule: The file list has the focus.
 Case: the human runs `rvw attach` and presses Down.
 
 ## TUR-44 Contrast of text
 
-Assumed: Text has a contrast of at least 4.5 to 1 with its background, on a black and on a white terminal.
+Rule: Text has a contrast of at least 4.5 to 1 with its background, on a black and on a white terminal.
 Case: a comment in green on an added line.
 
 ## TUR-45 Terminal that does not name its background
 
-Assumed: The TUI uses its colours for a dark background.
+Rule: The TUI uses its colours for a dark background.
 Case: a terminal that never answers the question for its background colour.
 
 ## TUR-46 Comment changed elsewhere during an edit
 
-Assumed: The save is refused with the reason, the text stays, and a second save replaces the other edit.
+Rule: The save is refused with the reason, the text stays, and a second save replaces the other edit.
 Case: the human edits a comment in the TUI while the browser saves another text for it.
 
 ## TUR-47 Comment deleted elsewhere during an edit
 
-Assumed: The save is refused with the reason, the text stays, and a second save adds it as a new comment.
+Rule: The save is refused with the reason, the text stays, and a second save adds it as a new comment.
 Case: the human edits a comment in the TUI while the browser deletes it.
 
 ## TUR-48 Saving an empty comment
 
-Assumed: Nothing is saved, and the editor stays open and asks for text.
+Rule: Nothing is saved, and the editor stays open and asks for text.
 Case: the human types one space and presses Ctrl+S.
 
 ## TUR-49 Comment that the terminal editor cannot keep
 
-Assumed: The editor does not open, and the bottom row tells the human to edit the comment in the browser.
+Rule: The editor does not open, and the bottom row tells the human to edit the comment in the browser.
 Case: an agent comment that contains a terminal escape character.
 
 ## TUR-50 Next comment after the last one of a file
 
-Assumed: `]` goes to the first comment of the next file that has one, and stops at the last comment.
+Rule: `]` goes to the first comment of the next file that has one, and stops at the last comment.
 Case: comments in the first and the third file, and the cursor is on the one in the first.
 
 ## TUR-51 Quitting while a comment is being saved
 
-Assumed: The TUI waits up to 2 seconds for the save before it exits.
+Rule: The TUI waits up to 2 seconds for the save before it exits.
 Case: the human presses Ctrl+S, then at once Ctrl+C and `y`.
 
 ## TUR-52 When the summary is saved
 
-Assumed: The summary is saved when Finish closes, copies or sends, and Finish stays open when that fails.
+Rule: The summary is saved when Finish closes, copies or sends, and Finish stays open when that fails.
 Case: the human types a summary and presses Esc.
 
 ## TUR-53 Review that changed between copying and sending
 
-Assumed: Copy and send puts the review that was sent on the clipboard.
+Rule: Copy and send puts the review that was sent on the clipboard.
 Case: the browser saves a comment between the copy and the send.
 
 ## TUR-54 Copy that fails
 
-Assumed: Copy and send does not send, and Finish shows the reason.
+Rule: Copy and send does not send, and Finish shows the reason.
 Case: `pbcopy` exits 1.
 
 ## TUR-55 Delete all with a filter
 
-Assumed: Only the comments that the filter shows are deleted, after a question that gives their number.
+Rule: Only the comments that the filter shows are deleted, after a question that gives their number.
 Case: the human shows only the agent's comments and presses `X`.
 
 ## TUR-56 Delete all over another client's change
 
-Assumed: Nothing is deleted, and Finish shows the current comments and asks to try again.
+Rule: Nothing is deleted, and Finish shows the current comments and asks to try again.
 Case: the browser edited one of the comments a second earlier.
 
 ## TUR-57 Holding Ctrl+S
 
-Assumed: Where the terminal reports key repeats, a repeated Ctrl+S does nothing.
+Rule: Where the terminal reports key repeats, a repeated Ctrl+S does nothing.
 Case: the human holds Ctrl+S in the diff.
 
 ## TUR-58 First screen of a review with diagrams
 
-Assumed: The TUI opens on the first diagram.
+Rule: The TUI opens on the first diagram.
 Case: the agent's seed has two diagrams.
 
 ## TUR-59 Diagram node with several files
 
-Assumed: `Enter` shows the node's files in the order of the file list, and the human chooses one.
+Rule: `Enter` shows the node's files in the order of the file list, and the human chooses one.
 Case: a node names three files in another order than the review steps.
 
 ## TUR-60 Diagram node without files
 
-Assumed: `Enter` does nothing, and the bottom row does not offer it.
+Rule: `Enter` does nothing, and the bottom row does not offer it.
 Case: a node for a service outside the repository.
 
 ## TUR-61 Refresh that removes the diagrams
 
-Assumed: The TUI shows the files, and the diagram keys are gone.
+Rule: The TUI shows the files, and the diagram keys are gone.
 Case: the human reads a diagram while another client refreshes to a review without any.
 
 ## TUR-62 Mouse wheel
 
-Assumed: The wheel scrolls the panel under the pointer by 3 rows and does not change the file that is shown.
+Rule: The wheel scrolls the panel under the pointer by 3 rows and does not change the file that is shown.
 Case: the diff has the focus and the human turns the wheel over the file list.
 
 ## TUR-63 Mouse while a question or an editor is open
 
-Assumed: Clicks outside the editor or the question do nothing.
+Rule: Clicks outside the editor or the question do nothing.
 Case: the human clicks another file while a comment has unsaved text.
 
 ## TUR-64 Clicks in lists
 
-Assumed: One click selects a file or a diagram node, and a click on the selected node opens it.
+Rule: One click selects a file or a diagram node, and a click on the selected node opens it.
 Case: the human clicks the same diagram node twice.
 
 ## TUR-65 Dragging over the text of a diff
 
-Assumed: Only a drag that starts on a line number selects lines.
+Rule: Only a drag that starts on a line number selects lines.
 Case: the human drags over the code of three lines.
 
 ## TUR-66 Viewed on a heading
 
-Assumed: `v` marks every file under the heading viewed, or none of them when all are viewed already.
+Rule: `v` marks every file under the heading viewed, or none of them when all are viewed already.
 Case: a directory with three files, one of them viewed.
 
 ## TUR-67 Focus after marking a file viewed
 
-Assumed: The diff shows the next file that is not viewed, and the focus stays in its panel.
+Rule: The diff shows the next file that is not viewed, and the focus stays in its panel.
 Case: the human presses `v` while the diff has the focus.
 
 ## TUR-68 Viewed mark that is not saved
 
-Assumed: The file stays not viewed, and the bottom row says why.
+Rule: The file stays not viewed, and the bottom row says why.
 Case: the disk is full when the human presses `v`.
 
 ## TUR-69 Several notices at once
 
-Assumed: One shows at a time: outdated change, moved comments, limited rename detection, then the last round.
+Rule: One shows at a time: outdated change, moved comments, limited rename detection, then the last round.
 Case: a refresh moved a comment and Git found only exact renames.
 
 ## TUR-70 Closing the notice of an outdated change
 
-Assumed: It stays until the review is refreshed.
+Rule: It stays until the review is refreshed.
 Case: the human presses `Esc` after the agent committed again.
 
 ## TUR-71 Escape among the files
 
-Assumed: Each press takes one step: close the notice, go from the diff to the list, clear the filter.
+Rule: Each press takes one step: close the notice, go from the diff to the list, clear the filter.
 Case: a notice shows while the human reads the diff of a filtered list.
 
 ## TUR-72 Old line of a file that shows changes since the last review
 
-Assumed: The TUI changes to all changes and goes to the line there.
+Rule: The TUI changes to all changes and goes to the line there.
 Case: the human opens an interface change whose code is on the old side.
 
 ## TUR-73 Opening a file that the filter hides
 
-Assumed: The filter is cleared.
+Rule: The filter is cleared.
 Case: the list shows only tests and a search result is another file.
 
 ## TUR-74 Search window during a refresh
 
-Assumed: It stays open and searches the new snapshot for the same text.
+Rule: It stays open and searches the new snapshot for the same text.
 Case: another client refreshes while the human types a search.
 
 ## TUR-75 Earlier comments without a file
 
-Assumed: The Finish screen lists them after the comments, only to read.
+Rule: The Finish screen lists them after the comments, only to read.
 Case: the last review commented on a file that has left the change.
 
 ## TUR-76 First check for a newer change
 
-Assumed: It starts after the line counts are complete.
+Rule: It starts after the line counts are complete.
 Case: a review with 1,000 files opens.
 
 ## TUR-77 Selected node in the drawing
 
-Assumed: Its box has a heavy border.
+Rule: Its box has a heavy border.
 Case: the cursor of the node list is on the third node.
 
 ## TUR-78 Selected node outside the visible part
 
-Assumed: The drawing scrolls until the box of the node is visible.
+Rule: The drawing scrolls until the box of the node is visible.
 Case: the human moves the cursor to a node at the far right of a wide diagram.
 
 ## TUR-79 Path that does not fit
 
-Assumed: It is cut at its start, so the file name stays visible.
+Rule: It is cut at its start, so the file name stays visible.
 Case: the agent order shows full paths in a list of 32 columns.
 
 ## TUR-80 Hidden whitespace in the header
 
-Assumed: The header says "whitespace hidden" while the setting is on and there is room.
+Rule: The header says "whitespace hidden" while the setting is on and there is room.
 Case: the human pressed `h` and then moved to another file.

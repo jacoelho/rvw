@@ -145,45 +145,45 @@ Case: `cat seed.json | rvw last --seed - > review.md` at a shell prompt.
 
 ## TUL-29 Order of the running reviews
 
-Assumed: `rvw attach` lists the reviews from the oldest start to the newest.
+Rule: `rvw attach` lists the reviews from the oldest start to the newest.
 Case: `rvw last` started at 9:00 and `rvw uncommitted` at 10:00 in one worktree.
 
 ## TUL-30 After a review that the agent did not get
 
-Assumed: The TUI stays open until the human closes it, offers to copy the review, and exits 0.
+Rule: The TUI stays open until the human closes it, offers to copy the review, and exits 0.
 Case: the agent closed the stdout pipe before the human sent the review.
 
 ## TUL-31 Send without a reply
 
-Assumed: The TUI says that it is not known whether the agent got the review, and stays open until the human closes it.
+Rule: The TUI says that it is not known whether the agent got the review, and stays open until the human closes it.
 Case: rvw is killed after the human pressed Ctrl+S in Finish.
 
 ## TUL-32 Terminal that cannot draw
 
-Assumed: The browser opens when TERM is unset or `dumb`.
+Rule: The browser opens when TERM is unset or `dumb`.
 Case: an agent runs `rvw last` on a pseudo-terminal that nobody sees, with TERM=dumb.
 
 ## TUL-33 rvw in the background of a shell
 
-Assumed: The browser opens.
+Rule: The browser opens.
 Case: the human types `rvw last &` at a shell prompt.
 
 ## TUL-34 Quitting the TUI in the terminal where rvw was started
 
-Assumed: rvw says that it ends in 10 seconds unless a review page is open, and does so.
+Rule: rvw says that it ends in 10 seconds unless a review page is open, and does so.
 Case: the human types `rvw last`, then quits with `q` and `y`.
 
 ## TUL-35 Messages of rvw while its terminal shows the TUI
 
-Assumed: They appear after the TUI has closed.
+Rule: They appear after the TUI has closed.
 Case: `kill` ends rvw, which says that the draft is kept.
 
 ## TUL-36 Attaching to an ID that does not run
 
-Assumed: `rvw attach` exits 1 naming the ID.
+Rule: `rvw attach` exits 1 naming the ID.
 Case: the human runs `rvw attach ABCD` after that review ended.
 
 ## TUL-37 herdr pane whose command cannot be started
 
-Assumed: rvw closes the pane and opens the browser.
+Rule: rvw closes the pane and opens the browser.
 Case: `herdr pane split` succeeds and `herdr pane run` fails.
