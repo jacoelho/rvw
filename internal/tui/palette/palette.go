@@ -67,7 +67,6 @@ type Model struct { //nolint:govet // fieldalignment: grouped by what the fields
 	query   query
 	status  string
 	waiting bool // for the reply to query
-	first   bool // Choose came before the reply, which then opens its first file
 
 	rows          []row
 	cursor        int
@@ -109,7 +108,7 @@ func (m *Model) Update(msg tea.Msg) bool {
 		return false
 	}
 	m.query = parse(m.input.Text())
-	m.status, m.first, m.cursor = "", false, 0
+	m.status, m.cursor = "", 0
 	ask, _ := m.Request()
 	m.waiting = ask != AskNothing
 	// Files stay shown until the next ones come, so that typing does not flash an empty list.
@@ -154,8 +153,8 @@ func (m *Model) Request() (Ask, string) {
 	return AskNothing, ""
 }
 
-// ShowFiles shows the reply to AskFiles. When the human chose before it came, it returns the first file.
-func (m *Model) ShowFiles(files []reviewapi.RankedFile) (Target, bool) {
+// ShowFiles shows the reply to AskFiles.
+func (m *Model) ShowFiles(files []reviewapi.RankedFile) {
 	list := make([]row, len(files))
 	for i, f := range files {
 		list[i] = row{file: f.File, ranges: f.Ranges, old: f.Old}
@@ -164,12 +163,7 @@ func (m *Model) ShowFiles(files []reviewapi.RankedFile) (Target, bool) {
 	if len(list) == 0 {
 		status = "No matching files"
 	}
-	first := m.first
 	m.show(list, status)
-	if first {
-		return m.Choose()
-	}
-	return Target{}, false
 }
 
 // ShowMatches shows the reply to AskContent.
@@ -192,13 +186,13 @@ func (m *Model) ShowMatches(found reviewapi.SearchResult) {
 func (m *Model) Fail(reason string) { m.show(nil, reason) }
 
 func (m *Model) show(list []row, status string) {
-	m.rows, m.status, m.cursor, m.waiting, m.first = list, status, 0, false, false
+	m.rows, m.status, m.cursor, m.waiting = list, status, 0, false
 }
 
-// Choose returns where the result at the cursor leads to, and false when there is none yet.
+// Choose returns where the result at the cursor leads to. It returns false when there is none, and until the reply to
+// the text comes (REQ-NAV-006).
 func (m *Model) Choose() (Target, bool) {
 	if m.waiting {
-		m.first = m.query.kind == kindFiles || m.query.kind == kindFileLine
 		return Target{}, false
 	}
 	if m.query.kind == kindLine {

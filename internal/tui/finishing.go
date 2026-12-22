@@ -74,7 +74,7 @@ func (m *root) actInFinish(a action) tea.Cmd {
 	case actSend:
 		return m.settle(goalSend)
 	case actNextControl:
-		m.nextInFinish()
+		m.finish.view.Next()
 	case actPressButton:
 		return m.pressButton()
 	case actAgentOnly:
@@ -124,6 +124,7 @@ func (m *root) setSummary(saved string) {
 	} else if f.summary == nil || f.summary.Text() != text.Text() {
 		f.summary = text
 	}
+	f.view.AllowSummary(f.summary != nil)
 }
 
 // unsaved reports whether quitting would lose text.
@@ -308,13 +309,6 @@ func (m *root) finishMode() mode {
 	case finish.Buttons:
 	}
 	return modeFinishButtons
-}
-
-func (m *root) nextInFinish() {
-	m.finish.view.Next()
-	if m.finish.summary == nil && m.finish.view.Focus() == finish.Summary {
-		m.finish.view.Next()
-	}
 }
 
 const (

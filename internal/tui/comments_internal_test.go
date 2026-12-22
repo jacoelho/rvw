@@ -174,3 +174,30 @@ func TestPasteGoesToTheEditorOnly(t *testing.T) {
 		t.Errorf("the pasted text is %q", got)
 	}
 }
+
+func TestNewCommentAfterARefreshIsAboutTheFile(t *testing.T) {
+	t.Parallel()
+	m, asked := finishingReview(t, deliver(t, reviewapi.Delivery{}))
+	press(m, 'c', 'h', 'i')
+	m.Update(review(2, "a.go", "b.go"))
+	loadShown(m, diffOf("other code"))
+	has(t, m, "after the refresh", "New comment  file", "about the file now")
+	_, cmd := m.Update(ctrl('s'))
+	cmd()
+	if got := (*asked)[len(*asked)-1]; !strings.Contains(got, `{"target":{"file":0,"target":"file"},"body":"hi"}`) {
+		t.Errorf("the save sent %s, want a comment about the file", got)
+	}
+}
+
+func TestEditedCommentFollowsARefresh(t *testing.T) {
+	t.Parallel()
+	m := reading(t, "a.go")
+	m.Update(draftWith(1, onFile("a", 0, 3, "first")))
+	press(m, ']', tea.KeyEnter, '!')
+	refreshed, moved := review(2, "a.go"), onFile("a", 0, 1, "first")
+	moved.Target.Line = 7
+	refreshed.session.Comments = []reviewapi.Comment{moved}
+	m.Update(refreshed)
+	loadShown(m, diffOf("line"))
+	has(t, m, "after the refresh", "Edit comment  new 7", "first!")
+}

@@ -70,6 +70,9 @@ func (m *Model) Update(msg tea.Msg) {
 // Notify shows a notice below the text until the next edit.
 func (m *Model) Notify(notice string) { m.notice = notice }
 
+// Retitle replaces the title.
+func (m *Model) Retitle(title string) { m.title = title }
+
 // Text returns the text.
 func (m *Model) Text() string { return m.area.Value() }
 

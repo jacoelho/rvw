@@ -83,18 +83,16 @@ func TestChoosingAFile(t *testing.T) {
 	}
 }
 
-func TestChoosingBeforeTheReplyOpensItsFirstFile(t *testing.T) {
+func TestChoosingWaitsForTheReply(t *testing.T) {
 	m := opened(-1)
-	typeText(m, "b")
-	if _, ok := m.Choose(); ok {
-		t.Fatal("chose a file before the reply")
+	m.ShowFiles([]reviewapi.RankedFile{{File: 0}})
+	typeText(m, "g")
+	if got, ok := m.Choose(); ok {
+		t.Fatalf("Choose = %v before the reply, want nothing", got)
 	}
-	if got, ok := m.ShowFiles([]reviewapi.RankedFile{{File: 2}}); !ok || got.File != 2 {
-		t.Errorf("ShowFiles = %v, %v, want file 2", got, ok)
-	}
-	typeText(m, "x")
-	if _, ok := m.ShowFiles([]reviewapi.RankedFile{{File: 2}}); ok {
-		t.Error("a reply opened a file that was not chosen")
+	m.ShowFiles([]reviewapi.RankedFile{{File: 2}})
+	if got, ok := m.Choose(); !ok || got.File != 2 {
+		t.Errorf("Choose = %v, %v, want file 2", got, ok)
 	}
 }
 

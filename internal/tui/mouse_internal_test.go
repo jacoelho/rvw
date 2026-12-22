@@ -122,3 +122,13 @@ func TestWheelScrollsThePanelUnderTheMouse(t *testing.T) {
 		t.Errorf("the wheel over the diff scrolled the list:\n%s", got)
 	}
 }
+
+func TestClickOnAViewLeavesTheFilter(t *testing.T) {
+	t.Parallel()
+	m := startedWithDiagrams(t, 120)
+	press(m, '1', '/', 'a')
+	clickOn(t, m, "Diagrams")
+	if m.view != viewDiagrams || m.mode() == modeFilter {
+		t.Errorf("after the click the view is %d, mode %d", m.view, m.mode())
+	}
+}

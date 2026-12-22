@@ -325,7 +325,8 @@ func (m *root) showReview(msg reviewLoaded) tea.Cmd {
 	if m.view == viewInterface && m.has()&hasInterface == 0 {
 		m.view = viewFiles
 	}
-	next := []tea.Cmd{m.keepDialog()}
+	m.anchorEditor()
+	var next []tea.Cmd
 	if m.filter != "" {
 		next = append(next, m.loadRows())
 	}
@@ -335,7 +336,8 @@ func (m *root) showReview(msg reviewLoaded) tea.Cmd {
 		}
 		next = append(next, m.loadStatus())
 	}
-	return tea.Batch(append(next, m.follow())...)
+	next = append(next, m.follow())
+	return tea.Batch(append(next, m.keepDialog())...)
 }
 
 // keepDialog closes the windows about the files of the snapshot before, except the search, which starts again
@@ -344,7 +346,7 @@ func (m *root) keepDialog() tea.Cmd {
 	switch m.dialog {
 	case dialogSearch:
 		text := m.search.Text()
-		m.search = palette.New(m.session.Files, m.shown, m.session.Search)
+		m.search = palette.New(m.session.Files, m.wanted, m.session.Search)
 		m.search.Update(tea.PasteMsg{Content: text})
 		return m.find()
 	case dialogNodeFiles, dialogSymbols, dialogMoved:

@@ -712,6 +712,9 @@ func TestBrowserPaletteEditorGate(t *testing.T) {
 	for _, q := range []string{"needle.txt", ":100"} {
 		pg.openPalette()
 		pg.palType(q)
+		if q == "needle.txt" {
+			pg.waitTrue("the file ranked first", `JSON.parse(`+palRows+`)[0]?.startsWith("needle.txt") === true`)
+		}
 		pg.enter()
 		pg.waitTrue("the empty-edit error", editorError+`.includes("cannot be empty")`)
 		pg.waitIdle()
@@ -853,5 +856,30 @@ func TestBrowserPaletteListedButNotShown(t *testing.T) {
 	pg.waitTrue("the binary notice", shownPath+` === "bin2text.dat" && `+fileLoaded+` && `+toastText+`.includes("Line 1 is not shown")`)
 	pg.goVia("#manymarker", "many.txt:15000")
 	pg.waitTrue("the large-file notice", shownPath+` === "many.txt" && `+fileLoaded+` && `+toastText+`.includes("Line 15000 is not shown")`)
+	pg.noPageErrors()
+}
+
+func TestBrowserPaletteIgnoresEnterBeforeTheFilesArrive(t *testing.T) {
+	t.Parallel()
+	_, pg := startSearch(t)
+	pg.eval(`(() => {
+		const real = window.fetch;
+		window.fetch = async (input, init) => {
+			if (window.rvwHoldFiles && String(input).startsWith("/api/files")) await window.rvwHoldFiles;
+			return real(input, init);
+		};
+	})()`, nil)
+	pg.openPalette()
+	pg.waitTrue("the first files", palCount+` > 0`)
+	pg.eval(`window.rvwHoldFiles = new Promise((r) => (window.rvwRelease = r))`, nil)
+	pg.palType("long")
+	pg.enter()
+	pg.eval(`window.rvwRelease()`, nil)
+	pg.waitTrue("the files for the text", `JSON.parse(`+palRows+`)[0]?.startsWith("long.txt") === true`)
+	if !pg.bool(palOpen) {
+		pg.fatalf("Enter before the reply chose a file")
+	}
+	pg.enter()
+	pg.waitTrue("the palette closed", `!`+palOpen)
 	pg.noPageErrors()
 }

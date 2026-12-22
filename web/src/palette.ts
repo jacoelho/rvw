@@ -63,8 +63,6 @@ export class Palette {
   private sel = 0;
   /** The search in flight or debouncing; a reply is applied only while it is this one. */
   private search: AbortController | null = null;
-  /** Enter came before the ranking it is meant for, which then opens its first file. */
-  private chooseFirst = false;
   private timer = 0;
   private returnTo: Element | null = null;
 
@@ -223,7 +221,6 @@ export class Palette {
       if (this.search !== ctl) return;
       this.search = null;
       this.showRows(ranked.map((r) => ({ k: "file", r })), ranked.length === 0 ? none : "");
-      if (this.chooseFirst) this.choose();
     } catch (err) {
       this.searchFailed(ctl, err);
     }
@@ -275,19 +272,12 @@ export class Palette {
     this.timer = 0;
     this.search?.abort();
     this.search = null;
-    this.chooseFirst = false;
   }
 
-  /**
-   * Goes to the selected row. While a newer search is pending the rows are stale: a file query then
-   * opens its first file when it arrives, and a content search ignores the choice.
-   */
+  /** Goes to the selected row. While a newer search is pending the rows are stale, so it does nothing (REQ-NAV-006). */
   private choose(): void {
+    if (this.search) return;
     const q = this.query;
-    if (this.search) {
-      this.chooseFirst = q.kind === "files" || q.kind === "fileLine";
-      return;
-    }
     let t: GoTarget | null = null;
     if (q.kind === "line") {
       const cur = this.hooks.current();

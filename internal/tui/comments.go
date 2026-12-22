@@ -84,12 +84,35 @@ func (m *root) commentAtCursor() (reviewapi.Comment, bool) {
 	return m.diff.Comment()
 }
 
-func (m *root) edit(e editor, title, body string) {
-	about := e.at.String()
+func (e *editor) about() string {
 	if e.review {
-		about = "the review"
+		return "the review"
 	}
-	text, err := composer.New(title+"  "+about, body)
+	return e.at.String()
+}
+
+// anchorEditor puts the open editor where the refreshed review has its comment. The lines of a comment that the
+// server does not have may hold other code now, so that comment becomes one about the file.
+func (m *root) anchorEditor() {
+	e := m.editor
+	if e == nil {
+		return
+	}
+	i := slices.IndexFunc(m.session.Comments, func(c reviewapi.Comment) bool { return c.ID == e.id })
+	switch {
+	case i >= 0:
+		c := &m.session.Comments[i]
+		e.path, e.at, e.review = c.Target.Path, diffview.LinesOf(c), c.Target.Kind == reviewapi.TargetReview
+		e.text.Retitle("Edit comment  " + e.about())
+	case e.at != diffview.Lines{}:
+		e.at = diffview.Lines{}
+		e.text.Retitle("New comment  " + e.about())
+		e.text.Notify("The review was refreshed and these lines may have changed. The comment is about the file now.")
+	}
+}
+
+func (m *root) edit(e editor, title, body string) {
+	text, err := composer.New(title+"  "+e.about(), body)
 	if err != nil {
 		m.flash = "Edit this comment in the browser: " + err.Error() + "."
 		return

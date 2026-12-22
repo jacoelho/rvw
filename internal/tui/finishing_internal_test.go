@@ -317,3 +317,24 @@ func TestFinishFillsTheTerminalAtEverySize(t *testing.T) {
 		press(m, tea.KeyTab)
 	}
 }
+
+func TestFinishWithASummaryThatTheTerminalCannotEdit(t *testing.T) {
+	t.Parallel()
+	unsupported := draftLoaded{generation: 1, draft: reviewapi.Draft{Draft: 5, Summary: "a\x1b[31mb"}}
+	for name, open := range map[string]func(*root){
+		"before Finish opens": func(m *root) { m.Update(unsupported); save(m) },
+		"while Finish shows":  func(m *root) { save(m); m.Update(unsupported) },
+	} {
+		m, _ := finishingReview(t, deliver(t, reviewapi.Delivery{}))
+		open(m)
+		m.View()
+		press(m, 'x')
+		has(t, m, name, "only the browser can edit")
+		for range 6 {
+			if m.finish.view.Focus() == finish.Summary {
+				t.Fatalf("%s: the summary has the keys", name)
+			}
+			press(m, tea.KeyTab)
+		}
+	}
+}

@@ -211,7 +211,7 @@ func (m *root) searchSize() (width, height int) {
 
 func (m *root) openSearch() tea.Cmd {
 	m.dialog = dialogSearch
-	m.search = palette.New(m.session.Files, m.shown, m.session.Search)
+	m.search = palette.New(m.session.Files, m.wanted, m.session.Search)
 	return m.find()
 }
 
@@ -227,9 +227,7 @@ func (m *root) filesFound(msg filesFound) tea.Cmd {
 	if msg.err != nil {
 		return m.searchFailed(msg.err)
 	}
-	if to, ok := m.search.ShowFiles(msg.files); ok {
-		return m.openFound(to)
-	}
+	m.search.ShowFiles(msg.files)
 	return nil
 }
 

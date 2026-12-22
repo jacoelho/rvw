@@ -87,7 +87,8 @@ func (m Meter) Wrap(text string, width int) []string {
 	return out
 }
 
-// breakAt returns the bytes of line that go on a line of width cells.
+// breakAt returns the bytes of line that go on a line of width cells. A character that is wider goes on a line of
+// its own.
 func (m Meter) breakAt(line string, width int) int {
 	cell, space, word := 0, 0, false
 	for at := 0; at < len(line); {
@@ -95,7 +96,7 @@ func (m Meter) breakAt(line string, width int) int {
 		if cluster == " " && word {
 			space = at + 1
 		}
-		if cell+w > width {
+		if cell+w > width && at > 0 {
 			if space > 0 {
 				return space
 			}

@@ -1,6 +1,7 @@
 package cells_test
 
 import (
+	"slices"
 	"strings"
 	"testing"
 
@@ -98,5 +99,13 @@ func TestOverlayKeepsWhatIsAround(t *testing.T) {
 	got := ansi.Strip((cells.Meter{}).Overlay(base, "XX\nYY", 1, 1))
 	if want := "aaaaa\nbXXbb\ncYYcc"; got != want {
 		t.Errorf("Overlay = %q; want %q", got, want)
+	}
+}
+
+func TestWrapGivesACharacterWiderThanTheLineItsOwnLine(t *testing.T) {
+	thumb := "\U0001F44D\U0001F3FD"
+	got := cells.Meter{}.Wrap("a"+thumb+thumb, 2)
+	if want := []string{"a", thumb, thumb}; !slices.Equal(got, want) {
+		t.Errorf("Wrap = %q, want %q", got, want)
 	}
 }

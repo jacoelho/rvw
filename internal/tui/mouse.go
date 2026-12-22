@@ -8,7 +8,6 @@ import (
 	"github.com/charmbracelet/x/ansi"
 
 	"github.com/jacoelho/rvw/internal/tui/diffview"
-	"github.com/jacoelho/rvw/internal/tui/finish"
 )
 
 // wheelRows is the rows that one step of the wheel scrolls.
@@ -104,6 +103,7 @@ func (m *root) click(at tea.Mouse) tea.Cmd {
 	case m.finish != nil:
 		return m.clickFinish(at)
 	case at.Y == 0:
+		m.filtering = nil
 		m.clickHeader(at.X)
 		return nil
 	}
@@ -194,9 +194,6 @@ func (m *root) clickFinish(at tea.Mouse) tea.Cmd {
 	m.finish.note = ""
 	if m.finish.view.Click(x, y, strings.Count(m.drawnSummary(), "\n")+1) {
 		return m.pressButton()
-	}
-	if m.finish.summary == nil && m.finish.view.Focus() == finish.Summary {
-		m.finish.view.FocusComments()
 	}
 	return nil
 }

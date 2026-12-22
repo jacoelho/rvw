@@ -59,6 +59,8 @@ type Confirmation = { action: () => Promise<void>; counts: boolean };
 export class FinishDialog {
   readonly el: HTMLDialogElement;
   private readonly summary: HTMLTextAreaElement;
+  /** The field's text when it was last filled or saved; another text there is the human's. */
+  private savedSummary = "";
   private readonly agentOnly: HTMLInputElement;
   private readonly listTitle: HTMLElement;
   private readonly list: VirtualList;
@@ -107,7 +109,7 @@ export class FinishDialog {
     this.summary.id = "fin-summary";
     this.summary.rows = 3;
     this.summary.placeholder = "Enter a short summary for the agent…";
-    this.summary.value = state.summary;
+    this.showSummary();
     this.summary.addEventListener("blur", () => this.run(this.saveSummary()));
     const summaryLabel = h("label", "fin-label", "Summary");
     summaryLabel.htmlFor = this.summary.id;
@@ -232,6 +234,7 @@ export class FinishDialog {
 
   /** Re-renders after comments changed; a stale editor closes (Q-41). */
   refresh(): void {
+    this.showSummary();
     if (this.edit?.stale) this.edit = null;
     for (const id of this.quotes.keys()) if (!this.state.comments.has(id)) this.quotes.delete(id);
     if (this.el.open) this.rebuild();
@@ -269,10 +272,18 @@ export class FinishDialog {
     await this.state.settled();
   }
 
+  /** Fills the field with the review's summary, unless it holds text that is not saved. */
+  private showSummary(): void {
+    if (this.summary.value !== this.savedSummary || this.state.summary === this.savedSummary) return;
+    this.summary.value = this.state.summary;
+    this.savedSummary = this.summary.value;
+  }
+
   private async saveSummary(): Promise<void> {
     const text = this.summary.value;
-    if (text === this.state.summary) return;
+    if (text === this.savedSummary) return;
     await this.state.setSummary(text);
+    this.savedSummary = text;
   }
 
   private setBusy(busy: boolean): void {

@@ -198,3 +198,15 @@ func TestFrameFillsTheTerminalWithEachView(t *testing.T) {
 		}
 	}
 }
+
+func TestSearchForALineOfTheShownFileAfterARefresh(t *testing.T) {
+	t.Parallel()
+	m := reading(t, "a.go")
+	send(m, ctrl('k'))
+	m.Update(review(2, "a.go"))
+	press(m, ':', '1', tea.KeyEnter)
+	loadShown(m, diffOf("line"))
+	if at, _ := m.diff.Line(); m.dialog != dialogNone || at.Start != 1 {
+		t.Errorf("after :1 the cursor is on line %d, dialog %d", at.Start, m.dialog)
+	}
+}

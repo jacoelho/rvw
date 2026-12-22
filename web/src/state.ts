@@ -279,7 +279,6 @@ export class State {
   setSummary(text: string): Promise<void> {
     return this.write(async () => {
       await this.api.setSummary(text);
-      // Only the Finish dialog edits the summary, and it already shows the text; nothing to notify.
       this.summaryValue = text;
     });
   }
@@ -387,8 +386,8 @@ export class State {
   private async reload(): Promise<ReadonlyMap<string, Comment>> {
     const d = await this.api.draft();
     this.draftRevision = d.revision;
-    this.summaryValue = d.summary;
     const changed = !this.shows(d);
+    this.summaryValue = d.summary;
     this.commentById.clear();
     for (const c of d.comments) this.commentById.set(c.id, c);
     this.viewedFiles.clear();
@@ -401,9 +400,10 @@ export class State {
     return this.commentById;
   }
 
-  /** Whether this copy holds d's comments and viewed marks. A comment's version names its content. */
+  /** Whether this copy holds d's summary, comments and viewed marks. A comment's version names its content. */
   private shows(d: DraftFields): boolean {
     return (
+      d.summary === this.summaryValue &&
       d.comments.length === this.commentById.size &&
       d.comments.every((c) => this.commentById.get(c.id)?.version === c.version) &&
       d.viewed.length === this.viewedFiles.size &&
