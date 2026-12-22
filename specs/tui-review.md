@@ -217,3 +217,13 @@ Case: a change with review steps, and the human has switched the file list to Tr
 
 Assumed: The file list has the focus.
 Case: the human runs `rvw attach` and presses Down.
+
+## TUR-44 Contrast of text
+
+Assumed: Text has a contrast of at least 4.5 to 1 with its background, on a black and on a white terminal.
+Case: a comment in green on an added line.
+
+## TUR-45 Terminal that does not name its background
+
+Assumed: The TUI uses its colours for a dark background.
+Case: a terminal that never answers the question for its background colour.

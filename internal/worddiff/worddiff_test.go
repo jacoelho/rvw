@@ -45,6 +45,18 @@ func TestDiffKnownPairs(t *testing.T) {
 	}
 }
 
+func TestBytes(t *testing.T) {
+	t.Parallel()
+	line := string([]rune{0x1f600, ' ', 0x5024}) + " old x"
+	got := []string{}
+	for _, r := range worddiff.Bytes(line, []worddiff.Range{{0, 2}, {3, 4}, {5, 8}, {9, 99}}) {
+		got = append(got, line[r[0]:r[1]])
+	}
+	if want := []string{string(rune(0x1f600)), string(rune(0x5024)), "old", "x"}; !slices.Equal(got, want) {
+		t.Errorf("the ranges cover %q, want %q", got, want)
+	}
+}
+
 func TestDiffIdentical(t *testing.T) {
 	t.Parallel()
 	for _, s := range []string{"", "same line", "😀 x\ty", strings.Repeat("a", worddiff.MaxChars)} {

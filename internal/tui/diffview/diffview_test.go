@@ -6,15 +6,21 @@ import (
 
 	"github.com/charmbracelet/x/ansi"
 
+	"github.com/jacoelho/rvw/internal/highlight"
 	"github.com/jacoelho/rvw/internal/reviewapi"
 	"github.com/jacoelho/rvw/internal/tui/cells"
 	"github.com/jacoelho/rvw/internal/tui/diffview"
 	"github.com/jacoelho/rvw/internal/tui/theme"
+	"github.com/jacoelho/rvw/internal/worddiff"
 )
 
 func view(m *diffview.Model, height int) string {
-	m.Resize(height)
-	lines := strings.Split(ansi.Strip(m.View(theme.New(cells.Meter{}), 48, theme.CursorActive)), "\n")
+	return viewWide(m, 48, height)
+}
+
+func viewWide(m *diffview.Model, width, height int) string {
+	m.Resize(width, height)
+	lines := strings.Split(ansi.Strip(m.View(theme.New(cells.Meter{}, theme.Dark), theme.CursorActive)), "\n")
 	for i := range lines {
 		lines[i] = strings.TrimRight(lines[i], " ")
 	}
@@ -78,5 +84,64 @@ func TestMoveHunkStopsAtTheLastHunk(t *testing.T) {
 		if got := view(&m, 1); !strings.Contains(got, step.want) {
 			t.Errorf("after moving by %d the cursor is on %q, want %q", step.by, got, step.want)
 		}
+	}
+}
+
+func TestSideBySide(t *testing.T) {
+	t.Parallel()
+	var m diffview.Model
+	m.Resize(100, 8)
+	m.Show(reviewapi.File{}, reviewapi.FileDiff{Kind: reviewapi.KindText, Hunks: []reviewapi.Hunk{{
+		Header: "@@ -1,3 +1,2 @@",
+		Blocks: []reviewapi.Block{
+			{Context: []reviewapi.Line{{Old: 1, New: 1, Text: "same"}}},
+			{
+				Del: []reviewapi.Line{{Old: 2, Text: "old a"}, {Old: 3, Text: "old b"}},
+				Add: []reviewapi.Line{{New: 2, Text: "new a", NoEOL: true}},
+			},
+		},
+	}}})
+	m.ToggleSplit()
+	m.Move(2)
+	half := func(text string) string { return text + strings.Repeat(" ", 49-len([]rune(text))) + "│" }
+	want := strings.Join([]string{
+		half("      @@ -1,3 +1,2 @@"),
+		half("    1   same") + "    1   same",
+		half("    2 - old a") + "    2 + new a",
+		half("") + "▸     \\ No newline at end of file",
+		half("    3 - old b") + "      " + strings.Repeat("╌", 43),
+	}, "\n")
+	if got := viewWide(&m, 100, 5); got != want {
+		t.Errorf("View =\n%s\nwant\n%s", got, want)
+	}
+
+	m.Move(1)
+	m.SetSide(diffview.Old)
+	if got := viewWide(&m, 99, 8); m.Split() || !strings.Contains(got, "▸    3      - old b") {
+		t.Errorf("a narrow view, split = %v, moved the cursor:\n%s", m.Split(), got)
+	}
+	if got := viewWide(&m, 100, 8); !m.Split() || !strings.Contains(got, "▸   3 - old b") {
+		t.Errorf("a wide view again, split = %v, moved the cursor:\n%s", m.Split(), got)
+	}
+}
+
+func TestChangedWordsAndSyntaxKeepTheText(t *testing.T) {
+	t.Parallel()
+	var m diffview.Model
+	emoji := string(rune(0x1f600))
+	m.Show(reviewapi.File{}, reviewapi.FileDiff{Kind: reviewapi.KindText, Hunks: []reviewapi.Hunk{{Blocks: []reviewapi.Block{{
+		Add: []reviewapi.Line{{
+			New: 1, Text: emoji + " := old", Words: []worddiff.Range{{6, 9}},
+			Spans: reviewapi.Spans{{Text: emoji + " := "}, {Class: highlight.ClassKeyword, Text: "old"}},
+		}},
+	}}}}})
+	m.Resize(40, 2)
+	plain := theme.New(cells.Meter{}, theme.NoColor)
+	got := m.View(plain, theme.CursorResting)
+	if want := plain.Word(theme.CursorResting, theme.Added).Render("old"); !strings.Contains(got, want) {
+		t.Errorf("the changed word is not %q in %q", want, got)
+	}
+	if text := ansi.Strip(got); !strings.Contains(text, "+ "+emoji+" := old") {
+		t.Errorf("the line is %q", text)
 	}
 }

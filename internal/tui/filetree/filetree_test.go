@@ -30,7 +30,7 @@ func view(m *filetree.Model, width int) string {
 		files[i].Status = reviewapi.FileModified
 	}
 	m.Resize(5)
-	return ansi.Strip(m.View(theme.New(cells.Meter{}), filetree.Facts{
+	return ansi.Strip(m.View(theme.New(cells.Meter{}, theme.Dark), filetree.Facts{
 		Files: files, Viewed: map[int]bool{1: true},
 		Counts: map[int]reviewapi.FileCount{0: {Added: 12, Deleted: 3}, 2: {Binary: true}},
 	}, width, theme.CursorActive))

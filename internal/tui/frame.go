@@ -6,8 +6,10 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
+	"github.com/charmbracelet/x/ansi"
 
 	"github.com/jacoelho/rvw/internal/reviewapi"
+	"github.com/jacoelho/rvw/internal/tui/diffview"
 	"github.com/jacoelho/rvw/internal/tui/filetree"
 	"github.com/jacoelho/rvw/internal/tui/theme"
 )
@@ -30,8 +32,15 @@ func tooSmall(width, height int) (string, bool) {
 func (m *root) resize() {
 	height := max(0, m.height-chrome)
 	m.tree.Resize(height)
-	m.diff.Resize(height)
+	m.diff.Resize(m.diffWidth(), height)
 	m.keysTop = max(0, min(m.keysTop, len(m.keysLines())-m.dialogHeight()))
+}
+
+func (m *root) diffWidth() int {
+	if m.width < twoPanels {
+		return m.width
+	}
+	return m.width - listWidth - 1
 }
 
 func (m *root) View() tea.View {
@@ -52,14 +61,14 @@ func (m *root) frame() string {
 	if m.loaded {
 		lines = append(lines, m.panels())
 	} else {
-		lines = append(lines, fit(" Loading…", m.width), strings.Repeat("━", m.width))
+		lines = append(lines, fit(" Loading…", m.width), m.rule(heavy, "", m.width))
 		lines = append(lines, blank(m.width, m.height-chrome))
 	}
 	lines = append(lines, m.theme.Quiet.Render(fit(" "+hints(m.mode(), m.width-1), m.width)))
 	screen := strings.Join(lines, "\n")
 	switch m.dialog {
 	case dialogQuit:
-		return m.overlay(screen, "Quit", quitText)
+		return m.ask(screen, "Quit", quitText)
 	case dialogKeys:
 		all := m.keysLines()
 		return m.overlay(screen, "Keys", all[m.keysTop:min(len(all), m.keysTop+m.dialogHeight())])
@@ -118,27 +127,66 @@ func (m *root) panels() string {
 		return m.listPanel(m.width)
 	}
 	left := strings.Split(m.listPanel(listWidth-1), "\n")
-	right := strings.Split(m.diffPanel(m.width-listWidth-1), "\n")
+	right := strings.Split(m.diffPanel(m.diffWidth()), "\n")
 	for i := range left {
-		border := " │"
+		border := m.theme.Quiet.Render(" │")
 		if i == 1 {
-			border = "─┼"
-			if m.focus == panelList {
-				border = "━┼"
-			}
+			border = m.rule(m.weight(panelList), "", 1) + m.theme.Quiet.Render("┼")
 		}
-		left[i] += m.theme.Quiet.Render(border) + right[i]
+		left[i] += border + right[i]
 	}
 	return strings.Join(left, "\n")
 }
 
-// title draws a panel's title row and its rule, which is heavy in the panel with the focus.
+// title draws a panel's title row and its rule.
 func (m *root) title(p panel, left, right string, width int) string {
-	style, rule, ruleStyle := m.theme.Text, "─", m.theme.Quiet
+	return m.ends(left, right, width, m.titleStyle(p)) + "\n" + m.rule(m.weight(p), "", width)
+}
+
+func (m *root) titleStyle(p panel) lipgloss.Style {
 	if p == m.focus {
-		style, rule, ruleStyle = m.theme.Strong, "━", m.theme.Text
+		return m.theme.Strong
 	}
-	return m.ends(left, right, width, style) + "\n" + ruleStyle.Render(strings.Repeat(rule, width))
+	return m.theme.Text
+}
+
+// weight is that of the line below a title, which is heavy where the focus is.
+type weight string
+
+const (
+	light weight = "─"
+	heavy weight = "━"
+)
+
+func (m *root) weight(p panel) weight {
+	if p == m.focus {
+		return heavy
+	}
+	return light
+}
+
+// rule draws the line below a title, with name written in it.
+func (m *root) rule(w weight, name string, width int) string {
+	line, style := string(w), m.theme.Quiet
+	if w == heavy {
+		style = m.theme.Focus
+	}
+	if name != "" {
+		name = line + " " + name + " "
+	}
+	return style.Render(name + strings.Repeat(line, max(0, width-len([]rune(name)))))
+}
+
+// sides draws the rule over a diff that is side by side.
+func (m *root) sides() string {
+	left := m.diff.LeftWidth()
+	before, after := m.weight(panelDiff), m.weight(panelDiff)
+	if m.diff.Side() == diffview.Old {
+		after = light
+	} else {
+		before = light
+	}
+	return m.rule(before, "Old", left) + m.theme.Quiet.Render("┼") + m.rule(after, "New", m.diffWidth()-left-1)
 }
 
 func (m *root) cursor(p panel) theme.Cursor {
@@ -178,30 +226,25 @@ func (m *root) diffPanel(width int) string {
 		right = theme.Viewed + " viewed"
 	}
 	title := m.title(panelDiff, left, right, width) + "\n"
+	if m.diff.Split() {
+		title = m.ends(left, right, width, m.titleStyle(panelDiff)) + "\n" + m.sides() + "\n"
+	}
 	if m.shown == none {
 		return title + m.message(m.notice, width)
 	}
-	return title + m.diff.View(m.theme, width, m.cursor(panelDiff))
+	return title + m.diff.View(m.theme, m.cursor(panelDiff))
 }
 
 func (m *root) message(text string, width int) string {
 	return m.theme.Quiet.Render(m.theme.Meter.Fit(" "+text, width)) + "\n" + blank(width, m.height-chrome-1)
 }
 
-var quitText = []string{
-	"Quit this view of the review?",
-	"",
-	"What you did stays saved. When no other",
-	"view is open, rvw ends without a result.",
-}
+const quitText = "Quit this view of the review?\n\n" +
+	"What you did stays saved. When no other view is open, rvw ends without a result."
 
 func (m *root) keysLines() []string {
-	under := modeList
-	if m.focus == panelDiff {
-		under = modeDiff
-	}
 	var lines []string
-	for _, e := range available(under) {
+	for _, e := range available(m.panelMode()) {
 		lines = append(lines, m.theme.Meter.Fit(e.name, 11)+e.help)
 	}
 	return lines
@@ -209,6 +252,12 @@ func (m *root) keysLines() []string {
 
 // dialogHeight is the most lines of text that a dialog shows.
 func (m *root) dialogHeight() int { return max(1, m.height-chrome) }
+
+// ask draws a dialog with a question, in lines that fit the screen.
+func (m *root) ask(screen, title, text string) string {
+	const widest = 48
+	return m.overlay(screen, title, strings.Split(ansi.Wordwrap(text, min(widest, m.width-4), ""), "\n"))
+}
 
 // overlay draws a dialog over the screen, in the middle and above the bottom row.
 func (m *root) overlay(screen, title string, text []string) string {

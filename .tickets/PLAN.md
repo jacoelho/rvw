@@ -33,7 +33,7 @@ Tickets 01 to 03 change the server and the web UI only, so the TUI starts on one
 - [x] [Rank file names for the file search on the server](03-server-file-ranking.md)
 - [x] [Review a running review with rvw attach](04-attach.md)
 - [x] [Handle several reviews, lost terminals and other versions](05-several-clients.md)
-- [ ] [Fit the screen to the terminal](06-layout-and-colour.md)
+- [x] [Fit the screen to the terminal](06-layout-and-colour.md)
 - [ ] [Write and edit comments](07-comments.md)
 - [ ] [Finish the review from the TUI](08-finish.md)
 - [ ] [Run the TUI when a human starts rvw in a terminal](09-human-terminal.md)
@@ -116,3 +116,5 @@ Tickets 01 to 03 change the server and the web UI only, so the TUI starts on one
 - TUR-42 Tested: internal/server/files_test.go TestFileSearchKeepsTheRequestedOrder
 - TUR-43 Tested: acceptance/04/attach_test.go TestFileListShowsFileAtCursor
 - TUL-29 Tested: internal/review/running_test.go TestRunningReviewsListsLiveReviewsOfTheWorktreeOldestFirst
+- TUR-44 Tested: internal/tui/theme/theme_test.go TestTextIsReadable
+- TUR-45 Tested: internal/tui/screen_internal_test.go TestTerminalWithoutAnswerGetsDarkColours

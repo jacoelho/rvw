@@ -6,11 +6,9 @@ import (
 	"time"
 
 	tea "charm.land/bubbletea/v2"
-	"github.com/charmbracelet/x/ansi"
 
 	"github.com/jacoelho/rvw/internal/reviewapi"
 	"github.com/jacoelho/rvw/internal/reviewclient"
-	"github.com/jacoelho/rvw/internal/tui/cells"
 	"github.com/jacoelho/rvw/internal/tui/diffview"
 	"github.com/jacoelho/rvw/internal/tui/filetree"
 	"github.com/jacoelho/rvw/internal/tui/theme"
@@ -41,7 +39,8 @@ type root struct { //nolint:govet // fieldalignment: grouped by what the fields 
 	client *reviewclient.Client
 	// failure is why the program ends: reviewclient.ErrEnded when the review does. Nil when the user quits.
 	failure error
-	theme   theme.Theme
+	screen  screen
+	theme   theme.Theme // made from screen
 
 	session     reviewapi.Session
 	generation  reviewclient.Generation
@@ -71,12 +70,12 @@ type root struct { //nolint:govet // fieldalignment: grouped by what the fields 
 
 func newRoot(reads context.Context, client *reviewclient.Client) *root {
 	return &root{
-		reads: reads, client: client, theme: theme.New(cells.Meter{}), order: reviewapi.OrderAgent,
+		reads: reads, client: client, theme: new(screen).theme(), order: reviewapi.OrderAgent,
 		cancelFile: func() {}, wanted: none, shown: none, reloading: true,
 	}
 }
 
-func (m *root) Init() tea.Cmd { return tea.Batch(m.hold(), m.loadReview()) }
+func (m *root) Init() tea.Cmd { return tea.Batch(tea.RequestBackgroundColor, m.hold(), m.loadReview()) }
 
 func (m *root) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	cmd := m.update(msg)
@@ -85,13 +84,13 @@ func (m *root) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 }
 
 func (m *root) update(msg tea.Msg) tea.Cmd {
+	if m.screen.learn(msg) {
+		m.theme = m.screen.theme()
+		return nil
+	}
 	switch msg := msg.(type) {
 	case tea.WindowSizeMsg:
 		m.width, m.height = msg.Width, msg.Height
-	case tea.ModeReportMsg:
-		if msg.Mode == ansi.ModeUnicodeCore && !msg.Value.IsNotRecognized() {
-			m.theme = theme.New(cells.GraphemeMeter())
-		}
 	case tea.KeyPressMsg:
 		return m.act(resolve(m.mode(), msg.String()))
 	case holdEnded:
@@ -258,8 +257,18 @@ func (m *root) mode() mode {
 		return modeKeysWindow
 	case dialogNone:
 	}
+	return m.panelMode()
+}
+
+func (m *root) panelMode() mode {
 	if m.focus == panelDiff {
-		return modeDiff
+		if !m.diff.Split() {
+			return modeDiff
+		}
+		if m.diff.Side() == diffview.Old {
+			return modeOldSide
+		}
+		return modeNewSide
 	}
 	if _, ok := m.tree.File(); !ok {
 		return modeListGroup
@@ -289,7 +298,12 @@ func (m *root) act(a action) tea.Cmd {
 	case actFold:
 		m.tree.Fold()
 	case actNextPanel:
-		m.focus = panelDiff - m.focus
+		m.nextPanel()
+	case actGoToDiff:
+		m.focus = panelDiff
+		m.diff.SetSide(diffview.New)
+	case actSplit:
+		m.diff.ToggleSplit()
 	case actKeys:
 		m.dialog, m.keysTop = dialogKeys, 0
 	case actAskQuit:
@@ -300,6 +314,22 @@ func (m *root) act(a action) tea.Cmd {
 		return tea.Quit
 	}
 	return nil
+}
+
+// nextPanel goes round the list, the old side when the diff is side by side, and the diff's new side.
+func (m *root) nextPanel() {
+	switch {
+	case m.focus == panelList:
+		m.focus = panelDiff
+		m.diff.SetSide(diffview.New)
+		if m.diff.Split() {
+			m.diff.SetSide(diffview.Old)
+		}
+	case m.diff.Split() && m.diff.Side() == diffview.Old:
+		m.diff.SetSide(diffview.New)
+	default:
+		m.focus = panelList
+	}
 }
 
 func (m *root) move(n int) tea.Cmd {

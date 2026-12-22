@@ -175,7 +175,23 @@ func (m *Model) line(t theme.Theme, f Facts, i, width int, cursor theme.Cursor) 
 	if right == "" || room < minLabel {
 		return style.Render(t.Meter.Fit(left, width))
 	}
-	return style.Render(t.Meter.Fit(left, room) + " " + right)
+	return style.Render(t.Meter.Fit(left, room)+" ") + Counts(t, right, cursor)
+}
+
+// Counts draws the text of CountText, or a group's progress, on a row with cursor.
+func Counts(t theme.Theme, text string, cursor theme.Cursor) string {
+	parts := strings.SplitAfter(text, " ")
+	for i, part := range parts {
+		style := t.Quiet
+		switch part[0] {
+		case '+':
+			style = t.Plus
+		case '-':
+			style = t.Minus
+		}
+		parts[i] = t.Row(cursor, style).Render(part)
+	}
+	return strings.Join(parts, "")
 }
 
 // minLabel is the narrowest label worth showing beside the counts.

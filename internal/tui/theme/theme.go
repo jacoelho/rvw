@@ -3,8 +3,11 @@
 package theme
 
 import (
+	"image/color"
+
 	"charm.land/lipgloss/v2"
 
+	"github.com/jacoelho/rvw/internal/highlight"
 	"github.com/jacoelho/rvw/internal/tui/cells"
 )
 
@@ -33,24 +36,124 @@ func (c Cursor) Sign() string {
 	return " "
 }
 
+// Palette is a set of colours for one kind of terminal.
+type Palette uint8
+
+// The palettes: for a dark background, for a light one, and without colour.
+const (
+	Dark Palette = iota
+	Light
+	NoColor
+)
+
+// Change is what happened to a line of code.
+type Change uint8
+
+// The changes of a line.
+const (
+	Unchanged Change = iota
+	Added
+	Deleted
+)
+
 // Theme holds the styles of one frame. Every state they show also has a sign or a text style, so the
 // screen reads without colour.
-type Theme struct { //nolint:govet // fieldalignment: 8 bytes in a value made once
+type Theme struct { //nolint:govet // fieldalignment: a few bytes in a value made once
 	Meter cells.Meter
-	// Text is ordinary text, Quiet what surrounds it, Strong a title, and Active the row at the cursor.
-	Text, Quiet, Strong, Active lipgloss.Style
+	// Text is ordinary text, Quiet what surrounds it, Strong a title, and Focus the rule of the panel with
+	// the focus.
+	Text, Quiet, Strong, Focus lipgloss.Style
+	// Hunk is a hunk header, Plus and Minus are line counts.
+	Hunk, Plus, Minus lipgloss.Style
+
+	lines, gutters, words [3]lipgloss.Style // by Change
+	classes               map[highlight.Class]color.Color
+	cursor                color.Color
+}
+
+type colours struct {
+	fg, muted, line, accent, soft, hunk, plus, minus   string
+	addLine, addGutter, addWord                        string
+	delLine, delGutter, delWord                        string
+	keyword, text, comment, number, function, typeName string
+}
+
+func (p Palette) colours() colours {
+	if p == Light {
+		return colours{
+			fg: "#131416", muted: "#5b5e60", line: "#66696b", accent: "#1b6c80", soft: "#e2eff2", hunk: "#f4f6f6",
+			plus: "#186a43", minus: "#c4242a",
+			addLine: "#eaf6ee", addGutter: "#d3ecdb", addWord: "#b3e0c0",
+			delLine: "#fcecec", delGutter: "#f5d6d6", delWord: "#edb0b0",
+			keyword: "#cf222e", text: "#0a3069", comment: "#5b5e60", number: "#0550ae", function: "#7643d3", typeName: "#953800",
+		}
+	}
+	return colours{
+		fg: "#eceef0", muted: "#a2a6ad", line: "#8f949b", accent: "#5fb6c9", soft: "#10262c", hunk: "#191b1f",
+		plus: "#3fc07a", minus: "#ef6b6b",
+		addLine: "#11241a", addGutter: "#193a27", addWord: "#1d562a",
+		delLine: "#28161a", delGutter: "#4a2125", delWord: "#7b2e2d",
+		keyword: "#ff7b72", text: "#a5d6ff", comment: "#9ea7b3", number: "#79c0ff", function: "#d2a8ff", typeName: "#ffa657",
+	}
 }
 
 // New returns the theme for a terminal measured by m.
-func New(m cells.Meter) Theme {
+func New(m cells.Meter, p Palette) Theme {
 	plain := lipgloss.NewStyle()
-	return Theme{Meter: m, Text: plain, Quiet: plain.Faint(true), Strong: plain.Bold(true), Active: plain.Bold(true)}
+	if p == NoColor {
+		quiet, word := plain.Faint(true), plain.Underline(true)
+		return Theme{
+			Meter: m, Text: plain, Quiet: quiet, Strong: plain.Bold(true), Focus: plain, Hunk: quiet, Plus: plain, Minus: plain,
+			gutters: [3]lipgloss.Style{Unchanged: quiet}, words: [3]lipgloss.Style{Unchanged: word, Added: word, Deleted: word},
+		}
+	}
+	c := p.colours()
+	on := func(fg, bg string) lipgloss.Style {
+		return plain.Foreground(lipgloss.Color(fg)).Background(lipgloss.Color(bg))
+	}
+	fg := func(hex string) lipgloss.Style { return plain.Foreground(lipgloss.Color(hex)) }
+	return Theme{
+		Meter: m, Text: plain, Quiet: fg(c.muted), Strong: plain.Bold(true), Focus: fg(c.accent),
+		Hunk: on(c.muted, c.hunk), Plus: fg(c.plus), Minus: fg(c.minus),
+		lines:   [3]lipgloss.Style{Unchanged: plain, Added: on(c.fg, c.addLine), Deleted: on(c.fg, c.delLine)},
+		gutters: [3]lipgloss.Style{Unchanged: fg(c.line), Added: on(c.fg, c.addGutter), Deleted: on(c.fg, c.delGutter)},
+		words:   [3]lipgloss.Style{Unchanged: plain, Added: on(c.fg, c.addWord), Deleted: on(c.fg, c.delWord)},
+		cursor:  lipgloss.Color(c.soft),
+		classes: map[highlight.Class]color.Color{
+			highlight.ClassKeyword: lipgloss.Color(c.keyword), highlight.ClassOperator: lipgloss.Color(c.keyword),
+			highlight.ClassString: lipgloss.Color(c.text), highlight.ClassComment: lipgloss.Color(c.comment),
+			highlight.ClassNumber: lipgloss.Color(c.number), highlight.ClassFunction: lipgloss.Color(c.function),
+			highlight.ClassType: lipgloss.Color(c.typeName),
+		},
+	}
 }
 
 // Row returns base, or the style of the row at the active cursor.
 func (t Theme) Row(c Cursor, base lipgloss.Style) lipgloss.Style {
-	if c == CursorActive {
-		return t.Active
+	if c != CursorActive {
+		return base
 	}
-	return base
+	if _, none := base.GetBackground().(lipgloss.NoColor); none && t.cursor != nil {
+		base = base.Background(t.cursor)
+	}
+	return base.Bold(true)
 }
+
+// Gutter returns the style of a line's number and sign.
+func (t Theme) Gutter(c Cursor, change Change) lipgloss.Style { return t.Row(c, t.gutters[change]) }
+
+// Line returns the style of a line of code where nothing more is known about the text.
+func (t Theme) Line(c Cursor, change Change) lipgloss.Style { return t.Row(c, t.lines[change]) }
+
+// Code returns the style of a token in a line.
+func (t Theme) Code(c Cursor, change Change, class highlight.Class) lipgloss.Style {
+	base := t.lines[change]
+	if fg, ok := t.classes[class]; ok {
+		base = base.Foreground(fg)
+	}
+	return t.Row(c, base)
+}
+
+// Word returns the style of a changed word in a line. It has no colour for syntax, which would be hard to
+// read on a changed word's background.
+func (t Theme) Word(c Cursor, change Change) lipgloss.Style { return t.Row(c, t.words[change]) }

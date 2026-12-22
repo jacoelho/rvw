@@ -38,7 +38,7 @@ cmd/rvw ──▶ internal/pane          detect Rex or herdr, open a pane
 | `internal/tui` | The only `Update`, every effect, focus, overlays, layout, the confirmed review state | `server`, `source`, `review` |
 | `internal/tui/<component>` | One region: its cursor, scroll and drawing | `reviewclient`, `tui`, other components |
 | `internal/tui/rows` | Rows of different heights to screen rows | everything but the standard library |
-| `internal/tui/theme` | Every style, by role | everything but Lip Gloss |
+| `internal/tui/theme` | Every style, by role: the dark and light palettes and the one without colour | everything but Lip Gloss, `cells` and the class names of `highlight` |
 
 `depguard` allowlists in `.golangci.yml` enforce the table. Only `cmd/rvw` reads the environment.
 

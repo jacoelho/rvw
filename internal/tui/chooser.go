@@ -6,9 +6,7 @@ import (
 	"time"
 
 	tea "charm.land/bubbletea/v2"
-	"github.com/charmbracelet/x/ansi"
 
-	"github.com/jacoelho/rvw/internal/tui/cells"
 	"github.com/jacoelho/rvw/internal/tui/rows"
 	"github.com/jacoelho/rvw/internal/tui/theme"
 )
@@ -22,7 +20,7 @@ type Choice struct {
 // Choose lets the user pick one of choices and returns its index. It is false when the user quits. It
 // restores the terminal before it returns.
 func Choose(ctx context.Context, t Terminal, choices []Choice) (int, bool, error) {
-	m := &chooser{theme: theme.New(cells.Meter{}), choices: choices, now: time.Now()}
+	m := &chooser{theme: new(screen).theme(), choices: choices, now: time.Now()}
 	if err := runProgram(ctx, t, m); err != nil {
 		return 0, false, err
 	}
@@ -31,25 +29,26 @@ func Choose(ctx context.Context, t Terminal, choices []Choice) (int, bool, error
 
 type chooser struct {
 	now     time.Time
-	theme   theme.Theme
+	theme   theme.Theme // made from screen
 	choices []Choice
 	cursor  int
 	top     int
 	width   int
 	height  int
+	screen  screen
 	chosen  bool
 }
 
-func (m *chooser) Init() tea.Cmd { return nil }
+func (m *chooser) Init() tea.Cmd { return tea.RequestBackgroundColor }
 
 func (m *chooser) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
+	if m.screen.learn(msg) {
+		m.theme = m.screen.theme()
+		return m, nil
+	}
 	switch msg := msg.(type) {
 	case tea.WindowSizeMsg:
 		m.width, m.height = msg.Width, msg.Height
-	case tea.ModeReportMsg:
-		if msg.Mode == ansi.ModeUnicodeCore && !msg.Value.IsNotRecognized() {
-			m.theme = theme.New(cells.GraphemeMeter())
-		}
 	case tea.KeyPressMsg:
 		return m, m.act(resolve(modeChooser, msg.String()))
 	}

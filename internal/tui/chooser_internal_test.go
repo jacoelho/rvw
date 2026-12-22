@@ -7,15 +7,12 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 	"github.com/charmbracelet/x/ansi"
-
-	"github.com/jacoelho/rvw/internal/tui/cells"
-	"github.com/jacoelho/rvw/internal/tui/theme"
 )
 
 func TestChooserShowsEachReviewAndKeepsTheCursorVisible(t *testing.T) {
 	t.Parallel()
 	now := time.Date(2026, 12, 2, 10, 0, 0, 0, time.UTC)
-	m := &chooser{theme: theme.New(cells.Meter{}), now: now, choices: []Choice{
+	m := &chooser{theme: new(screen).theme(), now: now, choices: []Choice{
 		{Source: "last commit", Started: now.Add(-time.Hour)},
 		{Source: "main..HEAD", Started: now.Add(-24 * time.Hour)},
 	}}
@@ -47,7 +44,7 @@ func TestChooserShowsEachReviewAndKeepsTheCursorVisible(t *testing.T) {
 func TestChooserQuitChoosesNothing(t *testing.T) {
 	t.Parallel()
 	for key, chosen := range map[rune]bool{tea.KeyEnter: true, tea.KeyEscape: false, 'q': false} {
-		m := &chooser{theme: theme.New(cells.Meter{}), choices: []Choice{{Source: "last commit"}}}
+		m := &chooser{theme: new(screen).theme(), choices: []Choice{{Source: "last commit"}}}
 		press := tea.KeyPressMsg{Code: key}
 		if key == 'q' {
 			press.Text = "q"

@@ -35,6 +35,8 @@ const (
 	actPreviousHunk
 	actFold
 	actNextPanel
+	actGoToDiff
+	actSplit
 	actKeys
 	actAskQuit
 	actQuit
@@ -62,6 +64,8 @@ const (
 	modeList mode = iota
 	modeListGroup
 	modeDiff
+	modeOldSide // of a diff that is side by side
+	modeNewSide
 	modeQuitQuestion
 	modeKeysWindow
 	modeChooser
@@ -73,6 +77,15 @@ var (
 		{name: "pgup pgdn", help: "move by a page", bindings: []binding{{"pgup", actPageUp}, {"pgdown", actPageDown}}},
 		{name: "home end", help: "first, last row", bindings: []binding{{"home", actHome}, {"end", actEnd}}},
 	}
+	hunks   = entry{name: "n p", help: "next, previous hunk", hint: "hunk", bindings: []binding{{"n", actNextHunk}, {"p", actPreviousHunk}}}
+	split   = entry{name: "s", help: "show side by side", hint: "split", bindings: []binding{{"s", actSplit}}}
+	unified = entry{name: "s", help: "show unified", hint: "unified", bindings: []binding{{"s", actSplit}}}
+	toList  = entry{name: keyTab, help: "go to the list", hint: "list", bindings: []binding{{keyTab, actNextPanel}}}
+	// ofDiff are the keys of the diff that also work while the list has the focus.
+	ofDiff = unhinted([]entry{
+		hunks,
+		{name: "s", help: "side by side, unified", bindings: []binding{{"s", actSplit}}},
+	})
 	everywhere = []entry{
 		{name: "j k", help: "next, previous file", hint: "file", bindings: []binding{{"j", actNextFile}, {"k", actPreviousFile}}},
 		{name: "q", help: helpQuit, hint: helpQuit, bindings: []binding{{"q", actAskQuit}, {keyCtrlC, actAskQuit}}},
@@ -82,16 +95,18 @@ var (
 
 	entries = map[mode][]entry{
 		modeList: join([]entry{
-			{name: keyEnter, help: "go to the diff", hint: "go to diff", bindings: []binding{{keyEnter, actNextPanel}}},
+			{name: keyEnter, help: "go to the diff", hint: "go to diff", bindings: []binding{{keyEnter, actGoToDiff}}},
 			{name: keyTab, help: "next panel", bindings: []binding{{keyTab, actNextPanel}}},
-		}, everywhere, moving),
+		}, everywhere, moving, ofDiff),
 		modeListGroup: join([]entry{
 			{name: keyEnter, help: "fold or unfold the group", hint: "fold", bindings: []binding{{keyEnter, actFold}}},
 			{name: keyTab, help: "next panel", bindings: []binding{{keyTab, actNextPanel}}},
-		}, everywhere, moving),
-		modeDiff: join([]entry{
-			{name: keyTab, help: "go to the list", hint: "list", bindings: []binding{{keyTab, actNextPanel}}},
-			{name: "n p", help: "next, previous hunk", hint: "hunk", bindings: []binding{{"n", actNextHunk}, {"p", actPreviousHunk}}},
+		}, everywhere, moving, ofDiff),
+		modeDiff:    join([]entry{toList, hunks, split}, everywhere, moving),
+		modeNewSide: join([]entry{toList, hunks, unified}, everywhere, moving),
+		modeOldSide: join([]entry{
+			{name: keyTab, help: "go to the new side", hint: "new side", bindings: []binding{{keyTab, actNextPanel}}},
+			hunks, unified,
 		}, everywhere, moving),
 		modeQuitQuestion: {
 			{name: "y", help: helpQuit, hint: helpQuit, bindings: []binding{{"y", actQuit}}},
@@ -114,6 +129,15 @@ func join(lists ...[]entry) []entry {
 	var out []entry
 	for _, l := range lists {
 		out = append(out, l...)
+	}
+	return out
+}
+
+// unhinted leaves entries out of the bottom row.
+func unhinted(list []entry) []entry {
+	out := slices.Clone(list)
+	for i := range out {
+		out[i].hint = ""
 	}
 	return out
 }
