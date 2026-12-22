@@ -3,7 +3,7 @@
 ## Product and authorities
 
 `rvw` is the human checkpoint in an agent loop. An agent runs one blocking command; a human reviews
-the change in a local browser UI and finishes the review; `rvw` prints the review on stdout and
+the change in a local browser UI or in a terminal UI and finishes the review; `rvw` prints the review on stdout and
 exits.
 
 It reviews exactly three sources: the last commit (`rvw last`), the commits on the current branch
@@ -37,6 +37,8 @@ boundaries, lifecycle, bounds or trade-offs change.
   embedded; rebuild it with `make web` after changing `web/src`. A union type is a named type
   alias, never written inline, except `T | null` or `T | undefined` and `Pick`/`Omit` key lists;
   `make lint` enforces it (`web/scripts/check-unions.mjs`).
+- The terminal UI (`internal/tui`) is a client of the same HTTP API as the page. It never imports `internal/server`,
+  `internal/review` or `internal/source`.
 
 ## Checks
 

@@ -29,7 +29,7 @@ agent ──runs──▶ cmd/rvw ─── lifecycle, signals, stdout
 human ──runs──▶ cmd/rvw attach
                   ├─ internal/review    which reviews of this worktree run
                   └─ internal/tui       the terminal UI: panels, keys, dialogs
-                        ├─ internal/tui/{filetree,diffview}  one component per panel
+                        ├─ internal/tui/{filetree,diffview,ifaceview,diagramview,composer,finish,palette}  one component each
                         ├─ internal/tui/{cells,rows,theme}   cell widths, scrolling, styles
                         ├─ internal/visible       how a hidden character shows
                         └─ internal/reviewclient  the JSON API as a Go client ──loopback──▶ internal/server
@@ -61,6 +61,7 @@ Each fact has one owner. Other modules ask the owner; none recomputes its rules.
 | `internal/reviewclient` | A client's side of the JSON API: which URLs it connects to, the token and page id on each request, a reply's meaning as an error (superseded, stale, ended, refused), holding a presence connection | What a client shows, when it asks |
 | `internal/tui` | The terminal program: its state, the one key table that gives each key's action and the hints on screen, focus, dialogs, which panels fit, when it polls and loads; the list of running reviews to choose from | Review rules, HTTP, finding a review |
 | `internal/tui/filetree`, `internal/tui/diffview`, `internal/tui/ifaceview` | The file list, the diff and the interface changes: their rows, cursor, scrolling and drawing | Keys, requests, each other |
+| `internal/tui/diagramview`, `internal/tui/composer`, `internal/tui/finish` | A diagram's drawing and its list of nodes; the text editor of a comment; the Finish screen's parts, list and buttons | Keys, requests, saving |
 | `internal/tui/palette`, `internal/tui/lineedit` | The search window: what its text asks for, its results and its cursor; a one-line text field | Keys other than those that edit text, requests |
 | `internal/tui/cells`, `internal/tui/rows`, `internal/tui/theme` | How many cells text takes, cutting and overlaying lines; a cursor and a window over rows; the styles and markers of each role, for a dark and a light terminal and for one without colour | What is drawn |
 | `internal/visible` | Which characters are hidden and how each is written. The page has its own copy of the rule; both are tested with `internal/visible/testdata/cases.json` | Styles |
@@ -283,8 +284,8 @@ Designed for at least 1,000 changed files of 10,000 lines each and up to 4,096 c
 - Pathspec arguments, used to find vendored directories and generated files and to search content, are batched to at
   most 64 KiB by one policy (`pathspecBatches`). Patches
   and line counts take no pathspecs: their records go to `git diff-pairs` on stdin.
-- The UI polls the status at the interval the server sends: half the close grace, at most 5 s. Deriving it from the
-  grace keeps a sibling tab's poll inside the grace, and the 5 s cap with the 10 s check interval keeps the change
+- The UI polls the status at the interval the server sends: half the close grace, at most 4 s. Deriving it from the
+  grace keeps a sibling tab's poll inside the grace, and the 4 s cap with the 10 s check interval keeps the change
   notice within REQ-SES-010's 20 s. Page presence holds one timer.
 - Highlighting runs within a 2 s budget per side and falls back to plain text after it. The scanners in
   `internal/highlight` are hand-written and linear in the side's size, with no regular expressions: a failed search
@@ -436,6 +437,33 @@ Designed for at least 1,000 changed files of 10,000 lines each and up to 4,096 c
   reviews stop keeps up to 256 refs per worktree. `git push --mirror` sends them and `git log --all` shows them.
   A ref under `refs/rvw/` that `KeepTrees` could not have written (another name, or not a commit) is never listed,
   deleted or counted.
+
+## Terminal UI (contract revision 23, proposed)
+
+[Q-72](decisions.md#q-72--terminal-ui) records the decision.
+
+- **Components.** Each component is a concrete struct field of the root model in `internal/tui`. It takes data, returns
+  plain values and knows no key, no request and no other component. The root matches every key and click through its one
+  table (`keys.go`), which also gives the bottom row and the keys window, and calls the component's method. The root
+  alone changes review state, and only after the server saved it, as `State` does in the page. To add a view: a
+  component package, its entry in the import allowlists of `.golangci.yml`, a mode with its keys in the table, and its
+  place in `frame.go`.
+- **Reads.** Each kind of read (file, arrangement, context, search, quotes, report) has one slot. A new request cancels
+  the one before it, and a late reply is dropped. The client asks the server to check for a newer change only after the
+  line counts are complete, because that check delays them.
+- **Writes.** Changes of the draft, and reads of it, run one at a time and in order, from a queue of at most 64. So a
+  reply never shows an older draft than the reply before it. After the human quits, the queue has 2 s to finish.
+- **Launch.** `cmd/rvw` chooses where the review opens: its own controlling terminal when it runs in the foreground
+  there, else a new pane through `internal/pane` when Rex or herdr is around it, else the browser. The pane runs
+  `rvw attach <id>`; the id grants nothing, and the token stays in the lock file. When no client holds a presence
+  connection 10 s after the pane opened, the browser opens. rvw's messages, and a result that goes to the terminal,
+  wait until the terminal UI has closed.
+- **Drawing.** Only visible rows are built, and one file is kept in memory. Every state has a marker or a word besides
+  its colour. Widths are counted in terminal cells by `cells` alone.
+- **Diagrams.** [sketch](https://pkg.go.dev/tuios.dev/sketch) draws them as text. It reports no positions, so a list of
+  nodes beside the drawing holds the selection.
+- **Known limits.** The terminal UI takes the mouse, so the terminal's own text selection needs its modifier key. A
+  comment whose text the editor would change opens only in the browser.
 
 ## Go review
 

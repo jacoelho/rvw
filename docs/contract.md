@@ -137,6 +137,11 @@ characters shown as marks (Q-70: new REQ-DIFF-014 and AC-DIFF-006) and the notic
 index tracks comes back (Q-71). **It changes REQ-SRC-005, REQ-SES-010 and AC-SES-004, which earlier revisions
 accepted.** It leaves revision 21 proposed.
 
+Contract revision: 23, 2026-12-22, against workspace `main` at 02641da. Proposed, not accepted: it adds a terminal UI as
+a second client of the review (Q-72): new REQ-SES-020 to REQ-SES-024, REQ-NAV-022, REQ-SEC-004 and AC-SES-005. The
+Excluded list loses "the terminal UI" when it is accepted. **It would change REQ-SES-001, which revision 1 accepted**: the
+browser opens only when REQ-SES-020 chooses it. REQ-SES-012 would also count a terminal UI as a review page.
+
 ## Intent and boundary
 
 A coding agent finishes a change and needs a human decision before it continues. The agent runs one `rvw` command.
@@ -485,6 +490,36 @@ Basis: Accepted (Q-65). Derived changes are a projection of the snapshot; recomp
 Status: proposed
 Statement: When the review page sends a close notice and no review page of the session makes an authenticated request within 10 seconds, the page that sent the notice not counting and a page restored from the back/forward cache counting as another page, the rvw command shall keep the saved draft, write nothing to stdout, write to stderr that the review page was closed and the saved draft changes are kept, and exit with status 4.
 Basis: Proposed (Q-42). A human who closes the tab has left the review; the agent should not wait until someone notices. A reload or another open tab makes a request within the grace and keeps the session. Revision 12, which the owner accepted on 2026-11-07, leaves out the closing page's own requests, such as a poll in flight when it closed.
+
+#### REQ-SES-020 — Where the review opens
+
+Status: proposed (revision 23)
+Statement: When the rvw command starts a review, it shall open the terminal UI in its controlling terminal if it runs in that terminal's foreground and the terminal can draw, otherwise in a new pane to the right of the agent's pane if herdr or, failing that, Rex is around it, leaving the focus where it is, and otherwise the browser; with `--web` it shall open the browser.
+Basis: Repository owner, 2026-12-22 (Q-72). A terminal with TERM unset or `dumb` cannot draw.
+
+#### REQ-SES-021 — Pane that does not show the review
+
+Status: proposed (revision 23)
+Statement: If a pane cannot be opened, or no terminal UI is connected 10 seconds after it opened, then the rvw command shall open the browser and write the reason to stderr.
+Basis: Repository owner, 2026-12-22 (Q-72). The agent must not wait for a review that nobody can see.
+
+#### REQ-SES-022 — Attach
+
+Status: proposed (revision 23)
+Statement: When `rvw attach` starts, the rvw command shall open the terminal UI on the review of the worktree that is running, let the human choose when several run, and exit with status 0 when the human sends the review or quits; if none runs, the named one does not run, or the review was started by a build of another commit, then it shall exit with status 1 and say so.
+Basis: Repository owner, 2026-12-22 (Q-72). Both ends share no other version check.
+
+#### REQ-SES-023 — Closing the terminal UI
+
+Status: proposed (revision 23)
+Statement: When a terminal UI quits or its connection is lost, the rvw command shall treat it as a review page that sent a close notice (REQ-SES-012).
+Basis: Repository owner, 2026-12-22 (Q-72). A killed process cannot send a notice, so the lost connection is the notice.
+
+#### REQ-SES-024 — Result in the terminal of the terminal UI
+
+Status: proposed (revision 23)
+Statement: While the terminal UI uses the rvw command's controlling terminal, the rvw command shall hold its messages, and a review result whose stdout is that terminal, until the terminal UI has closed.
+Basis: Proposed (Q-72). Text written under a drawn screen is lost or damages it.
 
 #### REQ-SES-009 — Usage errors
 
@@ -999,6 +1034,12 @@ paged details, associations and lazy quotes. Keep focus on publication. Offer so
 available ranges, location text otherwise, disclose quote cuts and restore filter, focus and scroll
 on return. Discard stale deliveries. Offer manual retry of a failed read.
 
+#### REQ-NAV-022 — Terminal UI
+
+Status: proposed (revision 23)
+Statement: The terminal UI shall offer what the review UI offers for files, diffs, comments, viewed marks, search, diagrams, interface changes, review rounds, refresh and finishing, by the keys in [the README](../README.md#in-the-terminal); show each comment saved in another client within 5 seconds; and tell every state apart without colour.
+Basis: Repository owner, 2026-12-22 (Q-72).
+
 #### REQ-NAV-021 — Changed symbols
 
 Status: proposed (revision 21)
@@ -1170,6 +1211,12 @@ Basis: Proposed (Q-49). Each costs `git diff-pairs` runs per file, so computing 
 Status: accepted
 Statement: When a session starts, the rvw command shall generate a 128-bit random token, put it only in the URL fragment of the review URL, and reject every API request that lacks it as a bearer token.
 Basis: Proposed (Q-12). The fragment never reaches the server or its logs. A cookie is rejected because browsers share cookies across loopback ports.
+
+#### REQ-SEC-004 — Token of a pane
+
+Status: proposed (revision 23)
+Statement: The rvw command shall not put the session token in the command line or the environment of a pane.
+Basis: Repository owner, 2026-12-22 (Q-72). Other processes of the user can read both.
 
 #### REQ-SEC-002 — Host and origin checks
 
@@ -1351,6 +1398,12 @@ Counterexample: Moving a comment by searching for its original text reattaches i
 Covers: REQ-SES-001, REQ-SES-002
 Expected: With the browser opener replaced by a failing one, the session keeps serving and stderr contains the URL.
 Verification: Planned process test. Whether `open` works under Claude Code sandbox mode is a manual check (Q-15).
+
+### AC-SES-005 — Terminal UI
+
+Covers: REQ-SES-020, REQ-SES-021, REQ-SES-022, REQ-SES-023, REQ-SES-024, REQ-NAV-022, REQ-SEC-004
+Expected: `rvw last` typed in a terminal shows the review there, and the result prints after it closes; with `--web` the browser opens. Under a fake Rex and a fake herdr the pane command holds the review's id and not the token, and a pane whose command never runs leads to the browser. `rvw attach` opens the one running review, lists several, and exits 1 when none runs. Killing the terminal UI ends the session with status 4 and keeps the draft. A comment saved in the page shows in the terminal within 5 seconds, and the reverse. A review done only in the terminal, with comments, viewed marks and a summary, gives the same result as one done in the page.
+Verification: Process tests with a pseudo-terminal in `acceptance`; unit tests in `internal/tui`.
 
 ### AC-SES-002B — Second session on the same snapshot
 

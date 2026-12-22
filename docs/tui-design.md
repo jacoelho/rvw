@@ -1,9 +1,9 @@
-# TUI design (proposed)
+# TUI design
 
-Status: proposed, nothing here is built. It covers components, APIs and boundaries for the terminal client. What the
+Status: built. Its lasting parts are in [architecture.md](architecture.md#terminal-ui-contract-revision-23-proposed) and
+[decisions.md](decisions.md#q-72--terminal-ui); this file is deleted together with the specs of this task. It covers components, APIs and boundaries for the terminal client. What the
 TUI must do is in [tui-launch](../specs/tui-launch.md) and [tui-review](../specs/tui-review.md); entry IDs below refer
-to them. When the TUI is built, this content moves into [architecture.md](architecture.md) and
-[decisions.md](decisions.md), and this file is deleted.
+to them.
 
 **Visual thesis:** the diff is the screen; everything else is a quiet edge that says where you are and what is left.
 
