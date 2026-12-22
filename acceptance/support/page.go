@@ -84,6 +84,20 @@ func (page *Page) RefreshReview() {
 	page.WaitSettled()
 }
 
+// OpenSearch opens the search palette with Command and K and waits until its input has the focus.
+func (page *Page) OpenSearch() {
+	page.t.Helper()
+	page.must(page.tab.Key("k", "KeyK", 75, ModMeta))
+	page.WaitTrue("the focused search input", `document.activeElement?.matches("dialog.palette[open] .pal-input") ?? false`)
+}
+
+// Search replaces the text of the open search palette with query.
+func (page *Page) Search(query string) {
+	page.t.Helper()
+	page.Eval(`document.querySelector(".pal-input").select()`, nil)
+	page.must(page.tab.InsertText(query))
+}
+
 // CommentOnLine saves a comment on a new-side line of the shown file, as a human would.
 func (page *Page) CommentOnLine(line int, body string) {
 	page.t.Helper()
