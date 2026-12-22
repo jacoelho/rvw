@@ -332,6 +332,46 @@ export interface LineCount {
   readonly binary: boolean;
 }
 
+/** How the file list is ordered: by the agent's review steps or by directory (REQ-NAV-012). */
+export type FileOrder = "agent" | "tree";
+
+/** A row that groups files apart from the tree; it starts collapsed unless a filter is set. */
+export type GroupKind = "vendored" | "generated" | "round";
+
+interface RowPlace {
+  /** Opaque; a row keeps it from one arrangement to the next. */
+  readonly key: string;
+  readonly label: string;
+  /** A row contains the deeper rows after it. */
+  readonly depth: number;
+}
+
+interface HoldingRow extends RowPlace {
+  /** Files at any depth below. */
+  readonly count: number;
+}
+
+/** One row of the file list. */
+export type ArrangementRow =
+  /** step is the index in the session's steps. */
+  | ({ readonly kind: "step"; readonly step: number } & HoldingRow)
+  /** The heading over the files outside every step; it contains nothing. */
+  | ({ readonly kind: "other" } & RowPlace)
+  | ({ readonly kind: "dir" } & HoldingRow)
+  | ({ readonly kind: GroupKind; readonly collapsed: boolean } & HoldingRow)
+  /** file is the changed file's index. */
+  | ({ readonly kind: "file"; readonly file: number } & RowPlace);
+
+/** The file list the server arranged (REQ-NAV-011, REQ-NAV-013). */
+export interface Arrangement {
+  /** The status poll's arrangement counter this reflects. */
+  readonly version: number;
+  /** Every file index in shown order, whatever the filter. */
+  readonly order: readonly number[];
+  /** Every row the filter leaves, top to bottom, those below collapsed rows too. */
+  readonly rows: readonly ArrangementRow[];
+}
+
 /** One reply of the status poll. */
 export interface StatusReply {
   /** The current generation; a page showing another reloads. */
@@ -351,6 +391,8 @@ export interface StatusReply {
   readonly whitespace: readonly number[] | null;
   readonly whitespaceError: string;
   readonly derivation: DeriveState;
+  /** Rises when the arrangement may have changed. */
+  readonly arrangement: number;
 }
 
 /**
@@ -584,6 +626,12 @@ export class Api {
   async file(i: number, q: FileQuery, signal?: AbortSignal): Promise<FileReply> {
     const query = `i=${i}${q.since ? "&scope=since" : ""}${q.ws ? "&ws=1" : ""}`;
     return toFileReply(await this.json("GET", `/api/file?${query}`, undefined, signal));
+  }
+
+  /** The file list in order, for the files among files whose path or old path contains filter. */
+  async arrangement(order: FileOrder, filter: string, files: readonly ChangedFile[], signal?: AbortSignal): Promise<Arrangement> {
+    const params = new URLSearchParams({ order, filter });
+    return toArrangement(await this.json("GET", `/api/arrangement?${params}`, undefined, signal), files.length);
   }
 
   /** Unchanged lines from..to of a gap; since asks for a gap of the interdiff. */
@@ -1122,6 +1170,39 @@ function toSteps(v: unknown, files: number): ReviewStep[] {
   });
 }
 
+function toArrangement(v: unknown, files: number): Arrangement {
+  const o = obj(v, "arrangement");
+  const file = (f: unknown): number => {
+    const n = num(f, "arranged file");
+    if (n < 0 || n >= files) throw new BadReply(`arranged file ${n}`);
+    return n;
+  };
+  return {
+    version: num(o["version"], "arrangement version"),
+    order: arr(o["order"], "arrangement order").map(file),
+    rows: arr(o["rows"], "arrangement rows").map((r) => {
+      const row = obj(r, "arrangement row");
+      const place = { key: str(row["key"], "row key"), label: str(row["label"], "row label"), depth: num(row["depth"], "row depth") };
+      const count = (): number => num(row["count"], "row count");
+      const kind = oneOf(row["kind"], ROW_KINDS, "row kind");
+      switch (kind) {
+        case "step":
+          return { ...place, kind, step: num(row["step"], "row step"), count: count() };
+        case "other":
+          return { ...place, kind };
+        case "dir":
+          return { ...place, kind, count: count() };
+        case "file":
+          return { ...place, kind, file: file(row["file"]) };
+        default:
+          return { ...place, kind, count: count(), collapsed: row["collapsed"] !== undefined && bool(row["collapsed"], "row collapsed") };
+      }
+    }),
+  };
+}
+
+const ROW_KINDS = ["step", "other", "dir", "vendored", "generated", "round", "file"] as const;
+
 function toGeneration(v: unknown): number {
   const g = num(v, "generation");
   if (g < 1) throw new BadReply(`generation ${g}`);
@@ -1187,6 +1268,7 @@ function toStatus(v: unknown): StatusReply {
     whitespace: whitespaceDone ? whitespace : null,
     whitespaceError: optStr(o["whitespace_error"], "whitespace_error") ?? "",
     derivation: oneOf(o["derivation"], DERIVE_STATES, "derivation"),
+    arrangement: num(o["arrangement"], "arrangement counter"),
   };
 }
 

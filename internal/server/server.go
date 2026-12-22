@@ -118,6 +118,8 @@ type Server struct {
 	// pageClosed is set before Run ends the session because the page closed, so Abandon reports
 	// PageClosed rather than Interrupted for the session's interrupted fate.
 	pageClosed atomic.Bool
+	// arranged rises after each change that can move a file in the arrangement.
+	arranged atomic.Uint64
 }
 
 // New returns a server for cfg. It panics if cfg.CloseGrace is non-zero and below 2 ms.
@@ -144,7 +146,7 @@ func New(cfg Config) *Server {
 		slots: make(chan struct{}, fileSlots), presence: newPresence(grace),
 		statusInterval: min(maxStatusInterval, grace/2), checkInterval: check,
 	}
-	s.gen.Store(&generation{id: 1, snap: snap, prior: round.NewPrior(snap, cfg.Ledger), reads: s.newReads(snap)})
+	s.gen.Store(s.newGeneration(1, snap, s.newReads(snap), nil))
 	return s
 }
 
@@ -271,6 +273,7 @@ func (s *Server) handler(addr string) http.Handler {
 	// generation the page shows; the session document is the current one's. Status, cancel and the
 	// close notice are not: they work while a refresh runs and from a page showing any generation.
 	api.HandleFunc("GET /api/session", s.loading(s.getSession))
+	api.HandleFunc("GET /api/arrangement", s.bound(s.getArrangement))
 	api.HandleFunc("GET /api/file", s.bound(s.getFile))
 	api.HandleFunc("GET /api/file/context", s.bound(s.getContext))
 	api.HandleFunc("GET /api/quotes", s.bound(draftOnly(s.getQuotes)))
@@ -356,6 +359,7 @@ func setSecurityHeaders(h http.Header) {
 // but no count is published before the marks: until they land, counts wait in held, so a generated
 // file's count is never published and a client at cursor 0 gets the marks before any count.
 type contentFacts struct {
+	arranged  *atomic.Uint64 // raised once marks land
 	genErr    string
 	countErr  string
 	vendored  []bool // by file index; set before either read starts
@@ -389,12 +393,12 @@ type factsView struct {
 }
 
 // newContentFacts returns the facts for files, with no read started.
-func newContentFacts(snap *source.Snapshot) *contentFacts {
+func newContentFacts(snap *source.Snapshot, arranged *atomic.Uint64) *contentFacts {
 	vendored := make([]bool, snap.FileCount())
 	for i := range vendored {
 		vendored[i] = snap.VendoredDir(i) != ""
 	}
-	return &contentFacts{vendored: vendored}
+	return &contentFacts{vendored: vendored, arranged: arranged}
 }
 
 // markWhitespace publishes the whitespace-only files whole: a failed read (err set) publishes none,
@@ -408,6 +412,14 @@ func (c *contentFacts) markWhitespace(found []int, err error) {
 		return
 	}
 	c.ws = found
+	c.arranged.Add(1)
+}
+
+// marks returns the generated and the whitespace-only files whose marks have landed.
+func (c *contentFacts) marks() (generated, whitespace []int) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.generated, c.ws
 }
 
 // run reads the facts and returns when every read has ended; cancelling ctx ends them.
@@ -452,6 +464,7 @@ func (c *contentFacts) mark(gen []bool, err error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.gen, c.generated, c.genDone = gen, marks, true
+	c.arranged.Add(1)
 	if err != nil {
 		c.genErr = err.Error()
 	}

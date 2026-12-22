@@ -105,6 +105,14 @@ func escapedPath(p string) string {
 	return q[1 : len(q)-1]
 }
 
+// displayPath returns how the paths of f are shown to a client.
+func displayPath(f source.ChangedFile) func(string) string {
+	if review.CommentableFile(f) {
+		return func(p string) string { return p }
+	}
+	return escapedPath
+}
+
 func (s *Server) getSession(w http.ResponseWriter, r *http.Request, g *generation) {
 	snap := g.snap
 	renames, err := renameDetectionName(snap.RenameDetection())
@@ -127,18 +135,14 @@ func (s *Server) getSession(w http.ResponseWriter, r *http.Request, g *generatio
 			s.fail(w, r, err)
 			return
 		}
-		commentable := review.CommentableFile(f)
-		display := escapedPath
-		if commentable {
-			display = func(p string) string { return p }
-		}
+		display := displayPath(f)
 		oldPath, newPath := display(f.OldPath), display(f.NewPath)
 		// The UI keys its tree rows on the shown path, so the vendored directory is escaped like
 		// it. Escaping works rune by rune and the directory ends before a '/', so the escaped
 		// directory is a prefix of the escaped path.
 		out.Files[i] = reviewapi.File{
 			Status: status, OldPath: oldPath, NewPath: newPath,
-			OldMode: string(f.OldMode), NewMode: string(f.NewMode), Commentable: commentable,
+			OldMode: string(f.OldMode), NewMode: string(f.NewMode), Commentable: review.CommentableFile(f),
 			VendoredDir: display(snap.VendoredDir(i)),
 		}
 		if out.Files[i].Round, err = toRoundJSON(g.prior, i); err != nil {
@@ -777,7 +781,8 @@ func (s *Server) getStatus(w http.ResponseWriter, r *http.Request) {
 		Next: v.next, CountsDone: v.countDone, CountsError: v.countErr,
 		Generated: v.generated, GeneratedDone: v.genDone, GeneratedError: v.genErr,
 		Whitespace: v.ws, WhitespaceDone: v.wsDone, WhitespaceError: v.wsErr,
-		Derivation: reviewapi.DerivationState(g.reads.derived.report.Load().State),
+		Derivation:  reviewapi.DerivationState(g.reads.derived.report.Load().State),
+		Arrangement: s.arranged.Load(),
 	}
 	for k, fc := range v.counts {
 		out.Counts[k] = reviewapi.FileCount{I: fc.i, Added: fc.c.Added, Deleted: fc.c.Deleted, Binary: fc.c.Binary}

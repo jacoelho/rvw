@@ -1,7 +1,7 @@
 // Page wiring: session token, layout, keyboard, status polling and
 // the page shown after the session ends.
 
-import { Api, type MovedComment, type Scope, HttpError, isGone, type RenameDetection, Superseded, type Target } from "./api";
+import { Api, type Arrangement, type FileOrder, type MovedComment, type Scope, HttpError, isGone, type RenameDetection, Superseded, type Target } from "./api";
 import { agentMark, appendText, count, h, setText, setTitle } from "./dom";
 import mark from "./favicon.svg";
 import { mountIcons } from "./fileicon";
@@ -11,7 +11,6 @@ import { type GoTarget, Palette } from "./palette";
 import { clock, State, targetLabel } from "./state";
 import { ReviewStrip } from "./strip";
 import { FileTree } from "./tree";
-import type { FileOrder } from "./arrangement";
 import { diagramList, DiagramView, flowIcon } from "./diagram";
 import { type InterfaceKey, InterfaceView } from "./iface";
 import { FILES_ICON, INTERFACE_ICON, pathIcon, Rail, type RailEntry, type SidebarView } from "./rail";
@@ -41,16 +40,35 @@ async function main(): Promise<void> {
   }
   const api = new Api(token);
   let state: State;
+  let arrangement: Arrangement;
   try {
     state = new State(api, await api.session());
+    arrangement = await api.arrangement(chosenOrder(), "", state.files);
   } catch (err) {
+    // Another page refreshed the review after the session was loaded.
+    if (err instanceof Superseded) {
+      location.reload();
+      return;
+    }
     if (err instanceof HttpError && err.status === 401) endPage("Wrong session token", "Open the URL rvw printed on stderr.");
     else if (isGone(err)) endPage("rvw is no longer running", "This review has ended.");
     else endPage("Could not load the review", err instanceof Error ? err.message : String(err));
     return;
   }
   mountIcons();
-  new Page(api, state);
+  new Page(api, state, arrangement);
+}
+
+function sameRows(a: Arrangement, b: Arrangement): boolean {
+  return a.rows.length === b.rows.length && a.rows.every((r, k) => r.key === b.rows[k]!.key);
+}
+
+function sameOrder(a: Arrangement, b: Arrangement): boolean {
+  return a.order.every((i, k) => i === b.order[k]);
+}
+
+function chosenOrder(): FileOrder {
+  return sessionStorage.getItem(ORDER_KEY) === "tree" ? "tree" : "agent";
 }
 
 /**
@@ -90,6 +108,10 @@ class Page {
   private scope: Scope = "since";
   /** The shown file was picked at load, not by the human; the marks may move it off a generated file. */
   private autoSelected = false;
+  /** The filter the shown arrangement was made for. */
+  private arrangedFilter = "";
+  /** Aborts the arrangement load in flight, or null when there is none. */
+  private arranging: AbortController | null = null;
   /** The timer of the next scheduled poll; it only schedules the live run. */
   private poll = 0;
   /** The live poll run: a run whose number differs was superseded and stops. */
@@ -108,6 +130,7 @@ class Page {
   constructor(
     private readonly api: Api,
     private readonly state: State,
+    private arrangement: Arrangement,
   ) {
     const header = h("header", "top");
     const source = h("div", "top-source", state.sourceLabel);
@@ -166,7 +189,7 @@ class Page {
     this.filter = h("input", "filter");
     this.filter.type = "search";
     this.filter.placeholder = "Filter files (/)";
-    this.filter.addEventListener("input", () => this.tree?.setFilter(this.filter.value));
+    this.filter.addEventListener("input", () => this.run(this.arrange()));
     this.filter.addEventListener("keydown", (e) => {
       if (e.key === "Escape" || e.key === "Enter") {
         e.preventDefault();
@@ -178,7 +201,6 @@ class Page {
     const treeEl = h("div", "tree");
     const sidebarHead = h("div", "sidebar-head");
     sidebarHead.append(this.filter);
-    const fileOrder: FileOrder = sessionStorage.getItem(ORDER_KEY) === "tree" ? "tree" : "agent";
     const filesPanel = h("div", "panel");
     filesPanel.append(sidebarHead);
     const hasIface = state.interfaceChanges.length > 0 || state.derives;
@@ -187,7 +209,7 @@ class Page {
     if (railed || state.steps.length > 0) {
       const filesHead = h("div", "sidebar-group-head");
       filesHead.append(h("span", "", "Files"));
-      if (state.steps.length > 0) filesHead.append(this.orderSwitch(fileOrder));
+      if (state.steps.length > 0) filesHead.append(this.orderSwitch());
       filesPanel.append(filesHead);
     }
     filesPanel.append(treeEl);
@@ -260,7 +282,7 @@ class Page {
       state,
       (i) => this.run(this.select(i)),
       (files, viewed) => this.run(this.state.setViewed(files, viewed)),
-      fileOrder,
+      arrangement,
     );
     this.strip.draw();
     this.finish = new FinishDialog(state, api, {
@@ -298,8 +320,6 @@ class Page {
           this.iface?.derivationChanged();
           break;
         case "generated":
-          if (this.state.generated.size > 0) this.regroup();
-          this.strip.draw();
           this.renderTotals();
           break;
         case "changed":
@@ -309,13 +329,12 @@ class Page {
           this.superseded();
           break;
         case "whitespace":
-          if (this.state.hideWhitespace && this.state.whitespace.size > 0) this.regroup();
           this.renderRound();
           this.renderTotals();
           break;
         case "hide":
           this.wsBox.checked = this.state.hideWhitespace;
-          this.regroup();
+          this.run(this.arrange());
           this.renderRound();
           this.run(this.fileView.reload());
           break;
@@ -794,12 +813,14 @@ class Page {
       }
     }
     if (run !== this.pollRun || this.inactive) return;
+    // A load in flight may predate the change: the next poll then finds its version too low.
+    if (this.state.arrangementVersion > this.arrangement.version && !this.arranging) this.run(this.arrange());
     // While counts or marks stream in, poll faster so the tree fills promptly.
     const settled = this.state.countsDone && this.state.whitespaceDone;
     this.poll = window.setTimeout(() => void this.pollStatus(run), settled ? this.state.statusIntervalMs : Math.min(1000, this.state.statusIntervalMs));
   }
 
-  private orderSwitch(initial: FileOrder): HTMLElement {
+  private orderSwitch(): HTMLElement {
     const group = h("div", "seg compact order-switch");
     group.setAttribute("role", "group");
     group.setAttribute("aria-label", "File order");
@@ -815,34 +836,62 @@ class Page {
     const choose = (order: FileOrder): void => {
       sessionStorage.setItem(ORDER_KEY, order);
       show(order);
-      this.tree.setOrder(order);
-      this.strip.draw();
+      this.run(this.arrange());
     };
     agent.addEventListener("click", () => choose("agent"));
     tree.addEventListener("click", () => choose("tree"));
-    show(initial);
+    show(chosenOrder());
     group.append(agent, tree);
     return group;
   }
 
   /**
-   * Applies the generated or whitespace-only marks, or the Hide whitespace setting, to the tree. A
-   * file the human chose stays shown, expanding its group; the file picked at load is replaced by
-   * the first file outside a collapsed group, so groups still start collapsed.
+   * Loads the arrangement for the chosen order and the filter, and shows it. A later load replaces
+   * one in flight, so replies cannot arrive out of order.
    */
-  private regroup(): void {
+  private async arrange(): Promise<void> {
+    this.arranging?.abort();
+    const load = new AbortController();
+    this.arranging = load;
+    const filter = this.filter.value;
+    let a: Arrangement;
+    try {
+      a = await this.api.arrangement(chosenOrder(), filter, this.state.files, load.signal);
+    } catch (err) {
+      if (load.signal.aborted) return;
+      throw err;
+    } finally {
+      if (this.arranging === load) this.arranging = null;
+    }
+    if (load.signal.aborted || this.inactive) return;
+    const before = this.arrangement;
+    const refiltered = filter !== this.arrangedFilter;
+    this.arrangement = a;
+    this.arrangedFilter = filter;
+    if (!refiltered && sameRows(a, before)) return;
+    if (refiltered && a.version === before.version && sameOrder(a, before)) this.tree.showFiltered(a, filter);
+    else this.regroup(a, filter);
+    this.strip.draw();
+  }
+
+  /**
+   * Shows an arrangement that places files otherwise. A file the human chose stays shown, expanding
+   * its group; the file picked at load is replaced by the first file outside a collapsed group, so
+   * groups still start collapsed.
+   */
+  private regroup(a: Arrangement, filter: string): void {
     if (!this.autoSelected) {
-      this.tree.regroup(true);
+      this.tree.regroup(a, filter, true);
       return;
     }
-    this.tree.regroup(false);
+    this.tree.regroup(a, filter, false);
     if (!this.tree.isFolded(this.fileView.file)) {
-      this.tree.regroup(true);
+      this.tree.regroup(a, filter, true);
       return;
     }
     const first = this.tree.order().find((i) => !this.tree.isFolded(i));
     // Every file folded: keep the shown one and reveal its row.
-    if (first === undefined) this.tree.regroup(true);
+    if (first === undefined) this.tree.regroup(a, filter, true);
     else this.run(this.select(first, true));
   }
 

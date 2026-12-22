@@ -23,12 +23,15 @@ type generation struct {
 	// Both are guarded by Server.probeMu.
 	checked time.Time
 	snap    *source.Snapshot
-	prior   *round.Prior   // snap's round facts, from Config.Ledger
-	reads   *reads         // shared with the generation a refresh keeps the files of
-	moved   []review.Moved // the comments the refresh that made this generation moved
-	id      uint64
-	changed atomic.Bool // sticky: once the change under review changed, it stays changed
-	logged  bool
+	prior   *round.Prior // snap's round facts, from Config.Ledger
+	// commented reports, by file index, which files had a comment or an earlier comment when the
+	// generation was made.
+	commented []bool
+	reads     *reads         // shared with the generation a refresh keeps the files of
+	moved     []review.Moved // the comments the refresh that made this generation moved
+	id        uint64
+	changed   atomic.Bool // sticky: once the change under review changed, it stays changed
+	logged    bool
 }
 
 // bound serves h for the current generation, if the request names it. Holding refreshMu shared,
@@ -111,15 +114,16 @@ func (s *Server) postRefresh(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	snap := res.Snapshot
-	next := &generation{snap: snap, prior: round.NewPrior(snap, s.cfg.Ledger)}
+	var next *generation
 	if res.Unchanged {
 		// The same draft key and the same files (SameFiles): the same indexes and facts. The check starts again on the new snapshot.
-		next.id, next.reads, next.moved = old.id, old.reads, old.moved
+		next = s.newGeneration(old.id, snap, old.reads, old.moved)
 	} else {
-		next.id, next.reads, next.moved = old.id+1, s.newReads(snap), res.Moved
+		next = s.newGeneration(old.id+1, snap, s.newReads(snap), res.Moved)
 		s.startReads(next) //nolint:contextcheck // The reads outlive the request, under Run's context.
 	}
 	s.gen.Store(next)
+	s.arranged.Add(1)
 	s.refreshMu.Unlock()
 	if !res.Unchanged {
 		old.reads.stop()
@@ -288,7 +292,7 @@ type reads struct {
 }
 
 func (s *Server) newReads(snap *source.Snapshot) *reads {
-	return &reads{facts: newContentFacts(snap), derived: newDerivation(snap, s.cfg.Extractor, s.cfg.Session.InterfaceChanges())}
+	return &reads{facts: newContentFacts(snap, &s.arranged), derived: newDerivation(snap, s.cfg.Extractor, s.cfg.Session.InterfaceChanges())}
 }
 
 func (s *Server) startReads(g *generation) {

@@ -1,9 +1,8 @@
-// The changed-file list as rows: in Agent order the agent's review steps, then "Other changes";
-// the tree with its filter, vendored directories, generated-file groups and the round groups
-// (reviewed unchanged, whitespace only) last. arrangement.ts decides what goes where and the order;
-// this renders it. Rows are virtual.
+// The changed-file list as rows. The server decides what goes where and in which order
+// (REQ-NAV-011, REQ-NAV-013); this renders its rows, adds a step's note and the rule over the round
+// groups, and keeps what the human collapsed. Rows are virtual.
 
-import { arrange, type Dir, type FileOrder } from "./arrangement";
+import type { Arrangement, GroupKind } from "./api";
 import { agentMark, count as fmt, h, setLabel, setText, setTitle } from "./dom";
 import { fileIcon, folderIcon } from "./fileicon";
 import { VirtualList } from "./scroller";
@@ -11,25 +10,40 @@ import type { State } from "./state";
 
 const ROW_HEIGHT = 28;
 
+type FoldKind = "dir" | GroupKind;
+
+/** A row the human can collapse. */
+interface FoldRow {
+  readonly kind: FoldKind;
+  readonly key: string;
+  readonly label: string;
+  /** The directories from the root to this row: a directory's label names only its own part. */
+  readonly path: string;
+  readonly depth: number;
+  readonly count: number;
+  readonly collapsed: boolean;
+}
+
+interface StepRow {
+  readonly kind: "step";
+  readonly key: string;
+  readonly label: string;
+  readonly depth: number;
+  /** The index in the session's steps. */
+  readonly step: number;
+}
+
+/** A row that contains the deeper rows after it. */
+type HoldingRow = FoldRow | StepRow;
+
 type TreeRow =
-  | { kind: "dir"; key: string; name: string; depth: number; collapsed: boolean; vendored: boolean; count: number }
-  /** A directory's generated files, collapsed into one row. */
-  | { kind: "generated"; key: string; depth: number; collapsed: boolean; count: number }
-  /** A round group: files set apart at the end of the tree, with their directories. */
-  | { kind: "round"; key: string; label: string; depth: number; collapsed: boolean; count: number }
-  | { kind: "step"; key: string; step: number; depth: number; count: number }
+  | HoldingRow
   /** A step's note, on the line below its title; not a tree-row, it is not selectable. */
-  | { kind: "note"; step: number; depth: number }
-  | { kind: "other"; depth: number }
+  | { kind: "note"; step: number }
+  | { kind: "other"; label: string }
   /** The rule between the tree and the round groups; not a tree-row, it is not selectable. */
-  | { kind: "sep"; depth: number }
+  | { kind: "sep" }
   | { kind: "file"; i: number; name: string; depth: number };
-
-/** Key suffix of a generated group row; a NUL never occurs in a path, so it cannot collide. */
-const GENERATED_KEY = "\0generated";
-
-/** Key prefix of a step row; a NUL never occurs in a path, so it cannot collide. */
-const STEP_KEY = "\0step";
 
 export class FileTree {
   private readonly list: VirtualList;
@@ -40,10 +54,7 @@ export class FileTree {
   /** The same for vendored and generated rows while filtering; a new filter clears it, so matches show. */
   private filterToggled = new Map<string, boolean>();
   private selected = -1;
-  private ordering: FileOrder;
   private fileOrder: readonly number[] = [];
-  /** Every file in shown order, whatever the filter. */
-  private allOrder: readonly number[] = [];
   /** Files below a collapsed vendored directory or generated group. */
   private folded = new Set<number>();
   /** Each file's directory keys, outermost first. */
@@ -59,9 +70,8 @@ export class FileTree {
     private readonly onSelect: (i: number) => void,
     /** Sets the viewed mark of files below a directory or group row, as one change. */
     private readonly onViewed: (files: number[], viewed: boolean) => void,
-    order: FileOrder,
+    private arrangement: Arrangement,
   ) {
-    this.ordering = state.steps.length > 0 ? order : "tree";
     this.list = new VirtualList(el, ROW_HEIGHT);
     el.addEventListener("click", (e) => {
       const row = e.target instanceof Element ? e.target.closest<HTMLElement>("[data-row]") : null;
@@ -78,8 +88,7 @@ export class FileTree {
       }
       if (r.kind === "step") return;
       if (r.kind !== "file") {
-        const hides = r.kind !== "dir" || r.vendored;
-        (hides && this.filter ? this.filterToggled : this.toggled).set(r.key, !r.collapsed);
+        (r.kind !== "dir" && this.filter ? this.filterToggled : this.toggled).set(r.key, !r.collapsed);
         this.rebuild();
       } else {
         this.onSelect(r.i);
@@ -88,10 +97,16 @@ export class FileTree {
     this.rebuild();
   }
 
-  setFilter(text: string): void {
-    this.filter = text.toLowerCase();
-    this.filterToggled = new Map();
+  /** Shows the arrangement the server made for filter. */
+  showFiltered(a: Arrangement, filter: string): void {
+    this.take(a, filter);
     this.rebuild();
+  }
+
+  private take(a: Arrangement, filter: string): void {
+    if (filter !== this.filter) this.filterToggled = new Map();
+    this.filter = filter;
+    this.arrangement = a;
   }
 
   /** Selects file i; with reveal, it also expands the directories that hide it. */
@@ -109,12 +124,6 @@ export class FileTree {
     if (at >= 0) this.list.scrollToIndex(at);
   }
 
-  /** Shows the agent's review steps or the tree; the selected file keeps its place on screen. */
-  setOrder(order: FileOrder): void {
-    this.ordering = this.state.steps.length > 0 ? order : "tree";
-    this.regroup(true);
-  }
-
   /** File indexes in shown order, honouring the filter but not collapsed directories. */
   order(): readonly number[] {
     return this.fileOrder;
@@ -122,7 +131,7 @@ export class FileTree {
 
   /** Every file index in shown order, ignoring the filter. */
   fullOrder(): readonly number[] {
-    return this.allOrder;
+    return this.arrangement.order;
   }
 
   /** Reports whether file i is below a collapsed vendored directory, generated group or round group; next and previous file skip it. */
@@ -141,13 +150,15 @@ export class FileTree {
   }
 
   /**
-   * Rebuilds the rows after the generated or whitespace marks arrive, or the round groups change. The selected file keeps its place on screen
-   * while rows around it regroup; with reveal, a selected file in a collapsed group expands it.
+   * Shows an arrangement that places files otherwise, made for filter. The selected file keeps its
+   * place on screen while rows around it regroup; with reveal, a selected file in a collapsed group
+   * expands it.
    */
-  regroup(reveal: boolean): void {
+  regroup(a: Arrangement, filter: string, reveal: boolean): void {
     const rowOf = (): number => this.rows.findIndex((r) => r.kind === "file" && r.i === this.selected);
     const before = rowOf();
     const offset = before * ROW_HEIGHT - this.el.scrollTop;
+    this.take(a, filter);
     this.rebuild();
     if (this.selected < 0) return;
     if (reveal && rowOf() < 0) {
@@ -164,68 +175,54 @@ export class FileTree {
   }
 
   private rebuild(): void {
-    const steps = this.ordering === "agent" ? this.state.steps : [];
-    const a = arrange(this.state, steps, this.filter);
     const rows: TreeRow[] = [];
+    const order: number[] = [];
     const folded = new Set<number>();
     const dirsOf = new Map<number, string[]>();
-    const walk = (d: Dir, depth: number, prefix: string, dirs: string[], shown: boolean, inFolded: boolean): void => {
-      for (const sub of d.dirs.values()) {
-        // Collapse chains of single-child directories into one row. A vendored directory is a row
-        // of its own: a chain neither runs into it nor out of it, so its key is its path.
-        let name = sub.name;
-        let node = sub;
-        while (!node.vendored && node.files.length === 0 && node.generated.length === 0 && node.dirs.size === 1) {
-          const [next] = node.dirs.values();
-          if (!next || next.vendored) break;
-          node = next;
-          name += "/" + node.name;
+    /** The rows that contain the one at hand, outermost first. */
+    let within: HoldingRow[] = [];
+    let rounds = false;
+    for (const r of this.arrangement.rows) {
+      within = within.filter((w) => w.depth < r.depth);
+      const shown = !within.some((w) => w.kind !== "step" && w.collapsed);
+      switch (r.kind) {
+        case "step": {
+          const row: StepRow = { kind: r.kind, key: r.key, label: r.label, depth: r.depth, step: r.step };
+          rows.push(row);
+          if (this.state.steps[r.step]!.note) rows.push({ kind: "note", step: r.step });
+          within.push(row);
+          break;
         }
-        const key = prefix + name;
-        // A vendored directory starts collapsed. While filtering it starts expanded whatever the
-        // human chose before, so matches stay visible.
-        const collapsed =
-          node.vendored && this.filter ? (this.filterToggled.get(key) ?? false) : (this.toggled.get(key) ?? node.vendored);
-        if (shown) rows.push({ kind: "dir", key, name, depth, collapsed, vendored: node.vendored, count: node.count });
-        walk(node, depth + 1, key + "/", [...dirs, key], shown && !collapsed, inFolded || (collapsed && node.vendored));
-      }
-      const file = (f: { i: number; name: string }, fileDepth: number, fileDirs: string[], fileShown: boolean, fileFolded: boolean): void => {
-        dirsOf.set(f.i, fileDirs);
-        if (fileFolded) folded.add(f.i);
-        if (fileShown) rows.push({ kind: "file", i: f.i, name: f.name, depth: fileDepth });
-      };
-      for (const f of d.files) file(f, depth, dirs, shown, inFolded);
-      if (d.generated.length > 0) {
-        // Same defaults as a vendored directory: collapsed, but expanded while filtering.
-        const key = prefix + GENERATED_KEY;
-        const collapsed = this.filter ? (this.filterToggled.get(key) ?? false) : (this.toggled.get(key) ?? true);
-        if (shown) rows.push({ kind: "generated", key, depth, collapsed, count: d.generated.length });
-        for (const f of d.generated) file(f, depth + 1, [...dirs, key], shown && !collapsed, inFolded || collapsed);
-      }
-    };
-    for (const s of a.steps) {
-      const key = `${STEP_KEY}${s.step}`;
-      rows.push({ kind: "step", key, step: s.step, depth: 0, count: s.files.length });
-      if (this.state.steps[s.step]!.note) rows.push({ kind: "note", step: s.step, depth: 0 });
-      for (const i of s.files) {
-        dirsOf.set(i, [key]);
-        rows.push({ kind: "file", i, name: this.state.files[i]!.path, depth: 0 });
+        case "other":
+          rows.push({ kind: r.kind, label: r.label });
+          break;
+        case "file": {
+          order.push(r.file);
+          dirsOf.set(r.file, within.map((w) => w.key));
+          if (within.some((w) => w.kind !== "step" && w.kind !== "dir" && w.collapsed)) folded.add(r.file);
+          // A step's files line up with its title.
+          if (shown) rows.push({ kind: r.kind, i: r.file, name: r.label, depth: within[0]?.kind === "step" ? 0 : r.depth });
+          break;
+        }
+        default: {
+          const { kind, key, label, depth, count } = r;
+          // A group starts collapsed, and expanded under a filter whatever the human chose before, so
+          // matches stay visible.
+          const toggled = kind !== "dir" && this.filter ? this.filterToggled : this.toggled;
+          const collapsed = toggled.get(key) ?? (r.kind !== "dir" && r.collapsed);
+          const dirs = within.filter((w) => w.kind === "dir" || w.kind === "vendored").map((w) => w.label);
+          const row: FoldRow = { kind, key, label, path: [...dirs, label].join("/"), depth, count, collapsed };
+          if (kind === "round" && !rounds) {
+            rounds = true;
+            rows.push({ kind: "sep" });
+          }
+          if (shown) rows.push(row);
+          within.push(row);
+        }
       }
     }
-    if (a.steps.length > 0 && (a.tree.dirs.size > 0 || a.tree.files.length > 0 || a.tree.generated.length > 0)) {
-      rows.push({ kind: "other", depth: 0 });
-    }
-    walk(a.tree, 0, "", [], true, false);
-    a.rounds.forEach(({ key, label, dir, count }, g) => {
-      if (g === 0) rows.push({ kind: "sep", depth: 0 });
-      // Collapsed by default, expanded while filtering (REQ-NAV-008), like a generated group.
-      const collapsed = this.filter ? (this.filterToggled.get(key) ?? false) : (this.toggled.get(key) ?? true);
-      rows.push({ kind: "round", key, label, depth: 0, collapsed, count });
-      walk(dir, 1, key + "/", [key], !collapsed, collapsed);
-    });
     this.rows = rows;
-    this.fileOrder = a.order;
-    this.allOrder = this.filter ? arrange(this.state, steps, "").order : a.order;
+    this.fileOrder = order;
     this.folded = folded;
     this.dirsOf = dirsOf;
     const members = new Map<string, number[]>();
@@ -264,7 +261,7 @@ export class FileTree {
     }
     if (r.kind === "other") {
       const other = h("div", "tree-row tree-other");
-      other.append(h("span", "tree-name tree-hidden-label", "Other changes"));
+      other.append(h("span", "tree-name tree-hidden-label", r.label));
       other.title = "Files no review step shows, in the tree";
       return other;
     }
@@ -274,27 +271,25 @@ export class FileTree {
     if (r.kind !== "file") {
       row.classList.add("tree-dir");
       const twisty = h("span", r.kind !== "step" && r.collapsed ? "tree-twisty collapsed" : "tree-twisty");
-      const label = (kind: string): string => `${kind} · ${r.count} ${r.count === 1 ? "file" : "files"}`;
       // The title carries the full text of a name or label truncated by a narrow sidebar.
       if (r.kind === "step") {
-        const step = this.state.steps[r.step]!;
         row.classList.add("tree-step");
-        setTitle(row, step.title);
+        setTitle(row, r.label);
         const mark = agentMark("Agent's review step");
         mark.classList.add("step-agent");
-        row.append(mark, h("span", "tree-name step-title", step.title));
+        row.append(mark, h("span", "tree-name step-title", r.label));
       } else if (r.kind === "generated") {
         row.classList.add("tree-group");
-        setTitle(row, label("generated"));
+        setTitle(row, `generated · ${filesIn(r.count)}`);
         row.append(twisty, h("span", "tree-name tree-hidden-label", row.title));
       } else if (r.kind === "round") {
         row.classList.add("tree-round");
         setTitle(row, `${r.label} (${r.count})`);
         row.append(twisty, h("span", "tree-name tree-hidden-label", row.title));
       } else {
-        setTitle(row, r.vendored ? `${r.key}/ · ${label("vendored")}` : `${r.key}/`);
-        row.append(twisty, folderIcon(!r.collapsed), h("span", "tree-name", r.name + "/"));
-        if (r.vendored) row.append(h("span", "tree-meta tree-hidden-label", label("vendored")));
+        setTitle(row, r.kind === "vendored" ? `${r.path}/ · vendored · ${filesIn(r.count)}` : `${r.path}/`);
+        row.append(twisty, folderIcon(!r.collapsed), h("span", "tree-name", r.label + "/"));
+        if (r.kind === "vendored") row.append(h("span", "tree-meta tree-hidden-label", `vendored · ${filesIn(r.count)}`));
       }
       // A collapsed row shows its hidden files' comments in the file rows' comment column. The
       // slots are always present, so the row's label does not shift when it is toggled.
@@ -337,6 +332,10 @@ export class FileTree {
     row.append(meta);
     return row;
   }
+}
+
+function filesIn(n: number): string {
+  return `${n} ${n === 1 ? "file" : "files"}`;
 }
 
 /** A row's viewed checkbox; one control for file and directory rows, so both read alike. */

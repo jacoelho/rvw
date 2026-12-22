@@ -148,6 +148,7 @@ func (s *Server) putHideWhitespace(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, r, err)
 		return
 	}
+	s.arranged.Add(1)
 	w.WriteHeader(http.StatusNoContent)
 }
 

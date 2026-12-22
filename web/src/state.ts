@@ -50,11 +50,6 @@ export class State {
   readonly interfaceChanges: readonly InterfaceChange[];
   /** rvw derives this change's interface changes (REQ-NAV-019). */
   readonly derives: boolean;
-  /**
-   * Files with a comment or an earlier comment when the page loaded. Round groups leave them out,
-   * and fix that at load so a file does not move between groups as the human comments.
-   */
-  readonly commentedAtStart: ReadonlySet<number>;
   private readonly commentById = new Map<string, Comment>();
   private readonly viewedFiles: Set<number>;
   private readonly countByFile = new Map<number, LineCount>();
@@ -71,6 +66,7 @@ export class State {
   private whitespaceFailure = "";
   private hideWs: boolean;
   private deriveState: DeriveState;
+  private arrangementCounter = 0;
   private readonly listeners = new Set<(c: Change) => void>();
   /** The last write in flight; writes run one at a time, so they apply in the order they were made. */
   private writing: Promise<unknown> = Promise.resolve();
@@ -98,10 +94,6 @@ export class State {
     this.derives = s.derives;
     this.deriveState = s.derives ? "running" : "none";
     for (const c of s.comments) this.commentById.set(c.id, c);
-    const commented = new Set<number>();
-    for (const c of s.comments) if (c.file !== null) commented.add(c.file);
-    for (const e of s.earlier) if (e.file !== null) commented.add(e.file);
-    this.commentedAtStart = commented;
   }
 
   get comments(): ReadonlyMap<string, Comment> {
@@ -142,6 +134,10 @@ export class State {
   }
   get whitespaceError(): string {
     return this.whitespaceFailure;
+  }
+  /** The server's arrangement counter; an Arrangement with a lower version may be out of date. */
+  get arrangementVersion(): number {
+    return this.arrangementCounter;
   }
   get hideWhitespace(): boolean {
     return this.hideWs;
@@ -301,6 +297,7 @@ export class State {
       this.notify("superseded");
       return;
     }
+    this.arrangementCounter = s.arrangement;
     if (s.changed !== this.sourceChanged) {
       this.sourceChanged = s.changed;
       this.notify("changed");

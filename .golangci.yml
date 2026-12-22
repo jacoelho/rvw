@@ -138,6 +138,7 @@ linters:
             - "!**/*_test.go"
           allow:
             - $gostd
+            - github.com/jacoelho/rvw/internal/arrangement$
             - github.com/jacoelho/rvw/internal/language/go/declarations$
             - github.com/jacoelho/rvw/internal/highlight$
             - github.com/jacoelho/rvw/internal/iface$
@@ -158,6 +159,14 @@ linters:
             - $gostd
             - github.com/jacoelho/rvw/internal/highlight$
             - github.com/jacoelho/rvw/internal/worddiff$
+
+        arrangement-production:
+          list-mode: strict
+          files:
+            - "**/internal/arrangement/*.go"
+            - "!**/*_test.go"
+          allow:
+            - $gostd
 
         round-production:
           list-mode: strict

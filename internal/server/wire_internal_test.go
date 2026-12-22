@@ -3,6 +3,7 @@ package server
 import (
 	"testing"
 
+	"github.com/jacoelho/rvw/internal/arrangement"
 	"github.com/jacoelho/rvw/internal/iface"
 	"github.com/jacoelho/rvw/internal/review"
 	"github.com/jacoelho/rvw/internal/reviewapi"
@@ -49,6 +50,13 @@ func TestDomainValuesHaveTheirWireValue(t *testing.T) {
 		{string(iface.RowMatch), string(reviewapi.RowMatch)},
 		{string(iface.RowUnchecked), string(reviewapi.RowUnchecked)},
 		{string(iface.RowExcluded), string(reviewapi.RowExcluded)},
+		{string(arrangement.KindStep), string(reviewapi.ArrangementStep)},
+		{string(arrangement.KindOther), string(reviewapi.ArrangementOther)},
+		{string(arrangement.KindDir), string(reviewapi.ArrangementDir)},
+		{string(arrangement.KindVendored), string(reviewapi.ArrangementVendored)},
+		{string(arrangement.KindGenerated), string(reviewapi.ArrangementGenerated)},
+		{string(arrangement.KindRound), string(reviewapi.ArrangementRound)},
+		{string(arrangement.KindFile), string(reviewapi.ArrangementFile)},
 	}
 	for _, p := range pairs {
 		if p[0] != p[1] {
