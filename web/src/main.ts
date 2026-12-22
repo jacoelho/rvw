@@ -312,6 +312,9 @@ class Page {
           this.finish.refresh();
           this.renderTotals();
           break;
+        case "summary":
+          this.finish.showSummary();
+          break;
         case "counts":
           this.tree.refresh();
           this.renderTotals();

@@ -70,7 +70,6 @@ func (m Meter) CutStart(text string, width int) string {
 // Wrap breaks text into lines of at most width cells, after spaces where it can. Every line of text starts a
 // new one and keeps its indentation; tabs become spaces.
 func (m Meter) Wrap(text string, width int) []string {
-	width = max(2, width) // the widest character
 	var out []string
 	for line := range strings.SplitSeq(text, "\n") {
 		line = visible.Text(expandTabs(strings.TrimSuffix(line, "\r")))

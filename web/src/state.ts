@@ -6,6 +6,7 @@ import { type Api, type ChangedFile, type Comment, type CommentSite, type Derive
 /**
  * What changed, for listeners to refresh only what shows it:
  * - draft: comments or viewed marks;
+ * - summary: the summary, saved by another client;
  * - counts: line counts, or their completion or error;
  * - generated: the generated-file marks arrived;
  * - changed: whether the change under review changed since this generation's snapshot;
@@ -14,7 +15,7 @@ import { type Api, type ChangedFile, type Comment, type CommentSite, type Derive
  * - hide: the Hide whitespace setting changed;
  * - derivation: rvw's interface derivation ended (REQ-NAV-019).
  */
-export type Change = "draft" | "counts" | "generated" | "changed" | "superseded" | "whitespace" | "hide" | "derivation";
+export type Change = "draft" | "summary" | "counts" | "generated" | "changed" | "superseded" | "whitespace" | "hide" | "derivation";
 
 /** The server calls State makes. */
 export type ReviewApi = Pick<Api, "draft" | "createComment" | "editComment" | "deleteComment" | "deleteComments" | "setViewed" | "setSummary" | "status" | "setHideWhitespace" | "copyEarlier">;
@@ -386,8 +387,11 @@ export class State {
   private async reload(): Promise<ReadonlyMap<string, Comment>> {
     const d = await this.api.draft();
     this.draftRevision = d.revision;
+    if (d.summary !== this.summaryValue) {
+      this.summaryValue = d.summary;
+      this.notify("summary");
+    }
     const changed = !this.shows(d);
-    this.summaryValue = d.summary;
     this.commentById.clear();
     for (const c of d.comments) this.commentById.set(c.id, c);
     this.viewedFiles.clear();
@@ -400,10 +404,9 @@ export class State {
     return this.commentById;
   }
 
-  /** Whether this copy holds d's summary, comments and viewed marks. A comment's version names its content. */
+  /** Whether this copy holds d's comments and viewed marks. A comment's version names its content. */
   private shows(d: DraftFields): boolean {
     return (
-      d.summary === this.summaryValue &&
       d.comments.length === this.commentById.size &&
       d.comments.every((c) => this.commentById.get(c.id)?.version === c.version) &&
       d.viewed.length === this.viewedFiles.size &&

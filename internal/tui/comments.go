@@ -57,12 +57,12 @@ func (m *root) addComment() {
 		m.flash = noLine
 		return
 	}
-	m.edit(editor{id: "t-" + rand.Text(), path: m.session.Files[m.shown].Path(), at: at}, "New comment", "")
+	m.edit(editor{id: "t-" + rand.Text(), path: m.session.Files[m.shown].Path(), at: at}, "")
 }
 
 func (m *root) addFileComment() {
 	if m.shown != none {
-		m.edit(editor{id: "t-" + rand.Text(), path: m.session.Files[m.shown].Path()}, "New comment", "")
+		m.edit(editor{id: "t-" + rand.Text(), path: m.session.Files[m.shown].Path()}, "")
 	}
 }
 
@@ -71,10 +71,9 @@ func (m *root) editComment() {
 	if !ok {
 		return
 	}
-	m.edit(editor{
-		id: c.ID, version: c.Version, path: c.Target.Path, at: diffview.LinesOf(&c),
-		review: c.Target.Kind == reviewapi.TargetReview,
-	}, "Edit comment", c.Body)
+	e := editor{id: c.ID, version: c.Version}
+	e.aim(&c)
+	m.edit(e, c.Body)
 }
 
 func (m *root) commentAtCursor() (reviewapi.Comment, bool) {
@@ -84,11 +83,20 @@ func (m *root) commentAtCursor() (reviewapi.Comment, bool) {
 	return m.diff.Comment()
 }
 
-func (e *editor) about() string {
-	if e.review {
-		return "the review"
+// aim makes the editor's comment about what c is about.
+func (e *editor) aim(c *reviewapi.Comment) {
+	e.path, e.at, e.review = c.Target.Path, diffview.LinesOf(c), c.Target.Kind == reviewapi.TargetReview
+}
+
+func (e *editor) title() string {
+	title := "New comment  "
+	if e.version != 0 {
+		title = "Edit comment  "
 	}
-	return e.at.String()
+	if e.review {
+		return title + "the review"
+	}
+	return title + e.at.String()
 }
 
 // anchorEditor puts the open editor where the refreshed review has its comment. The lines of a comment that the
@@ -101,18 +109,16 @@ func (m *root) anchorEditor() {
 	i := slices.IndexFunc(m.session.Comments, func(c reviewapi.Comment) bool { return c.ID == e.id })
 	switch {
 	case i >= 0:
-		c := &m.session.Comments[i]
-		e.path, e.at, e.review = c.Target.Path, diffview.LinesOf(c), c.Target.Kind == reviewapi.TargetReview
-		e.text.Retitle("Edit comment  " + e.about())
+		e.aim(&m.session.Comments[i])
 	case e.at != diffview.Lines{}:
 		e.at = diffview.Lines{}
-		e.text.Retitle("New comment  " + e.about())
 		e.text.Notify("The review was refreshed and these lines may have changed. The comment is about the file now.")
 	}
+	e.text.Retitle(e.title())
 }
 
-func (m *root) edit(e editor, title, body string) {
-	text, err := composer.New(title+"  "+e.about(), body)
+func (m *root) edit(e editor, body string) {
+	text, err := composer.New(e.title(), body)
 	if err != nil {
 		m.flash = "Edit this comment in the browser: " + err.Error() + "."
 		return
@@ -301,6 +307,7 @@ func (m *root) showDraft(msg draftLoaded) tea.Cmd {
 	i := slices.IndexFunc(msg.draft.Comments, func(c reviewapi.Comment) bool { return c.ID == e.id })
 	if i < 0 {
 		e.id, e.version = "t-"+rand.Text(), 0
+		e.text.Retitle(e.title())
 		e.text.Notify("Not saved: the comment was deleted elsewhere. Save again to add it.")
 		return reload
 	}

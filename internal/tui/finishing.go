@@ -80,7 +80,7 @@ func (m *root) actInFinish(a action) tea.Cmd {
 	case actAgentOnly:
 		m.finish.view.ToggleAgentOnly()
 	case actCommentReview:
-		m.edit(editor{id: "t-" + rand.Text(), review: true}, "New comment", "")
+		m.edit(editor{id: "t-" + rand.Text(), review: true}, "")
 	case actAskDeleteAll:
 		m.askDeleteAll()
 	case actDeleteAll:

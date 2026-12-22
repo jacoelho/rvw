@@ -336,8 +336,7 @@ func (m *root) showReview(msg reviewLoaded) tea.Cmd {
 		}
 		next = append(next, m.loadStatus())
 	}
-	next = append(next, m.follow())
-	return tea.Batch(append(next, m.keepDialog())...)
+	return tea.Batch(append(next, m.follow(), m.keepDialog())...)
 }
 
 // keepDialog closes the windows about the files of the snapshot before, except the search, which starts again

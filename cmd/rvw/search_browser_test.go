@@ -145,12 +145,18 @@ func (pg *page) rows() []string {
 	return out
 }
 
+// waitFirstRow waits until the first result starts with first.
+func (pg *page) waitFirstRow(first string) {
+	pg.t.Helper()
+	pg.waitTrue("first row "+first, `JSON.parse(`+palRows+`)[0]?.startsWith(`+jsString(first)+`) === true`)
+}
+
 // goVia opens the palette, types q, waits until the first row holds first, and presses Enter.
 func (pg *page) goVia(q, first string) {
 	pg.t.Helper()
 	pg.openPalette()
 	pg.palType(q)
-	pg.waitTrue("first row "+first, `JSON.parse(`+palRows+`)[0]?.startsWith(`+jsString(first)+`) === true`)
+	pg.waitFirstRow(first)
 	pg.enter()
 	pg.waitTrue("the palette closed", `!`+palOpen)
 }
@@ -160,7 +166,7 @@ func (pg *page) goVia(q, first string) {
 // whether it settled: its reply body was read, or it failed. It waits for the hold current when
 // it started (window.rvwSearchHold), is answered by window.rvwSearchFake when set, and with
 // window.rvwIgnoreAbort reaches the server without its signal. A context request waits for
-// window.rvwContextHold.
+// window.rvwContextHold, and a request for ranked files for window.rvwFilesHold.
 func (pg *page) wrapFetch() {
 	pg.t.Helper()
 	pg.eval(`(() => {
@@ -171,10 +177,12 @@ func (pg *page) wrapFetch() {
 		window.rvwSearchFake = null;
 		window.rvwIgnoreAbort = false;
 		window.rvwContextHold = null;
+		window.rvwFilesHold = null;
 		window.fetch = async (input, init) => {
 			const url = String(input);
 			window.rvwURLs.push(url);
 			if (url.startsWith("/api/file/context") && window.rvwContextHold) await window.rvwContextHold;
+			if (url.startsWith("/api/files") && window.rvwFilesHold) await window.rvwFilesHold;
 			if (!url.startsWith("/api/search")) return real(input, init);
 			const rec = { url, t: performance.now(), aborted: false, settled: false };
 			window.rvwSearches.push(rec);
@@ -713,7 +721,7 @@ func TestBrowserPaletteEditorGate(t *testing.T) {
 		pg.openPalette()
 		pg.palType(q)
 		if q == "needle.txt" {
-			pg.waitTrue("the file ranked first", `JSON.parse(`+palRows+`)[0]?.startsWith("needle.txt") === true`)
+			pg.waitFirstRow("needle.txt")
 		}
 		pg.enter()
 		pg.waitTrue("the empty-edit error", editorError+`.includes("cannot be empty")`)
@@ -862,20 +870,14 @@ func TestBrowserPaletteListedButNotShown(t *testing.T) {
 func TestBrowserPaletteIgnoresEnterBeforeTheFilesArrive(t *testing.T) {
 	t.Parallel()
 	_, pg := startSearch(t)
-	pg.eval(`(() => {
-		const real = window.fetch;
-		window.fetch = async (input, init) => {
-			if (window.rvwHoldFiles && String(input).startsWith("/api/files")) await window.rvwHoldFiles;
-			return real(input, init);
-		};
-	})()`, nil)
+	pg.wrapFetch()
 	pg.openPalette()
 	pg.waitTrue("the first files", palCount+` > 0`)
-	pg.eval(`window.rvwHoldFiles = new Promise((r) => (window.rvwRelease = r))`, nil)
+	pg.eval(`window.rvwFilesHold = new Promise((r) => (window.rvwRelease = r))`, nil)
 	pg.palType("long")
 	pg.enter()
 	pg.eval(`window.rvwRelease()`, nil)
-	pg.waitTrue("the files for the text", `JSON.parse(`+palRows+`)[0]?.startsWith("long.txt") === true`)
+	pg.waitFirstRow("long.txt")
 	if !pg.bool(palOpen) {
 		pg.fatalf("Enter before the reply chose a file")
 	}

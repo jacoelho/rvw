@@ -217,7 +217,6 @@ export class FinishDialog {
   }
 
   open(): void {
-    // Only this dialog edits the summary, so its text is the saved summary or one whose save failed.
     this.hideConfirm();
     this.status.textContent = "";
     this.syncBusy();
@@ -234,7 +233,6 @@ export class FinishDialog {
 
   /** Re-renders after comments changed; a stale editor closes (Q-41). */
   refresh(): void {
-    this.showSummary();
     if (this.edit?.stale) this.edit = null;
     for (const id of this.quotes.keys()) if (!this.state.comments.has(id)) this.quotes.delete(id);
     if (this.el.open) this.rebuild();
@@ -273,8 +271,8 @@ export class FinishDialog {
   }
 
   /** Fills the field with the review's summary, unless it holds text that is not saved. */
-  private showSummary(): void {
-    if (this.summary.value !== this.savedSummary || this.state.summary === this.savedSummary) return;
+  showSummary(): void {
+    if (this.summary.value !== this.savedSummary) return;
     this.summary.value = this.state.summary;
     this.savedSummary = this.summary.value;
   }

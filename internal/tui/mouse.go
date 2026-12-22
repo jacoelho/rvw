@@ -102,8 +102,9 @@ func (m *root) click(at tea.Mouse) tea.Cmd {
 		return nil
 	case m.finish != nil:
 		return m.clickFinish(at)
-	case at.Y == 0:
-		m.filtering = nil
+	}
+	m.filtering = nil
+	if at.Y == 0 {
 		m.clickHeader(at.X)
 		return nil
 	}
@@ -111,7 +112,6 @@ func (m *root) click(at tea.Mouse) tea.Cmd {
 	if line < 0 || line >= m.body() {
 		return nil
 	}
-	m.filtering = nil
 	if m.view == viewInterface {
 		m.changesFocus = p
 		if p == panelList {
