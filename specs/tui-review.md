@@ -1,0 +1,209 @@
+# TUI review screen
+
+## TUR-1 Scope of the first version
+
+Rule: The TUI does everything the web UI does.
+Case: a change with review steps, Go interface changes, earlier comments and 40 files is opened in the TUI.
+
+## TUR-2 Diagrams
+
+Rule: The TUI draws the diagram with box characters.
+Case: the agent's seed has one diagram of 12 nodes and 15 edges.
+Rejected: The TUI lists each diagram's nodes and edges as text, and a node opens its files. | The TUI says how many diagrams there are and names the key that opens the browser.
+
+## TUR-3 Who can reuse the components
+
+Rule: The components are internal packages that only rvw can import.
+Case: another of your Go programs wants rvw's file tree and diff pane.
+Rejected: The components are public packages in the rvw module. | The components are a separate Go module with its own releases.
+
+## TUR-4 File order
+
+Rule: The server computes the file order and groups, and the TUI and the web UI both show them.
+Case: a change with review steps, one vendored directory and one generated Go file.
+
+## TUR-5 Keys
+
+Rule: Every key without ⌘ in the README's browser key list does the same thing in the TUI.
+Case: the human presses `v` on a file in the TUI.
+
+## TUR-15 Keys that use ⌘ in the browser
+
+Rule: The TUI uses Ctrl+K for ⌘K and Ctrl+S for ⌘↵.
+Case: the human saves a comment in a terminal that never passes ⌘ on.
+
+## TUR-6 Mouse
+
+Rule: The TUI supports clicking, wheel scrolling and dragging across line numbers to select a range.
+Case: the human drags from line 40 to line 44.
+
+## TUR-7 Writing a comment
+
+Rule: A comment is written in a multi-line editor inside the TUI, under its line.
+Case: the human starts a comment on line 40.
+
+## TUR-8 Side-by-side view in a narrow pane
+
+Rule: The TUI shows the unified view while the diff area is narrower than 100 columns, and keeps the side-by-side choice.
+Case: side by side is chosen, and the pane is resized to 90 columns.
+
+## TUR-9 File list in a narrow pane
+
+Rule: Below 100 columns the TUI shows either the file list or the diff, and a key switches.
+Case: the TUI opens in an 80-column pane.
+
+## TUR-10 Terminal too small
+
+Rule: Below 40 columns or 10 rows the TUI shows only the size it needs.
+Case: the pane is resized to 30 columns.
+
+## TUR-11 Colours
+
+Rule: The TUI uses a light or dark palette to match the terminal's background.
+Case: the terminal reports a white background.
+
+## TUR-12 No colour
+
+Rule: With NO_COLOR set, added and removed lines and the cursor are still told apart by signs and text style.
+Case: `NO_COLOR=1 rvw attach`.
+
+## TUR-13 Control characters in reviewed code
+
+Rule: Escape sequences and hidden characters in code show as visible marks and never reach the terminal raw.
+Case: a changed line contains an escape sequence that sets the window title.
+
+## TUR-14 Copy
+
+Rule: Copy puts the Markdown review on the macOS clipboard.
+Case: the human chooses Copy in the Finish screen.
+
+## TUR-16 Diagram wider than the pane
+
+Rule: The diagram keeps its full size, and the view scrolls in both directions.
+Case: a diagram of 60 nodes and 150 edges needs 854 columns in a 100-column pane.
+
+## TUR-17 Diagram nodes
+
+Rule: Nodes are selected in a list beside the drawing, and Enter opens the node's file or lists its files.
+Case: a node names three files.
+
+## TUR-18 Change marks in a diagram
+
+Rule: Added, removed and modified parts carry the signs +, - and ~ in the drawing, without colour.
+Case: the agent marked an edge as removed.
+
+## TUR-19 Quitting with unsaved text
+
+Rule: The quit question says that unsaved comment text will be lost.
+Case: the human presses Ctrl+C with a half-written comment on line 40.
+
+## TUR-20 Tabs in an edited comment
+
+Rule: Editing a comment in the TUI turns each tab in it into four spaces.
+Case: the human edits an agent comment that quotes tab-indented Go code.
+
+## TUR-21 Files grouped by their comments
+
+Rule: The file stays in the group in every client until the review starts again or refreshes.
+Case: a comment is added to a reviewed, unchanged file, and the browser page is reloaded.
+Rejected: The file leaves the group for the client that opens or reloads after the comment.
+
+## TUR-22 File-name ranking
+
+Rule: The server ranks file names for the file search, and the TUI and the web UI both show its order.
+Case: the human types `apits` in the file search, and both `web/src/api.ts` and `internal/api/tests.go` match.
+
+## TUR-23 Keys on the screen
+
+Rule: The bottom row shows the keys of the focused panel.
+Case: the human moves from the file list to a comment in the diff.
+
+## TUR-24 Key hints in a narrow pane
+
+Rule: Key hints that do not fit are left out whole, and `? keys` always stays.
+Case: the diff is focused in a 40-column pane.
+
+## TUR-25 All keys
+
+Rule: `?` lists every key, those of the focused panel first.
+Case: the human presses `?` in the diff.
+
+## TUR-26 Keys for the views
+
+Rule: `1`, `2` and `3` show the files, the diagrams and the interface changes.
+Case: the human presses `3` while a diagram is shown.
+
+## TUR-27 Moving in the file list
+
+Rule: Moving the cursor in the file list shows the file at the cursor.
+Case: the human presses Down twice in the file list.
+
+## TUR-28 Deleting a comment
+
+Rule: `x` on a comment asks before it deletes the comment.
+Case: the cursor is on an agent comment.
+
+## TUR-29 Selecting lines
+
+Rule: `V` starts a selection that Up and Down extend, and `c` comments on it.
+Case: the human wants one comment on lines 40 to 44 without a mouse.
+
+## TUR-30 Commenting on the old side
+
+Rule: In the side-by-side view, Tab moves between the old and the new side, and `c` comments on the focused side.
+Case: the human wants to comment on a removed line.
+
+## TUR-31 Esc in the editor
+
+Rule: Esc asks before it drops text that is not saved.
+Case: the human presses Esc after typing three lines.
+
+## TUR-32 Viewed marks on a heading
+
+Rule: `v` on a step or group heading marks all its files viewed.
+Case: the cursor is on a step with three files.
+
+## TUR-33 Files not viewed
+
+Rule: Finish shows how many files are not viewed, and still sends.
+Case: 16 of 23 files are not viewed.
+
+## TUR-34 Number of files in the file search
+
+Rule: The server returns at most 50 files.
+Case: 60 changed files match the text.
+
+## TUR-35 Empty file search
+
+Rule: An empty search returns the first 50 files in the shown order.
+Case: the human opens the search and types nothing.
+
+## TUR-36 Unknown file order
+
+Rule: The server answers 400 to an unknown `order`.
+Case: `GET /api/arrangement?order=x`.
+
+## TUR-37 Focus at the start
+
+Rule: The file list has the focus when the TUI opens.
+Case: the human opens the TUI and presses Down.
+
+## TUR-38 Key table
+
+Rule: The keys are those in the Panels section of docs/tui-design.md.
+Case: the human presses `t` in the file list.
+
+## TUR-39 Bottom row at 40 columns
+
+Rule: The bottom row of the diff is `c comment  tab list  ? keys`.
+Case: the diff is focused in a 40-column pane.
+
+## TUR-40 Keys of dialogs in the key window
+
+Rule: `?` also lists the keys of dialogs.
+Case: `X` deletes all comments in Finish.
+
+## TUR-41 Cursor line without colour
+
+Rule: The cursor line has a text style besides its `▸` sign.
+Case: `NO_COLOR=1 rvw attach`.

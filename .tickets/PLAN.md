@@ -1,0 +1,114 @@
+# Plan: review in a terminal, with the TUI as a second client of the rvw API
+
+Specs: specs/tui-launch.md specs/tui-review.md
+
+## Interface
+
+Tests go through the `rvw` command line, its terminal screen, its HTTP API, and the web page where a ticket changes it. The design is in docs/tui-design.md. "Unstated" marks a detail no source states.
+
+- Commands: `rvw last|branch [<base-ref>]|uncommitted`, with `--web` new, and `rvw attach [<id>]`, new. Exit codes: 0 finished, 1 error, 2 usage, 3 cancelled, 4 last client closed, 130 and 143 signals.
+- New routes, with the existing token, Host, page and generation checks: `GET /api/arrangement?order=agent|tree&filter=`, `GET /api/files?q=`, `GET /api/draft`, `GET /api/presence`. `GET /api/status` gains `draft` and `arrangement`. Shapes are in the design's Wire API table.
+- Keys: the tables under "Panels" in docs/tui-design.md, which keep those of the README and use Ctrl+K and Ctrl+S for the Command key.
+- Messages: tests look for these fragments, ignoring case: `no review`, `another version`, `unsaved`, `not delivered`, `did not start`, `rvw attach`. Control labels are those of the web UI, such as Copy and Discard review. Bottom-row hints and `N of M files not viewed` are worded as in the design.
+- Build: `go build -o <temp>/rvw ./cmd/rvw`. A test runs the binary in its own temporary HOME and Git repository, and reads the address and token from the "review at" line on stderr.
+- Terminal: a test runs rvw on a pseudo-terminal of a chosen size, types bytes, and reads the screen through a terminal emulator. The emulator library is unstated.
+- Other programs: rvw finds `rex`, `herdr`, `open` and `pbcopy` through PATH, so a test puts fakes there that record their arguments. `REX_BLOCK` names Rex; `HERDR_ENV` and `HERDR_PANE_ID` name herdr. A test clears all three unless it sets them. That rvw uses `pbcopy` is unstated.
+- Acceptance tests: `acceptance/<ticket number>`, one Go package each. Shared helpers go in `acceptance/support`, committed before the first lock.
+
+## Order
+
+Tickets 01 to 03 change the server and the web UI only, so the TUI starts on one owner for each rule. Ticket 04 is the walking skeleton. Tickets 05 to 08 make it a complete review by hand through `rvw attach`. Tickets 09 and 10 then make the TUI open by itself; they come after finishing works, so nobody lands in a TUI that cannot send a review. Tickets 11 to 13 complete what the web UI offers.
+
+## Journeys
+
+- An agent runs rvw in Rex, the human comments and sends the review in the pane, and the agent receives it: completed by ticket 10.
+- A human runs rvw in a terminal, comments, finishes, and reads the result there: completed by ticket 09.
+- A comment is written in the TUI and continued in the browser: completed by ticket 13.
+
+## Tickets
+
+- [ ] [Give the API reply shapes one Go owner](01-wire-types.md)
+- [ ] [Show the same file order and groups in every client](02-server-file-order.md)
+- [ ] [Rank file names for the file search on the server](03-server-file-ranking.md)
+- [ ] [Review a running review with rvw attach](04-attach.md)
+- [ ] [Handle several reviews, lost terminals and other versions](05-several-clients.md)
+- [ ] [Fit the screen to the terminal](06-layout-and-colour.md)
+- [ ] [Write and edit comments](07-comments.md)
+- [ ] [Finish the review from the TUI](08-finish.md)
+- [ ] [Run the TUI when a human starts rvw in a terminal](09-human-terminal.md)
+- [ ] [Open the TUI in a pane beside the agent](10-pane.md)
+- [ ] [Show diagrams](11-diagrams.md)
+- [ ] [Use the mouse](12-mouse.md)
+- [ ] [Do everything the web UI does](13-parity.md)
+
+## Gaps
+
+- TUL-1 Missing
+- TUL-2 Wrong: inside Rex, rvw opens the browser and no pane.
+- TUL-3 Tested: cmd/rvw/process_test.go TestFinishPrintsMarkdown
+- TUL-4 Wrong: a human in a terminal gets the browser.
+- TUL-5 Partial: the browser opens, but no pane is tried and stderr names no failure.
+- TUL-6 Missing
+- TUL-7 Missing
+- TUL-8 Missing
+- TUL-9 Missing
+- TUL-10 Missing
+- TUL-11 Missing
+- TUL-12 Missing
+- TUL-13 Missing
+- TUL-14 Missing
+- TUL-15 Missing
+- TUL-16 Missing
+- TUL-17 Missing
+- TUL-18 Missing
+- TUL-19 Missing
+- TUL-20 Partial: the browser opens, but stderr does not name rvw attach.
+- TUL-21 Wrong: the browser opens; the result already goes only to the redirected stdout.
+- TUL-22 Missing
+- TUL-23 Missing
+- TUL-24 Missing
+- TUR-1 Missing
+- TUR-2 Missing
+- TUR-3 Missing
+- TUR-4 Missing
+- TUR-5 Missing
+- TUR-6 Missing
+- TUR-7 Missing
+- TUR-8 Missing
+- TUR-9 Missing
+- TUR-10 Missing
+- TUR-11 Missing
+- TUR-12 Missing
+- TUR-13 Missing
+- TUR-14 Missing
+- TUR-15 Missing
+- TUR-16 Missing
+- TUR-17 Missing
+- TUR-18 Missing
+- TUR-19 Missing
+- TUR-20 Missing
+- TUR-21 Wrong: a page loaded after the comment shows the file outside the group.
+- TUR-22 Missing
+- TUR-23 Missing
+- TUR-24 Missing
+- TUR-25 Missing
+- TUR-26 Missing
+- TUR-27 Missing
+- TUR-28 Missing
+- TUR-29 Missing
+- TUR-30 Missing
+- TUR-31 Missing
+- TUR-32 Missing
+- TUR-33 Missing
+- TUL-25 Missing
+- TUL-26 Missing
+- TUL-27 Missing
+- TUL-28 Missing
+- TUR-34 Missing
+- TUR-35 Missing
+- TUR-36 Missing
+- TUR-37 Missing
+- TUR-38 Missing
+- TUR-39 Missing
+- TUR-40 Missing
+- TUR-41 Missing
