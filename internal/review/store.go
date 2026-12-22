@@ -20,7 +20,6 @@ import (
 // draftTTL is how long an unused draft is kept.
 const draftTTL = 30 * 24 * time.Hour
 
-// lockSuffix ends the name of a draft's lock file.
 const lockSuffix = ".lock"
 
 // tempDraftPrefix starts the name of a draft being written. A process killed between creating

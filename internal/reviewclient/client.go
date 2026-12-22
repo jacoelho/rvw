@@ -25,7 +25,6 @@ import (
 // maxReply bounds a reply's body. The largest is one file's diff, whose lines the server bounds.
 const maxReply = 256 << 20
 
-// maxReason bounds the reason read from an error reply.
 const maxReason = 4 << 10
 
 // Errors that a caller handles. Any other error is a *RefusedError or a failed connection.

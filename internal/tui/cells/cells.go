@@ -229,8 +229,10 @@ func (m Meter) Overlay(base, box string, x, y int) string {
 }
 
 // split cuts a drawn line at a cell. The right part starts with the escape sequences of the left one, so
-// it keeps its style. A wide character across the cut becomes spaces. x/ansi has functions for this, but
-// in v0.12.1 those for WcWidth measure graphemes in part, and CutWc returns the wrong end.
+// it keeps its style. A wide character across the cut becomes spaces. The WcWidth
+// functions of x/ansi cannot do this: truncate measures with the grapheme StringWidth, and cut uses
+// TruncateWc for the left side too
+// (https://github.com/charmbracelet/x/blob/ansi/v0.12.1/ansi/truncate.go#L30-L69).
 func (m Meter) split(line string, at int) (left, right string) {
 	var kept, styles strings.Builder
 	cell := 0
