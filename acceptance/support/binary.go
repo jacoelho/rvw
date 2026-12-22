@@ -5,6 +5,7 @@ package support
 
 import (
 	"context"
+	"errors"
 	"io/fs"
 	"os"
 	"os/exec"
@@ -41,7 +42,7 @@ func BuildCurrent(t *testing.T) string {
 	t.Helper()
 	root := ModuleRoot(t)
 	dependOnSources(t, root)
-	return build(t, root)
+	return build(t, root, "-buildvcs=false")
 }
 
 // BuildCommit builds rvw from a commit and returns the binary's path and the directory that holds
@@ -64,7 +65,77 @@ func BuildCommit(t *testing.T, commit string) (binary, source string) {
 	if out, err := exec.CommandContext(ctx, "tar", "-xf", archive, "-C", source).CombinedOutput(); err != nil { //nolint:gosec // Both paths are test directories.
 		t.Fatalf("extract %s: %v: %s", commit, err, out)
 	}
-	return build(t, source), source
+	return build(t, source, "-buildvcs=false"), source
+}
+
+// BuildNeighbours builds rvw twice, from two commits that follow each other, and returns the binaries'
+// paths. The first holds the working tree and the second changes one more source file. Both record
+// their commit. The commits are made in a clone, so the repository stays unchanged.
+func BuildNeighbours(t *testing.T) (first, second string) {
+	t.Helper()
+	root := ModuleRoot(t)
+	dependOnSources(t, root)
+	ctx, cancel := context.WithTimeout(t.Context(), buildLimit)
+	defer cancel()
+	clone := filepath.Join(t.TempDir(), "clone")
+	mustRun(t, repositoryGit(ctx, root, "clone", "-q", "--no-checkout", root, clone))
+	files := mustRun(t, repositoryGit(ctx, root, "ls-files", "-z", "--cached", "--others", "--exclude-standard"))
+	for name := range strings.SplitSeq(strings.TrimSuffix(files, "\x00"), "\x00") {
+		copyFile(t, filepath.Join(root, name), filepath.Join(clone, name))
+	}
+	commit(ctx, t, clone, "the working tree")
+	first = build(t, clone, "-buildvcs=true")
+
+	const changed = "cmd/rvw/main.go"
+	source, err := os.ReadFile(filepath.Join(clone, changed)) //nolint:gosec // The path is in a test directory.
+	if err != nil {
+		t.Fatal(err)
+	}
+	source = append(source, "\nfunc init() {\n\tif len(os.Args) == 0 {\n\t\tpanic(\"started without a name\")\n\t}\n}\n"...)
+	if err := os.WriteFile(filepath.Join(clone, changed), source, 0o600); err != nil { //nolint:gosec // The path is in a test directory.
+		t.Fatal(err)
+	}
+	commit(ctx, t, clone, "one more change")
+	return first, build(t, clone, "-buildvcs=true")
+}
+
+func commit(ctx context.Context, t *testing.T, repo, message string) {
+	t.Helper()
+	mustRun(t, repositoryGit(ctx, repo, "add", "-A"))
+	cmd := repositoryGit(ctx, repo, "-c", "user.name=Test", "-c", "user.email=test@example.com", "-c", "gc.auto=0",
+		"-c", "maintenance.auto=false", "-c", "commit.gpgsign=false", "-c", "core.hooksPath=/dev/null",
+		"commit", "-q", "--allow-empty", "-m", message)
+	mustRun(t, cmd)
+}
+
+func mustRun(t *testing.T, cmd *exec.Cmd) string {
+	t.Helper()
+	out, err := cmd.Output()
+	if err != nil {
+		if exit, ok := errors.AsType[*exec.ExitError](err); ok {
+			t.Fatalf("%v: %v: %s", cmd.Args, err, exit.Stderr)
+		}
+		t.Fatalf("%v: %v", cmd.Args, err)
+	}
+	return string(out)
+}
+
+// copyFile copies a file of the working tree. A tracked file that the working tree lacks is left out.
+func copyFile(t *testing.T, from, to string) {
+	t.Helper()
+	data, err := os.ReadFile(from) //nolint:gosec // The path is one that git lists.
+	if errors.Is(err, fs.ErrNotExist) {
+		return
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Dir(to), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(to, data, 0o600); err != nil { //nolint:gosec // The path is one that git lists, below a test directory.
+		t.Fatal(err)
+	}
 }
 
 func repositoryGit(ctx context.Context, root string, args ...string) *exec.Cmd {
@@ -73,16 +144,18 @@ func repositoryGit(ctx context.Context, root string, args ...string) *exec.Cmd {
 	return cmd
 }
 
-func build(t *testing.T, source string) string {
+// build builds rvw from the files in source. The flag -buildvcs=false keeps git status, which can write
+// the index, out of the build.
+func build(t *testing.T, source, versionControl string) string {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(t.Context(), buildLimit)
 	defer cancel()
 	binary := filepath.Join(t.TempDir(), "rvw")
 	// -trimpath keeps the source directory out of the build cache key, so a commit extracted into
-	// another temporary directory is not compiled again. -buildvcs=false keeps git status, which
-	// can write the index, out of the build.
-	cmd := exec.CommandContext(ctx, "go", "build", "-trimpath", "-buildvcs=false", "-o", binary, "./cmd/rvw") //nolint:gosec // The path is a test directory.
+	// another temporary directory is not compiled again.
+	cmd := exec.CommandContext(ctx, "go", "build", "-trimpath", versionControl, "-o", binary, "./cmd/rvw") //nolint:gosec // The path is a test directory.
 	cmd.Dir = source
+	cmd.Env = withoutVariables(os.Environ(), isGitVariable)
 	if out, err := cmd.CombinedOutput(); err != nil {
 		t.Fatalf("build rvw in %s: %v\n%s", source, err, out)
 	}
