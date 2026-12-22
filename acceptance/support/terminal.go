@@ -26,6 +26,7 @@ const (
 	KeyEnter  = "\r"
 	KeyEscape = "\x1b"
 	KeyTab    = "\t"
+	KeyEnd    = "\x1b[F"
 	KeyCtrlC  = "\x03"
 	KeyCtrlS  = "\x13"
 )
