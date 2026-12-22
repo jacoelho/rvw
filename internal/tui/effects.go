@@ -69,6 +69,7 @@ func (r *read) ends(number int) bool {
 type (
 	reviewLoaded struct {
 		err         error
+		order       reviewapi.Order // of the arrangement
 		arrangement reviewapi.Arrangement
 		session     reviewapi.Session
 	}
@@ -128,7 +129,7 @@ func (m *root) hold() tea.Cmd {
 func (m *root) loadReview() tea.Cmd {
 	order := m.order
 	return func() tea.Msg {
-		var out reviewLoaded
+		out := reviewLoaded{order: order}
 		for range loadTries {
 			if out.session, out.err = m.client.Session(m.reads); out.err != nil {
 				return out

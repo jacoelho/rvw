@@ -331,7 +331,7 @@ func (m *root) showReview(msg reviewLoaded) tea.Cmd {
 		m.finish.view.SetEarlier(m.withoutFile())
 	}
 	var next []tea.Cmd
-	if m.filter != "" {
+	if m.filter != "" || m.order != msg.order {
 		next = append(next, m.loadRows())
 	}
 	if first {

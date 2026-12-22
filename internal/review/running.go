@@ -32,7 +32,8 @@ type Running struct {
 }
 
 // RunningReviews returns the reviews in progress of worktree whose draft locks are in dir, the
-// oldest first. It takes no lock, so it never makes a starting review fail.
+// oldest first. A lock file that cannot be read hides no other review: its error comes with the reviews found.
+// It takes no lock, so it never makes a starting review fail.
 func RunningReviews(dir, worktree string) ([]Running, error) {
 	entries, err := os.ReadDir(dir)
 	if errors.Is(err, fs.ErrNotExist) {
@@ -42,13 +43,15 @@ func RunningReviews(dir, worktree string) ([]Running, error) {
 		return nil, fmt.Errorf("list running reviews: %w", err)
 	}
 	var found []Running
+	var unread error
 	for _, e := range entries {
 		if !strings.HasSuffix(e.Name(), lockSuffix) {
 			continue
 		}
 		r, live, err := readRunning(filepath.Join(dir, e.Name()))
 		if err != nil {
-			return nil, fmt.Errorf("list running reviews: %w", err)
+			unread = errors.Join(unread, fmt.Errorf("list running reviews: %w", err))
+			continue
 		}
 		// A refresh holds the old and the new draft's lock for a moment, with one ID.
 		same := func(x Running) bool { return x.ID == r.ID }
@@ -57,7 +60,7 @@ func RunningReviews(dir, worktree string) ([]Running, error) {
 		}
 	}
 	slices.SortFunc(found, func(a, b Running) int { return a.Started.Compare(b.Started) })
-	return found, nil
+	return found, unread
 }
 
 // readRunning reads the record in the lock file at path. live is false when no process holds the

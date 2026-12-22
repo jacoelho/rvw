@@ -7,6 +7,7 @@ import (
 	tea "charm.land/bubbletea/v2"
 	"github.com/charmbracelet/x/ansi"
 
+	"github.com/jacoelho/rvw/internal/reviewapi"
 	"github.com/jacoelho/rvw/internal/tui/diffview"
 	"github.com/jacoelho/rvw/internal/tui/finish"
 )
@@ -142,5 +143,21 @@ func TestWheelUnderAQuestionKeepsTheFile(t *testing.T) {
 	press(m, 'n')
 	if m.wanted != 0 || m.shown != 0 {
 		t.Errorf("after the wheel over the question file %d is wanted and %d shown, want 0 and 0", m.wanted, m.shown)
+	}
+}
+
+func TestClickOnAGroupDescriptionKeepsIt(t *testing.T) {
+	t.Parallel()
+	m := started(t, 140, 24, "a.go")
+	msg := review(1, "a.go", "b.go")
+	msg.arrangement.Rows = append([]reviewapi.ArrangementRow{{Kind: reviewapi.ArrangementDir, Key: "d:x", Label: "x", Count: 2}}, msg.arrangement.Rows...)
+	msg.arrangement.Rows[1].Depth, msg.arrangement.Rows[2].Depth = 1, 1
+	m.Update(msg)
+	loadShown(m, diffOf("x"))
+	press(m, tea.KeyUp)
+	before := shownText(m)
+	m.Update(tea.MouseClickMsg{X: 60, Y: panelTop + 1, Button: tea.MouseLeft})
+	if after := shownText(m); after != before {
+		t.Errorf("a click in the group description changed the screen:\n%s", after)
 	}
 }

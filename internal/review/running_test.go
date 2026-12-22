@@ -1,6 +1,10 @@
 package review_test
 
 import (
+	"errors"
+	"io/fs"
+	"os"
+	"path/filepath"
 	"slices"
 	"testing"
 	"time"
@@ -67,5 +71,23 @@ func TestRunningReviewsWithoutDraftDirectory(t *testing.T) {
 	t.Parallel()
 	if got := runningIDs(t, t.TempDir()+"/missing"); len(got) != 0 {
 		t.Errorf("running reviews = %q, want none", got)
+	}
+}
+
+func TestUnreadableLockHidesNoOtherReview(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	if err := openStore(t, dir, "live").SetRunning(review.Running{ID: "live", Worktree: "/w"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "broken.lock"), nil, 0o000); err != nil {
+		t.Fatal(err)
+	}
+	running, err := review.RunningReviews(dir, "/w")
+	if !errors.Is(err, fs.ErrPermission) {
+		t.Errorf("error = %v, want the permission error of the unreadable lock", err)
+	}
+	if len(running) != 1 || running[0].ID != "live" {
+		t.Errorf("running reviews = %+v, want the live one", running)
 	}
 }

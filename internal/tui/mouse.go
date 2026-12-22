@@ -128,6 +128,9 @@ func (m *root) click(at tea.Mouse) tea.Cmd {
 		}
 		return nil
 	}
+	if _, _, ok := m.group(); ok && p == panelDiff {
+		return nil
+	}
 	if p == panelDiff {
 		m.focus = panelDiff
 		if m.shown != none {

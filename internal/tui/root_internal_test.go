@@ -19,7 +19,7 @@ func fileRow(key, label string, file int) reviewapi.ArrangementRow {
 }
 
 func review(generation uint64, paths ...string) reviewLoaded {
-	msg := reviewLoaded{session: reviewapi.Session{Source: "last commit", Generation: generation, StatusIntervalMs: 5000}}
+	msg := reviewLoaded{order: reviewapi.OrderAgent, session: reviewapi.Session{Source: "last commit", Generation: generation, StatusIntervalMs: 5000}}
 	for i, p := range paths {
 		msg.session.Files = append(msg.session.Files, reviewapi.File{Status: reviewapi.FileModified, OldPath: p, NewPath: p})
 		msg.arrangement.Rows = append(msg.arrangement.Rows, fileRow("f:"+p, p, i))
@@ -168,4 +168,15 @@ func TestQuestionNamesItsAnswersInTheBox(t *testing.T) {
 	m := started(t, 120, 24, "a.go")
 	press(m, 'q')
 	has(t, m, "the quit question", "│ "+hints(m.mode(), m.has(), askWidth))
+}
+
+func TestOrderChosenDuringAReloadIsLoaded(t *testing.T) {
+	t.Parallel()
+	m := started(t, 120, 24, "a.go", "b.go")
+	m.reload(m.loadReview)
+	press(m, 't')
+	m.Update(review(2, "a.go", "b.go"))
+	if !m.rowsRead.waiting {
+		t.Error("the rows of the chosen order are not requested")
+	}
 }

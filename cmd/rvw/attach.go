@@ -49,7 +49,7 @@ func findRunning(ctx context.Context, msg *slog.Logger, id string) ([]review.Run
 	}
 	running, err := review.RunningReviews(dir, repo.TopLevel())
 	if err != nil {
-		return nil, err
+		msg.Warn("some running reviews may be missing", "err", err)
 	}
 	if len(running) == 0 {
 		return nil, errors.New("no review runs in this worktree")
