@@ -130,9 +130,5 @@ func (s *Server) getDerivedQuotes(w http.ResponseWriter, r *http.Request, g *gen
 		s.fail(w, r, err)
 		return
 	}
-	out := make([]reviewapi.InterfaceQuote, len(quotes))
-	for k, q := range quotes {
-		out[k] = reviewapi.InterfaceQuote{Old: toQuoteJSON(q.Old), New: toQuoteJSON(q.New)}
-	}
-	s.writeJSON(w, out)
+	s.writeJSON(w, toInterfaceQuotesJSON(quotes))
 }

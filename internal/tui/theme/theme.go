@@ -3,12 +3,15 @@
 package theme
 
 import (
+	"fmt"
 	"image/color"
+	"strings"
 
 	"charm.land/lipgloss/v2"
 
 	"github.com/jacoelho/rvw/internal/highlight"
 	"github.com/jacoelho/rvw/internal/tui/cells"
+	"github.com/jacoelho/rvw/internal/worddiff"
 )
 
 // The signs of a viewed file and, before their number, of comments.
@@ -62,6 +65,26 @@ const (
 	Added
 	Deleted
 )
+
+// Sign returns the mark between a line's numbers and its code.
+func (c Change) Sign() string {
+	switch c {
+	case Added:
+		return "+"
+	case Deleted:
+		return "-"
+	case Unchanged:
+	}
+	return " "
+}
+
+// Number returns a line number in width cells, which are empty for 0.
+func Number(n, width int) string {
+	if n == 0 {
+		return strings.Repeat(" ", width)
+	}
+	return fmt.Sprintf("%*d", width, n)
+}
 
 // Theme holds the styles of one frame. Every state they show also has a sign or a text style, so the
 // screen reads without colour.
@@ -168,3 +191,33 @@ func (t Theme) Code(c Cursor, change Change, class highlight.Class) lipgloss.Sty
 // Word returns the style of a changed word in a line. It has no colour for syntax, which would be hard to
 // read on a changed word's background.
 func (t Theme) Word(c Cursor, change Change) lipgloss.Style { return t.Row(c, t.words[change]) }
+
+// Runs cuts a line of code where its syntax or its changed words begin and end. Without spans, all of the text is
+// plain.
+func (t Theme) Runs(c Cursor, change Change, text string, spans []highlight.Span, words []worddiff.Range) []cells.Run {
+	changed := worddiff.Bytes(text, words)
+	if len(spans) == 0 {
+		spans = []highlight.Span{{Text: text}}
+	}
+	out := make([]cells.Run, 0, len(spans)+2*len(changed))
+	at := 0
+	for _, span := range spans {
+		rest := span.Text
+		for rest != "" {
+			n, style := len(rest), t.Code(c, change, span.Class)
+			for len(changed) > 0 && changed[0][1] <= at {
+				changed = changed[1:]
+			}
+			if len(changed) > 0 {
+				if from, to := changed[0][0], changed[0][1]; from <= at {
+					n, style = min(n, to-at), t.Word(c, change)
+				} else {
+					n = min(n, from-at)
+				}
+			}
+			out = append(out, cells.Run{Text: rest[:n], Style: style})
+			rest, at = rest[n:], at+n
+		}
+	}
+	return out
+}

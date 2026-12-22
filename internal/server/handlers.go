@@ -677,11 +677,17 @@ func (s *Server) getInterfaceQuotes(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, r, err)
 		return
 	}
+	s.writeJSON(w, toInterfaceQuotesJSON(quotes))
+}
+
+func toInterfaceQuotesJSON(quotes []review.InterfaceQuote) []reviewapi.InterfaceQuote {
 	out := make([]reviewapi.InterfaceQuote, len(quotes))
 	for k, q := range quotes {
-		out[k] = reviewapi.InterfaceQuote{Old: toQuoteJSON(q.Old), New: toQuoteJSON(q.New)}
+		out[k] = reviewapi.InterfaceQuote{
+			Old: toQuoteJSON(q.Old), New: toQuoteJSON(q.New), OldCause: toQuoteJSON(q.OldCause), NewCause: toQuoteJSON(q.NewCause),
+		}
 	}
-	s.writeJSON(w, out)
+	return out
 }
 
 func toQuoteJSON(q *review.Quote) *reviewapi.Quote {

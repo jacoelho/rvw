@@ -42,10 +42,13 @@ type InterfaceRange struct { //nolint:govet // fieldalignment: field order is th
 	Changed []bool `json:"changed,omitzero"`
 }
 
-// InterfaceQuote is the code of an interface change's ranges; a side without a range is absent.
+// InterfaceQuote is the code of an interface change's ranges and of the lines that caused it; one
+// without a range is absent.
 type InterfaceQuote struct {
-	Old *Quote `json:"old,omitzero"`
-	New *Quote `json:"new,omitzero"`
+	Old      *Quote `json:"old,omitzero"`
+	New      *Quote `json:"new,omitzero"`
+	OldCause *Quote `json:"old_cause,omitzero"`
+	NewCause *Quote `json:"new_cause,omitzero"`
 }
 
 // ReportPage is the reply of GET /api/interface/derived: one page of the report's rows that match

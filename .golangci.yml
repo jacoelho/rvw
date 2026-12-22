@@ -262,6 +262,7 @@ linters:
             - charm.land/lipgloss/v2$
             - github.com/jacoelho/rvw/internal/highlight$
             - github.com/jacoelho/rvw/internal/tui/cells$
+            - github.com/jacoelho/rvw/internal/worddiff$
 
         # A component gets data and draws it. It knows neither the client nor another component.
         tui-diffview-production:
@@ -275,7 +276,6 @@ linters:
             - github.com/jacoelho/rvw/internal/tui/cells$
             - github.com/jacoelho/rvw/internal/tui/rows$
             - github.com/jacoelho/rvw/internal/tui/theme$
-            - github.com/jacoelho/rvw/internal/worddiff$
             - charm.land/lipgloss/v2$
 
         tui-diagramview-production:
@@ -344,6 +344,7 @@ linters:
             - github.com/jacoelho/rvw/internal/tui/cells$
             - github.com/jacoelho/rvw/internal/tui/rows$
             - github.com/jacoelho/rvw/internal/tui/theme$
+            - github.com/jacoelho/rvw/internal/worddiff$
 
         tui-finish-production:
           list-mode: strict

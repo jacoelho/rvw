@@ -58,6 +58,7 @@ type Model struct { //nolint:govet // fieldalignment: grouped by what the fields
 	part          int // of parts, at the cursor of the details
 	shownPart     int // that the details last scrolled to
 	top           int
+	numbers       int // the cells of a line number
 }
 
 // Reset shows the changes of another snapshot, before the report on it has come.
@@ -76,7 +77,7 @@ func (m *Model) Quote() (QuoteOf, bool) {
 		return QuoteOf{}, false
 	}
 	before, after := m.ranges(r)
-	if (before == nil || before.File == nil) && (after == nil || after.File == nil) {
+	if !changedFile(before) && !changedFile(after) && !changedFile(r.OldCause) && !changedFile(r.NewCause) {
 		return QuoteOf{}, false
 	}
 	return quoteOf(r), r.Kind != reviewapi.RowDiagnostic

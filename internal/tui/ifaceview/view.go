@@ -4,7 +4,6 @@ import (
 	"strings"
 
 	"github.com/jacoelho/rvw/internal/reviewapi"
-	"github.com/jacoelho/rvw/internal/tui/cells"
 	"github.com/jacoelho/rvw/internal/tui/theme"
 )
 
@@ -153,27 +152,26 @@ func (m *Model) View(t theme.Theme, cursor theme.Cursor) string {
 }
 
 func (m *Model) drawLine(t theme.Theme, l line, cursor theme.Cursor) string {
-	style, sign, change := t.Text, "", theme.Unchanged
-	switch l.role {
-	case roleBefore:
-		sign, change = "- ", theme.Deleted
-	case roleAfter:
-		sign, change = "+ ", theme.Added
-	case roleSame:
-		sign = "  "
-	case roleQuiet:
+	if l.role == roleCode {
+		return m.drawCode(t, l.code, l.from)
+	}
+	style := t.Text
+	if l.role == roleQuiet {
 		style = t.Quiet
-	case roleText:
 	}
-	left := cursor.Sign() + " "
-	if sign == "" {
-		return t.Row(cursor, style).Render(t.Meter.Fit(left+l.text, m.width))
+	return t.Row(cursor, style).Render(t.Meter.Fit(cursor.Sign()+" "+l.text, m.width))
+}
+
+func (m *Model) drawCode(t theme.Theme, l *codeLine, from int) string {
+	left := strings.Repeat(" ", m.codeLeft())
+	if from == 0 {
+		left = " " + theme.Number(l.old, m.numbers) + theme.Number(l.new, m.numbers) + " " + l.change.Sign() + " "
 	}
-	left += " " + sign
+	gutter := t.Gutter(theme.CursorNone, l.change)
 	room := m.width - t.Meter.Width(left)
 	if room <= 0 {
-		return t.Text.Render(t.Meter.Fit(left, m.width))
+		return gutter.Render(t.Meter.Fit(left, m.width))
 	}
-	code := t.Line(theme.CursorNone, change)
-	return t.Gutter(theme.CursorNone, change).Render(left) + t.Meter.Line([]cells.Run{{Text: l.text, Style: code}}, 0, room, code)
+	runs := t.Runs(theme.CursorNone, l.change, l.text, nil, l.words)
+	return gutter.Render(left) + t.Meter.Line(runs, from, room, t.Line(theme.CursorNone, l.change))
 }

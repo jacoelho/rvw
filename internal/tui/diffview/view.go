@@ -1,16 +1,13 @@
 package diffview
 
 import (
-	"fmt"
 	"slices"
 	"strings"
 
 	"charm.land/lipgloss/v2"
 
 	"github.com/jacoelho/rvw/internal/reviewapi"
-	"github.com/jacoelho/rvw/internal/tui/cells"
 	"github.com/jacoelho/rvw/internal/tui/theme"
-	"github.com/jacoelho/rvw/internal/worddiff"
 )
 
 const noEOL = "\\ No newline at end of file"
@@ -143,7 +140,7 @@ func (m *Model) unified(t theme.Theme, r row, cursor theme.Cursor) string {
 	case r.new == nil:
 		line, change = r.old, theme.Deleted
 	}
-	numbers := number(line.Old, m.numbers) + number(line.New, m.numbers)
+	numbers := theme.Number(line.Old, m.numbers) + theme.Number(line.New, m.numbers)
 	return m.code(t, line, numbers, change, r.part, m.width, cursor)
 }
 
@@ -193,7 +190,7 @@ func (m *Model) half(t theme.Theme, r row, side Side, width int, cursor theme.Cu
 	if r.old == r.new {
 		change = theme.Unchanged
 	}
-	return m.code(t, line, number(n, m.numbers-1), change, r.part, width, cursor)
+	return m.code(t, line, theme.Number(n, m.numbers-1), change, r.part, width, cursor)
 }
 
 // text draws a row that is not code, below the text of the code.
@@ -220,19 +217,11 @@ func (m *Model) sinceReview(line *reviewapi.Line) bool {
 
 // code draws one row of a line of code after its numbers and its sign, which only the first row has.
 func (m *Model) code(t theme.Theme, line *reviewapi.Line, numbers string, change theme.Change, part, width int, cursor theme.Cursor) string {
-	sign := " "
-	switch change {
-	case theme.Added:
-		sign = "+"
-	case theme.Deleted:
-		sign = "-"
-	case theme.Unchanged:
-	}
 	since := " "
 	if m.sinceReview(line) {
 		since = "▎"
 	}
-	left := cursor.Sign() + numbers + since + sign + " "
+	left := cursor.Sign() + numbers + since + change.Sign() + " "
 	if part > 0 {
 		left = strings.Repeat(" ", t.Meter.Width(left))
 	}
@@ -246,42 +235,5 @@ func (m *Model) code(t theme.Theme, line *reviewapi.Line, numbers string, change
 		room--
 		end = t.Row(cursor, t.Quiet).Render("…")
 	}
-	return gutter.Render(left) + t.Meter.Line(runs(t, line, change, cursor), m.left+part*room, room, t.Line(cursor, change)) + end
-}
-
-// runs cuts a line where its syntax or its changed words begin and end.
-func runs(t theme.Theme, line *reviewapi.Line, change theme.Change, cursor theme.Cursor) []cells.Run {
-	words := worddiff.Bytes(line.Text, line.Words)
-	spans := line.Spans
-	if len(spans) == 0 {
-		spans = reviewapi.Spans{{Text: line.Text}}
-	}
-	out := make([]cells.Run, 0, len(spans)+2*len(words))
-	at := 0
-	for _, span := range spans {
-		rest := span.Text
-		for rest != "" {
-			n, style := len(rest), t.Code(cursor, change, span.Class)
-			for len(words) > 0 && words[0][1] <= at {
-				words = words[1:]
-			}
-			if len(words) > 0 {
-				if from, to := words[0][0], words[0][1]; from <= at {
-					n, style = min(n, to-at), t.Word(cursor, change)
-				} else {
-					n = min(n, from-at)
-				}
-			}
-			out = append(out, cells.Run{Text: rest[:n], Style: style})
-			rest, at = rest[n:], at+n
-		}
-	}
-	return out
-}
-
-func number(n, width int) string {
-	if n == 0 {
-		return strings.Repeat(" ", width)
-	}
-	return fmt.Sprintf("%*d", width, n)
+	return gutter.Render(left) + t.Meter.Line(t.Runs(cursor, change, line.Text, line.Spans, line.Words), m.left+part*room, room, t.Line(cursor, change)) + end
 }

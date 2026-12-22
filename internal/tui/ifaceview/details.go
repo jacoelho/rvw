@@ -3,9 +3,11 @@ package ifaceview
 import (
 	"fmt"
 	"slices"
+	"strconv"
 
 	"github.com/jacoelho/rvw/internal/reviewapi"
 	"github.com/jacoelho/rvw/internal/tui/rows"
+	"github.com/jacoelho/rvw/internal/tui/theme"
 )
 
 // role is how a line of the details is drawn.
@@ -14,13 +16,13 @@ type role uint8
 const (
 	roleText role = iota
 	roleQuiet
-	roleSame // code
-	roleBefore
-	roleAfter
+	roleCode
 )
 
 type line struct {
+	code *codeLine
 	text string
+	from int // the cell of code that the line starts at
 	role role
 	part int // of parts, on its first line, or -1
 }
@@ -43,7 +45,7 @@ func (m *Model) wrap(r role, text string) {
 }
 
 func (m *Model) space() {
-	if len(m.lines) > 0 && m.lines[len(m.lines)-1].text != "" {
+	if n := len(m.lines); n > 0 && (m.lines[n-1].role == roleCode || m.lines[n-1].text != "") {
 		m.add(roleText, "")
 	}
 }
@@ -79,16 +81,24 @@ func (m *Model) layRow(r *reviewapi.ReportRow) {
 	}
 	m.space()
 	before, after := m.ranges(r)
-	m.laySide("Before", before, reviewapi.Old, r)
-	m.laySide("After ", after, reviewapi.New, r)
-	m.layCause("Cause · Before", r.OldCause, reviewapi.Old)
-	m.layCause("Cause · After ", r.NewCause, reviewapi.New)
+	m.numbers = 0
+	for _, at := range []*reviewapi.InterfaceRange{before, after, r.OldCause, r.NewCause} {
+		if at != nil {
+			m.numbers = max(m.numbers, 1+len(strconv.Itoa(at.End)))
+		}
+	}
+	m.place("Before", before, reviewapi.Old)
+	m.place("After ", after, reviewapi.New)
+	m.layCode(r, before, after, m.quote.Old, m.quote.New)
+	m.place("Cause · Before", r.OldCause, reviewapi.Old)
+	m.place("Cause · After ", r.NewCause, reviewapi.New)
+	m.layCode(r, r.OldCause, r.NewCause, m.quote.OldCause, m.quote.NewCause)
 	if r.Kind != reviewapi.RowDerived {
 		return
 	}
 	m.space()
 	switch {
-	case (before == nil || before.File == nil) && (after == nil || after.File == nil):
+	case !changedFile(before) && !changedFile(after):
 		m.add(roleQuiet, "Its declaration is outside the changed files.")
 	case r.Matches > 0:
 		m.open(plural(r.Matches, "change")+" of the agent on these lines", part{query: Query{Filter: reviewapi.FilterMatches, Row: r.Index}})
@@ -123,47 +133,52 @@ func (m *Model) layAgents(r *reviewapi.ReportRow, c *reviewapi.InterfaceChange) 
 	}
 }
 
-func (m *Model) laySide(name string, at *reviewapi.InterfaceRange, side reviewapi.Side, r *reviewapi.ReportRow) {
-	if at == nil {
+// layCode adds the lines of a row before and after the change as a diff.
+func (m *Model) layCode(r *reviewapi.ReportRow, before, after *reviewapi.InterfaceRange, oldQuote, newQuote *reviewapi.Quote) {
+	switch {
+	case !changedFile(before) && !changedFile(after):
 		return
-	}
-	m.place(name, at, side)
-	if at.File == nil {
-		return
-	}
-	if !m.quoted || m.quoteOf != quoteOf(r) {
+	case !m.quoted || m.quoteOf != quoteOf(r):
 		m.add(roleQuiet, "  Loading…")
 		return
-	}
-	quote, changed := m.quote.New, roleAfter
-	if side == reviewapi.Old {
-		quote, changed = m.quote.Old, roleBefore
-	}
-	if m.quoteErr != "" || quote == nil {
+	case m.quoteErr != "", changedFile(before) && oldQuote == nil, changedFile(after) && newQuote == nil:
 		m.add(roleQuiet, "  Could not load the code. "+m.quoteErr)
 		return
 	}
-	for i, code := range quote.Code {
-		kind := roleSame
-		if i < len(at.Changed) && at.Changed[i] {
-			kind = changed
+	m.space()
+	lines := merge(codeOf(before, oldQuote, reviewapi.Old), codeOf(after, newQuote, reviewapi.New))
+	room := m.width - m.codeLeft()
+	for i := range lines {
+		m.lines = append(m.lines, line{role: roleCode, code: &lines[i], part: -1})
+		for from := room; room > 0 && from < m.meter.LineWidth(lines[i].text); from += room {
+			m.lines = append(m.lines, line{role: roleCode, code: &lines[i], from: from, part: -1})
 		}
-		m.add(kind, code)
 	}
-	if quote.Note != "" {
-		m.add(roleQuiet, "  "+quote.Note)
+	m.layNote("Before", oldQuote)
+	m.layNote("After", newQuote)
+	if !slices.ContainsFunc(lines, func(l codeLine) bool { return l.change != theme.Unchanged }) {
+		m.add(roleQuiet, "No change on these lines.")
 	}
 	m.space()
 }
 
-func (m *Model) layCause(name string, at *reviewapi.InterfaceRange, side reviewapi.Side) {
-	if at != nil {
-		m.place(name, at, side)
+// changedFile reports whether a range is in a file of the review, which has its code.
+func changedFile(at *reviewapi.InterfaceRange) bool { return at != nil && at.File != nil }
+
+// codeLeft is the cells before the code of a line: the cursor's column, two numbers and the sign.
+func (m *Model) codeLeft() int { return 1 + 2*m.numbers + len(" + ") }
+
+func (m *Model) layNote(side string, quote *reviewapi.Quote) {
+	if quote != nil && quote.Note != "" {
+		m.wrap(roleQuiet, side+": "+quote.Note)
 	}
 }
 
-// place adds the line that names a range, which opens it when its file is part of the review.
+// place adds the line that names a range, if there is one. It opens the range when its file is part of the review.
 func (m *Model) place(name string, at *reviewapi.InterfaceRange, side reviewapi.Side) {
+	if at == nil {
+		return
+	}
 	text := fmt.Sprintf("%s  %s:%d", name, at.Path, at.Start)
 	if at.End > at.Start {
 		text += fmt.Sprintf("-%d", at.End)
@@ -276,9 +291,9 @@ func (m *Model) OpenRow() (Target, bool) {
 	}
 	before, after := m.ranges(r)
 	switch {
-	case after != nil && after.File != nil:
+	case changedFile(after):
 		return Target{File: *after.File, Line: after.Start}, true
-	case before != nil && before.File != nil:
+	case changedFile(before):
 		return Target{File: *before.File, Line: before.Start, Old: true}, true
 	}
 	return Target{}, false
