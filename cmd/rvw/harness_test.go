@@ -215,6 +215,8 @@ func (w *world) start(opts procOptions, args ...string) *proc {
 	cmd := exec.CommandContext(w.t.Context(), rvwBin, args...)
 	cmd.Dir = w.repo
 	cmd.Env = w.env(opts.extra...)
+	// Without a session of its own, rvw would take over the terminal that runs the tests.
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
 	p := &proc{t: w.t, cmd: cmd, stderr: &lockedBuffer{}, done: make(chan struct{})}
 	cmd.Stderr = p.stderr
 	if opts.stdout != nil {

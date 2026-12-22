@@ -118,6 +118,7 @@ linters:
             - golang.org/x/mod/modfile$
             - golang.org/x/mod/module$
             - golang.org/x/exp/apidiff$
+            - golang.org/x/sys/unix$
             - golang.org/x/tools/go/packages$
           deny:
             - pkg: encoding/json$
@@ -141,6 +142,7 @@ linters:
             - github.com/jacoelho/rvw/internal/source$
             - github.com/jacoelho/rvw/internal/tui$
             - github.com/jacoelho/rvw/web$
+            - golang.org/x/sys/unix$
 
         server-production:
           list-mode: strict

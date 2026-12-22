@@ -157,3 +157,23 @@ Case: the agent closed the stdout pipe before the human sent the review.
 
 Assumed: The TUI says that it is not known whether the agent got the review, and stays open until the human closes it.
 Case: rvw is killed after the human pressed Ctrl+S in Finish.
+
+## TUL-32 Terminal that cannot draw
+
+Assumed: The browser opens when TERM is unset or `dumb`.
+Case: an agent runs `rvw last` on a pseudo-terminal that nobody sees, with TERM=dumb.
+
+## TUL-33 rvw in the background of a shell
+
+Assumed: The browser opens.
+Case: the human types `rvw last &` at a shell prompt.
+
+## TUL-34 Quitting the TUI in the terminal where rvw was started
+
+Assumed: rvw says that it ends in 10 seconds unless a review page is open, and does so.
+Case: the human types `rvw last`, then quits with `q` and `y`.
+
+## TUL-35 Messages of rvw while its terminal shows the TUI
+
+Assumed: They appear after the TUI has closed.
+Case: `kill` ends rvw, which says that the draft is kept.

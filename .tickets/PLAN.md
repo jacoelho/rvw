@@ -36,7 +36,7 @@ Tickets 01 to 03 change the server and the web UI only, so the TUI starts on one
 - [x] [Fit the screen to the terminal](06-layout-and-colour.md)
 - [x] [Write and edit comments](07-comments.md)
 - [x] [Finish the review from the TUI](08-finish.md)
-- [ ] [Run the TUI when a human starts rvw in a terminal](09-human-terminal.md)
+- [x] [Run the TUI when a human starts rvw in a terminal](09-human-terminal.md)
 - [ ] [Open the TUI in a pane beside the agent](10-pane.md)
 - [ ] [Show diagrams](11-diagrams.md)
 - [ ] [Use the mouse](12-mouse.md)
@@ -132,3 +132,7 @@ Tickets 01 to 03 change the server and the web UI only, so the TUI starts on one
 - TUR-55 Tested: internal/tui/finishing_internal_test.go TestDeleteAllShown
 - TUR-56 Tested: internal/tui/finishing_internal_test.go TestDeleteAllShown
 - TUR-57 Tested: internal/tui/finishing_internal_test.go TestHeldCtrlSOpensFinishOnly
+- TUL-32 Tested: cmd/rvw/start_test.go TestTerminalThatCannotDrawGetsTheBrowser
+- TUL-33 Tested: cmd/rvw/start_test.go TestBackgroundJobGetsTheBrowser
+- TUL-34 Tested: cmd/rvw/start_test.go TestQuittingTheTerminalUIEndsTheReviewItStarted
+- TUL-35 Tested: cmd/rvw/start_test.go TestSignalGivesTheTerminalBack

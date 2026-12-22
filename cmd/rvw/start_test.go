@@ -1,0 +1,113 @@
+//go:build darwin
+
+package main
+
+import (
+	"strings"
+	"testing"
+
+	"github.com/jacoelho/rvw/acceptance/support"
+)
+
+func terminalWorld(t *testing.T) *support.World {
+	t.Helper()
+	w := support.NewWorld(t)
+	w.RecordCalls("open")
+	w.Write("kettle.txt", "water\n")
+	w.Commit("base")
+	w.Write("kettle.txt", "tea\n")
+	w.Commit("change")
+	return w
+}
+
+func checkNoTerminalUI(t *testing.T, terminal *support.Terminal) {
+	t.Helper()
+	if terminal.Screen().Alternate {
+		t.Errorf("the terminal UI runs:\n%s", terminal.Screen())
+	}
+}
+
+func waitForUI(terminal *support.Terminal) {
+	terminal.WaitFor("the terminal UI", func(s support.Screen) bool { return s.Alternate && s.Contains("kettle.txt") })
+}
+
+func TestTerminalThatCannotDrawGetsTheBrowser(t *testing.T) {
+	t.Parallel()
+	w := terminalWorld(t)
+	w.Env = []string{"TERM=dumb"}
+	terminal := w.StartTerminal(support.TerminalOptions{}, rvwBin, "last")
+	w.WaitCall("open")
+	checkNoTerminalUI(t, terminal)
+}
+
+func TestBackgroundJobGetsTheBrowser(t *testing.T) {
+	t.Parallel()
+	w := terminalWorld(t)
+	terminal := w.StartTerminal(support.TerminalOptions{}, "/bin/sh", "-c", `set -m; "$0" last & wait`, rvwBin)
+	w.WaitCall("open")
+	checkNoTerminalUI(t, terminal)
+}
+
+func TestQuittingTheTerminalUIEndsTheReviewItStarted(t *testing.T) {
+	t.Parallel()
+	w := terminalWorld(t)
+	terminal := w.StartTerminal(support.TerminalOptions{}, rvwBin, "last")
+	waitForUI(terminal)
+	terminal.Send("q")
+	terminal.WaitFor("a question", func(s support.Screen) bool { return s.Contains("Quit") })
+	terminal.Send("y")
+	terminal.WaitFor("why rvw still runs", func(s support.Screen) bool {
+		return !s.Alternate && s.Contains("rvw ends in 10 seconds")
+	})
+	if code := terminal.WaitExit(); code != exitPageClosed {
+		t.Errorf("exit %d, want %d", code, exitPageClosed)
+	}
+	if calls := w.Calls("open"); len(calls) != 0 {
+		t.Errorf("the browser was opened: %q", calls)
+	}
+}
+
+func TestSignalGivesTheTerminalBack(t *testing.T) {
+	t.Parallel()
+	w := terminalWorld(t)
+	const script = `(while [ ! -e stop ]; do sleep 0.05; done; kill -TERM $$) & exec "$0" last`
+	terminal := w.StartTerminal(support.TerminalOptions{}, "/bin/sh", "-c", script, rvwBin)
+	waitForUI(terminal)
+	w.Write("stop", "")
+	if code := terminal.WaitExit(); code != exitSIGTERM {
+		t.Errorf("exit %d, want %d", code, exitSIGTERM)
+	}
+	screen := terminal.Screen()
+	if screen.Alternate || !screen.CursorVisible {
+		t.Errorf("the terminal was not restored: alternate %v, cursor visible %v", screen.Alternate, screen.CursorVisible)
+	}
+	if !strings.Contains(screen.String(), "the draft is kept") {
+		t.Errorf("the terminal does not say that the draft is kept:\n%s", screen)
+	}
+}
+
+func TestHeldWritesArriveInOrderAtRelease(t *testing.T) {
+	t.Parallel()
+	out := &strings.Builder{}
+	h := &held{w: out, limit: 8}
+	write := func(s string) {
+		if n, err := h.Write([]byte(s)); n != len(s) || err != nil {
+			t.Fatalf("Write(%q) = %d, %v", s, n, err)
+		}
+	}
+	write("1\n")
+	h.hold()
+	write("2\n")
+	write("too long\n")
+	write("3\n")
+	if got := out.String(); got != "1\n" {
+		t.Errorf("while held, %q was written", got)
+	}
+	if err := h.release(); err != nil {
+		t.Fatal(err)
+	}
+	write("4\n")
+	if got, want := out.String(), "1\n2\n3\n1 more messages were dropped\n4\n"; got != want {
+		t.Errorf("written %q, want %q", got, want)
+	}
+}

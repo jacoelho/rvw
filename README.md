@@ -40,11 +40,13 @@ Options:
 | Option | Effect |
 | --- | --- |
 | `--json` | print the result as JSON instead of Markdown |
+| `--web` | open the review in the browser, also from a terminal |
 | `--seed <file\|->` | add agent comments from a JSON seed document; `-` reads stdin |
 | `-h`, `--help` | show help |
 
-`rvw` listens on a random port of `127.0.0.1`, prints the review URL on stderr and opens it in
-your default browser. If the browser doesn't open, copy the URL from stderr into your browser
+`rvw` listens on a random port of `127.0.0.1` and prints the review URL on stderr. When you type the
+command in a terminal, the review opens there, and the result is printed when it closes; you can redirect it with
+`rvw last > review.md`. When an agent runs it, or with `--web`, `rvw` opens the URL in your default browser. If the browser doesn't open, copy the URL from stderr into your browser
 while `rvw` is running. Keep the URL private.
 
 ### In the browser

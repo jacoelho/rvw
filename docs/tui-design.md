@@ -542,7 +542,10 @@ These hold wherever no dialog or editor is open:
 
 ## Lifecycle, failure and bounds
 
-- **Start:** rvw listens, writes the record, opens the pane and waits. When no TUI holds a presence connection after
+- **Start in a terminal:** rvw shows the TUI in its controlling terminal when it runs in the foreground there and TERM
+  names a terminal that can draw. Its messages wait until the TUI has closed, and so does a result that goes to a
+  terminal; a redirected result is written at once, so the TUI can still say that the write failed.
+- **Start by an agent:** rvw listens, writes the record, opens the pane and waits. When no TUI holds a presence connection after
   10 s, it opens the browser (TUL-22). rvw keeps signal handling; Bubble Tea's own handler is off.
 - **Presence:** a lost connection starts the existing 10 s grace. The client connects again at once, which stops it.
   The browser keeps its close notice.

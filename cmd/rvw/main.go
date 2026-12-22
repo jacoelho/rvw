@@ -57,7 +57,8 @@ func main() {
 }
 
 func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
-	msg := newLogger(stderr)
+	notes := &held{w: stderr, limit: notesKept}
+	msg := newLogger(notes)
 	cmd, err := parseArgs(args)
 	if err != nil {
 		msg.Error("invalid command line", "err", err)
@@ -116,6 +117,9 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 				if c := l.report(msg, o, cause); c != exitInterrupted {
 					code = c
 				}
+				if l.terminal != nil {
+					l.terminal.waitClosed()
+				}
 			}
 			os.Exit(code)
 		case <-stop:
@@ -134,7 +138,7 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	case modeAttach:
 		code = attach(ctx, msg)
 	default:
-		code = session(ctx, msg, cmd, stdin, stdout, &current)
+		code = session(ctx, msg, notes, cmd, stdin, stdout, &current)
 	}
 	if code == exitInterrupted {
 		return signalExit()
@@ -155,10 +159,11 @@ const exitInterrupted = -1
 // live is the running review a second signal settles. report writes the outcome to stderr once,
 // whether main or the second signal gets there first, and returns the exit status.
 type live struct {
-	srv  *server.Server
-	sess *review.Session // its draft path follows a refresh
-	once sync.Once
-	code int
+	srv      *server.Server
+	sess     *review.Session // its draft path follows a refresh
+	terminal *startTerminal  // nil unless a person started rvw in one
+	once     sync.Once
+	code     int
 }
 
 func (l *live) report(msg *slog.Logger, o server.Outcome, cause string) int {
@@ -250,7 +255,7 @@ func validate(ctx context.Context, msg *slog.Logger, cmd command, stdin io.Reade
 	return exitOK
 }
 
-func session(ctx context.Context, msg *slog.Logger, cmd command, stdin io.Reader, stdout io.Writer, current *atomic.Pointer[live]) int {
+func session(ctx context.Context, msg *slog.Logger, notes *held, cmd command, stdin io.Reader, stdout io.Writer, current *atomic.Pointer[live]) int {
 	fail := func(err error) int { return failed(ctx, msg, "cannot start the review", err) }
 	r, err := resolve(ctx, msg, cmd, stdin)
 	if err != nil {
@@ -313,21 +318,39 @@ func session(ctx context.Context, msg *slog.Logger, cmd command, stdin io.Reader
 		return fail(errors.Join(err, ln.Close()))
 	}
 	drafts := &drafts{repo: repo, sess: sess, src: src, dir: dir, running: running, msg: msg}
+	var terminal *startTerminal
+	if !cmd.web {
+		if t, ok := findStartTerminal(notes, stdout); ok {
+			terminal = t
+			if isTerminal(stdout) {
+				stdout = t.result
+			}
+		}
+	}
 	srv := server.New(server.Config{
 		Session: sess, Ledger: ledger, Token: token, Assets: web.Assets(), Log: msg,
 		Deliver:   func(r review.Result) error { return deliver(stdout, r, cmd.format) },
 		Refresh:   drafts.refresh,
 		Extractor: interfaces.Extractor{},
 	})
-	l := &live{srv: srv, sess: sess}
+	l := &live{srv: srv, sess: sess, terminal: terminal}
 	current.Store(l)
 	msg.Info("review at", "url", url)
-	msg.Info("to review in a terminal, run rvw attach in this worktree")
-	stopOpener := startOpener(ctx, msg, url)
+	serving, stopServing := context.WithCancel(ctx)
+	defer stopServing()
+	opened := make(chan struct{})
+	go func() {
+		defer close(opened)
+		openReview(ctx, serving, msg, terminal, url)
+	}()
 	outcome, err := srv.Run(ctx, ln)
-	stopOpener()
+	stopServing()
+	<-opened
 	if err != nil {
 		msg.Error("serve the review", "err", err)
+	}
+	if terminal != nil && terminal.printErr != nil {
+		return l.report(msg, server.DeliveryFailed, "print the review: "+terminal.printErr.Error())
 	}
 	if outcome == server.Finished && ledgerStore != nil {
 		// The result is already delivered: a ledger failure costs the next round its history,
@@ -535,21 +558,6 @@ func deliver(stdout io.Writer, r review.Result, f format) error {
 		}
 	}
 	return nil
-}
-
-// startOpener opens url in the background. The returned stop cancels the open command if it is
-// still running and waits for it, so no open process outlives the session.
-func startOpener(ctx context.Context, msg *slog.Logger, url string) (stop func()) {
-	ctx, cancel := context.WithCancel(ctx)
-	done := make(chan struct{})
-	go func() {
-		defer close(done)
-		openBrowser(ctx, msg, url)
-	}()
-	return func() {
-		cancel()
-		<-done
-	}
 }
 
 // openBrowser asks macOS to open url. Failure is reported and the session keeps serving.

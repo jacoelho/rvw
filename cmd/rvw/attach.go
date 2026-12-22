@@ -59,13 +59,11 @@ func findRunning(ctx context.Context, msg *slog.Logger) ([]review.Running, error
 
 // show runs the terminal UI on the controlling terminal, so that it works with stdin and stdout redirected.
 func show(ctx context.Context, running []review.Running) (err error) {
-	file, err := os.OpenFile("/dev/tty", os.O_RDWR, 0)
+	file, err := openTTY()
 	if err != nil {
 		return fmt.Errorf("open the terminal: %w", err)
 	}
 	defer func() { err = errors.Join(err, file.Close()) }()
-	terminal := tui.Terminal{File: file, Environ: os.Environ()}
-
 	choice := 0
 	if len(running) > 1 {
 		choices := make([]tui.Choice, len(running))
@@ -73,19 +71,26 @@ func show(ctx context.Context, running []review.Running) (err error) {
 			choices[i] = tui.Choice{Source: r.Source, Started: r.Started}
 		}
 		var chosen bool
-		if choice, chosen, err = tui.Choose(ctx, terminal, choices); err != nil || !chosen {
+		if choice, chosen, err = tui.Choose(ctx, terminalOf(file), choices); err != nil || !chosen {
 			return err
 		}
 	}
 	if running[choice].Build != buildVersion() {
 		return errors.New("this review was started by another version of rvw; finish it in the browser, or start it again with this version")
 	}
-	client, err := reviewclient.New(running[choice].URL)
-	if err != nil {
-		return err
-	}
-	_, err = tui.Run(ctx, tui.Config{Client: client, Copy: copyText, Terminal: terminal})
+	_, err = runTUI(ctx, file, running[choice].URL)
 	return err
+}
+
+func terminalOf(file *os.File) tui.Terminal { return tui.Terminal{File: file, Environ: os.Environ()} }
+
+// runTUI shows the review at url on file until the terminal UI closes.
+func runTUI(ctx context.Context, file *os.File, url string) (tui.Outcome, error) {
+	client, err := reviewclient.New(url)
+	if err != nil {
+		return tui.Quit, err
+	}
+	return tui.Run(ctx, tui.Config{Client: client, Copy: copyText, Terminal: terminalOf(file)})
 }
 
 // copyText puts text on the clipboard.

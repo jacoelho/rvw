@@ -25,12 +25,13 @@ named like an option in full (refs/heads/--json).
 
 Options:
   --json             print the review result as JSON instead of Markdown
+  --web              open the review in the browser, also from a terminal
   --seed <file|->    add agent comments from a JSON seed document (- reads stdin;
                      name a file starting with - as ./-x)
   -h, --help         show this help
 
-rvw serves a review page on 127.0.0.1, opens it in the default browser, and blocks
-until the human finishes (exit 0, result on stdout), cancels (exit 3), closes the
+rvw serves the review on 127.0.0.1. Started by a person in a terminal, it shows the review
+there; otherwise it opens a page in the default browser. It blocks until the human finishes (exit 0, result on stdout), cancels (exit 3), closes the
 review everywhere (exit 4, saved draft kept) or rvw is interrupted (exit 130 or 143, draft
 kept). Errors exit 1; usage errors exit 2. rvw validate exits 0 when the seed is valid and 1
 when it is not, naming each rejected comment, step, diagram element and interface change on stderr.
@@ -60,6 +61,7 @@ const (
 	optUncommitted = "--uncommitted"
 	optJSON        = "--json"
 	optSeed        = "--seed"
+	optWeb         = "--web"
 	optSeedJoined  = optSeed + "="
 	optHelp        = "--help"
 	optHelpShort   = "-h"
@@ -71,6 +73,7 @@ type command struct {
 	request  request
 	mode     mode
 	format   format
+	web      bool // open the browser wherever rvw was started
 }
 
 // requestKind says how much of the source the command line settles.
@@ -103,7 +106,7 @@ const (
 // argument after "branch" is the base ref unless it is one of these.
 func isOption(tok string) bool {
 	switch tok {
-	case optUncommitted, optJSON, optSeed, optHelpShort, optHelp:
+	case optUncommitted, optJSON, optSeed, optWeb, optHelpShort, optHelp:
 		return true
 	}
 	return strings.HasPrefix(tok, optSeedJoined)
@@ -140,6 +143,8 @@ func parseArgs(args []string) (command, error) {
 			help = true
 		case a == optJSON:
 			cmd.format = formatJSON
+		case a == optWeb:
+			cmd.web = true
 		case a == optUncommitted:
 			head = source.HeadUncommitted
 		case a == optSeed || strings.HasPrefix(a, optSeedJoined):
@@ -180,6 +185,9 @@ func parseArgs(args []string) (command, error) {
 	}
 	if cmd.mode == modeValidate && cmd.format == formatJSON {
 		return command{}, errors.New("--json does not apply to rvw validate")
+	}
+	if cmd.mode == modeValidate && cmd.web {
+		return command{}, errors.New("--web does not apply to rvw validate")
 	}
 	req, err := parseSource(kind, baseRef, base, head)
 	if err != nil {
