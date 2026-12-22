@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -78,16 +79,18 @@ func (w *World) environment() []string {
 	return append(env, w.Env...)
 }
 
-// Git runs git in the repository.
-func (w *World) Git(args ...string) {
+// Git runs git in the repository and returns its output without the line end.
+func (w *World) Git(args ...string) string {
 	w.t.Helper()
 	ctx, cancel := context.WithTimeout(w.t.Context(), waitLimit)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, "git", append([]string{"-C", w.Repo}, args...)...) //nolint:gosec // The tests name the arguments.
 	cmd.Env = w.environment()
-	if out, err := cmd.CombinedOutput(); err != nil {
+	out, err := cmd.CombinedOutput()
+	if err != nil {
 		w.t.Fatalf("git %v: %v: %s", args, err, out)
 	}
+	return strings.TrimRight(string(out), "\n")
 }
 
 // Write writes a file of the repository, creating its directories.

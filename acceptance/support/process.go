@@ -12,6 +12,7 @@ import (
 	"regexp"
 	"strings"
 	"sync"
+	"syscall"
 	"testing"
 	"time"
 )
@@ -24,6 +25,7 @@ type Process struct {
 	t      *testing.T
 	cmd    *exec.Cmd
 	client *http.Client
+	stdout *output
 	stderr *output
 	done   chan struct{}
 	// Address is the host and port rvw listens on.
@@ -35,15 +37,23 @@ type Process struct {
 var reviewAt = regexp.MustCompile(`msg="review at" url="http://(127\.0\.0\.1:\d+)/#token=([^"\s]+)"`)
 
 // Start runs binary in the world's repository and waits until it names the review's address on
-// stderr. A process still running when the test ends is interrupted, then killed.
+// stderr. It runs as an agent runs it: in a session of its own, without a terminal. A process still
+// running when the test ends is interrupted, then killed.
 func (w *World) Start(binary string, args ...string) *Process {
 	w.t.Helper()
+	return w.StartIn(w.Repo, binary, args...)
+}
+
+// StartIn is Start in another directory, such as a linked worktree.
+func (w *World) StartIn(dir, binary string, args ...string) *Process {
+	w.t.Helper()
 	p := &Process{
-		t: w.t, stderr: &output{}, done: make(chan struct{}),
+		t: w.t, stdout: &output{}, stderr: &output{}, done: make(chan struct{}),
 		client: &http.Client{Timeout: waitLimit, Transport: &http.Transport{}},
 	}
 	p.cmd = exec.CommandContext(w.t.Context(), binary, args...) //nolint:gosec // The tests build the binary and name the arguments.
-	p.cmd.Dir, p.cmd.Env, p.cmd.Stderr = w.Repo, w.environment(), p.stderr
+	p.cmd.Dir, p.cmd.Env, p.cmd.Stdout, p.cmd.Stderr = dir, w.environment(), p.stdout, p.stderr
+	p.cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
 	p.cmd.Cancel = func() error { return p.cmd.Process.Signal(os.Interrupt) }
 	p.cmd.WaitDelay = waitLimit
 	if err := p.cmd.Start(); err != nil {
@@ -94,6 +104,23 @@ func (p *Process) WaitExit() int {
 	}
 	return p.cmd.ProcessState.ExitCode()
 }
+
+// Running reports whether the process has not ended.
+func (p *Process) Running() bool {
+	select {
+	case <-p.done:
+		return false
+	default:
+		return true
+	}
+}
+
+// Stdout returns what the process has written to its standard output.
+func (p *Process) Stdout() string { return p.stdout.String() }
+
+// Stderr returns what the process has written to its standard error, followed by how it ended when that
+// was a failure.
+func (p *Process) Stderr() string { return p.stderr.String() }
 
 // Request is one HTTP request to a running rvw.
 type Request struct {

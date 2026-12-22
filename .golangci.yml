@@ -104,7 +104,11 @@ linters:
             - $all
           allow:
             - $gostd
+            - charm.land/cvt$
             - github.com/alecthomas/chroma/v2
+            - github.com/charmbracelet/ultraviolet$
+            - github.com/charmbracelet/x/ansi$
+            - github.com/creack/pty$
             - github.com/jacoelho/rvw
             - golang.org/x/mod/modfile$
             - golang.org/x/mod/module$
