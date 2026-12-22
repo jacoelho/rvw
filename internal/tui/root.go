@@ -29,6 +29,9 @@ const (
 	dialogKeys
 	dialogDrop
 	dialogDelete
+	dialogDeleteAll
+	dialogDiscard
+	dialogEnded // the review is over, and the human has yet to read how
 )
 
 // none is the file index of no file.
@@ -75,6 +78,12 @@ type root struct { //nolint:govet // fieldalignment: grouped by what the fields 
 	keysTop  int
 	focus    panel
 	dialog   dialog
+
+	finish      *finishing          // nil when the Finish screen is closed
+	deletingAll []reviewapi.Comment // what dialogDeleteAll asks about
+	lastWords   lastWords           // what dialogEnded shows
+	// copyText puts a text on the clipboard.
+	copyText func(ctx context.Context, text string) error
 }
 
 func newRoot(reads context.Context, client *reviewclient.Client) *root {
@@ -112,6 +121,14 @@ func (m *root) update(msg tea.Msg) tea.Cmd {
 		return m.commentSaved(msg)
 	case commentDeleted:
 		return m.commentDeleted(msg)
+	case finishDone:
+		return m.finishDone(msg)
+	case allDeleted:
+		return m.allDeleted(msg)
+	case discarded:
+		return m.discarded(msg)
+	case lastCopied:
+		m.lastCopied(msg)
 	case holdEnded:
 		return m.end(msg.err)
 	case reviewLoaded:
@@ -141,23 +158,44 @@ func (m *root) update(msg tea.Msg) tea.Cmd {
 func (m *root) press(msg tea.KeyPressMsg) tea.Cmd {
 	m.flash = ""
 	a := resolve(m.mode(), msg.String())
+	switch {
+	case msg.IsRepeat && msg.String() == keyCtrlS:
+		return nil
+	case m.finish != nil && m.dialog == dialogNone && m.editor == nil:
+		if m.finish.busy && a != actAskQuit {
+			return nil
+		}
+		m.finish.note = ""
+	}
 	if a == actNone {
 		m.write(msg)
 	}
 	return m.act(a)
 }
 
-// write edits the text of the editor, when it has the keys.
+// write edits the text of the editor or of the summary, when that has the keys.
 func (m *root) write(msg tea.Msg) {
-	if m.mode() == modeEditor && !m.editor.saving {
-		m.editor.text.Update(msg)
+	switch m.mode() {
+	case modeEditor:
+		if !m.editor.saving {
+			m.editor.text.Update(msg)
+		}
+	case modeFinishSummary:
+		if !m.finish.busy {
+			m.finish.summary.Update(msg)
+		}
+	default:
 	}
 }
 
-// end stops the program because the review is gone.
+// end stops the program because the review is gone, unless the human has yet to learn whether the agent
+// got it.
 func (m *root) end(err error) tea.Cmd {
 	if m.failure == nil {
 		m.failure = err
+	}
+	if m.finish != nil && m.finish.sending || m.dialog == dialogEnded {
+		return nil
 	}
 	return tea.Quit
 }
@@ -192,6 +230,7 @@ func (m *root) showReview(msg reviewLoaded) tea.Cmd {
 	m.facts = filetree.Facts{Files: msg.session.Files, Counts: make(map[int]reviewapi.FileCount)}
 	m.setViewed(msg.session.Viewed)
 	m.setComments(msg.session.Comments)
+	m.setSummary(msg.session.Summary)
 	m.tree.SetRows(msg.arrangement.Rows)
 	for i, f := range msg.session.Files {
 		if was != "" && shownPath(f) == was {
@@ -295,6 +334,15 @@ func (m *root) mode() mode {
 		return modeDropQuestion
 	case dialogDelete:
 		return modeDeleteQuestion
+	case dialogDeleteAll:
+		return modeDeleteAllQuestion
+	case dialogDiscard:
+		return modeDiscardQuestion
+	case dialogEnded:
+		if m.lastWords.review != "" {
+			return modeNotDelivered
+		}
+		return modeLastWords
 	case dialogNone:
 	}
 	return m.panelMode()
@@ -303,6 +351,9 @@ func (m *root) mode() mode {
 func (m *root) panelMode() mode {
 	if m.editor != nil {
 		return modeEditor
+	}
+	if m.finish != nil {
+		return m.finishMode()
 	}
 	if m.focus == panelDiff {
 		return m.diffMode()
@@ -392,6 +443,8 @@ func (m *root) act(a action) tea.Cmd {
 	case actDropText:
 		m.dialog = dialogNone
 		m.closeEditor()
+	default:
+		return m.actInFinish(a)
 	}
 	return nil
 }
@@ -416,6 +469,8 @@ func (m *root) move(n int) tea.Cmd {
 	switch {
 	case m.dialog == dialogKeys:
 		m.keysTop += n
+	case m.finish != nil:
+		m.finish.view.Move(n)
 	case m.focus == panelDiff && m.diff.Selecting():
 		m.diff.Extend(n)
 	case m.focus == panelDiff:
@@ -436,7 +491,10 @@ type region interface {
 
 func (m *root) jump(a action) tea.Cmd {
 	var r region = &m.tree
-	if m.focus == panelDiff {
+	switch {
+	case m.finish != nil:
+		r = &m.finish.view
+	case m.focus == panelDiff:
 		r = &m.diff
 	}
 	switch a {

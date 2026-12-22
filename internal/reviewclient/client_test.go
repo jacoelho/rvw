@@ -118,6 +118,51 @@ func TestCommentRequests(t *testing.T) {
 	}
 }
 
+func TestFinishRequests(t *testing.T) {
+	t.Parallel()
+	var got []string
+	c := newClient(t, func(w http.ResponseWriter, r *http.Request) {
+		body, err := io.ReadAll(r.Body)
+		if err != nil {
+			t.Error(err)
+		}
+		got = append(got, strings.Join([]string{r.Method, r.URL.Path, r.Header.Get(reviewapi.GenerationHeader), string(body)}, " "))
+		switch r.URL.Path {
+		case "/api/result.md":
+			write(t, w, "# Review\r\n\xff")
+		case "/api/finish":
+			write(t, w, `{"delivered":false,"markdown":"# Review","error":"broken pipe"}`)
+		default:
+			w.WriteHeader(http.StatusNoContent)
+		}
+	})
+	g := c.At(7)
+	if err := g.SetSummary(t.Context(), "ok"); err != nil {
+		t.Error(err)
+	}
+	if err := g.DeleteComments(t.Context(), []reviewapi.CommentVersion{{ID: "a", Version: 4}}); err != nil {
+		t.Error(err)
+	}
+	if text, err := g.Result(t.Context()); err != nil || text != "# Review\r\n\xff" {
+		t.Errorf("Result = %q, %v; want the bytes of the reply", text, err)
+	}
+	want := reviewapi.Delivery{Markdown: "# Review", Error: "broken pipe"}
+	if d, err := g.Finish(t.Context()); err != nil || d != want {
+		t.Errorf("Finish = %+v, %v; want %+v", d, err, want)
+	}
+	if err := c.Cancel(t.Context()); err != nil {
+		t.Error(err)
+	}
+	requests := []string{
+		`PUT /api/summary 7 {"summary":"ok"}`,
+		`POST /api/comments/delete 7 {"comments":[{"id":"a","version":4}]}`,
+		"GET /api/result.md 7 ", "POST /api/finish 7 ", "POST /api/cancel  ",
+	}
+	if !slices.Equal(got, requests) {
+		t.Errorf("requests %q, want %q", got, requests)
+	}
+}
+
 func TestReplyErrors(t *testing.T) {
 	t.Parallel()
 	for name, c := range map[string]struct {

@@ -35,7 +35,7 @@ Tickets 01 to 03 change the server and the web UI only, so the TUI starts on one
 - [x] [Handle several reviews, lost terminals and other versions](05-several-clients.md)
 - [x] [Fit the screen to the terminal](06-layout-and-colour.md)
 - [x] [Write and edit comments](07-comments.md)
-- [ ] [Finish the review from the TUI](08-finish.md)
+- [x] [Finish the review from the TUI](08-finish.md)
 - [ ] [Run the TUI when a human starts rvw in a terminal](09-human-terminal.md)
 - [ ] [Open the TUI in a pane beside the agent](10-pane.md)
 - [ ] [Show diagrams](11-diagrams.md)
@@ -124,3 +124,11 @@ Tickets 01 to 03 change the server and the web UI only, so the TUI starts on one
 - TUR-49 Tested: internal/tui/composer/composer_test.go TestTextThatWouldChangeIsRefused
 - TUR-50 Tested: internal/tui/comments_internal_test.go TestCommentKeysReachOtherFiles
 - TUR-51 Tested: internal/tui/writer_internal_test.go TestFinishRunsEachPendingWriteOnce
+- TUL-30 Tested: internal/tui/finishing_internal_test.go TestEndOfTheReviewWaitsForTheDelivery
+- TUL-31 Tested: internal/tui/finishing_internal_test.go TestEndOfTheReviewWaitsForTheDelivery
+- TUR-52 Tested: internal/tui/finishing_internal_test.go TestSummaryIsSavedWhenFinishCloses
+- TUR-53 Tested: internal/tui/finishing_internal_test.go TestCopyAndSend
+- TUR-54 Tested: internal/tui/finishing_internal_test.go TestCopyAndSend
+- TUR-55 Tested: internal/tui/finishing_internal_test.go TestDeleteAllShown
+- TUR-56 Tested: internal/tui/finishing_internal_test.go TestDeleteAllShown
+- TUR-57 Tested: internal/tui/finishing_internal_test.go TestHeldCtrlSOpensFinishOnly

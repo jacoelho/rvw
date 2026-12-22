@@ -73,7 +73,10 @@ func (m *Model) Notify(notice string) { m.notice = notice }
 // Text returns the text.
 func (m *Model) Text() string { return m.area.Value() }
 
-// Changed reports whether the text differs from the one that New got.
+// Saved takes the text as the one that Changed compares with.
+func (m *Model) Saved() { m.start = m.Text() }
+
+// Changed reports whether the text differs from the one that New got or that was saved last.
 func (m *Model) Changed() bool { return m.Text() != m.start }
 
 // Resize fits the box into width cells and at most height rows.
@@ -100,18 +103,22 @@ func (m *Model) Cursor() (x, y int) {
 	return at.X + 2, at.Y + 1
 }
 
-// View draws the box in the size of the last Resize.
-func (m *Model) View(t theme.Theme) string {
-	line := func(edge, text string) string {
-		return t.Focus.Render(t.Meter.Fit(edge, min(2, m.width))) + t.Text.Render(t.Meter.Fit(text, m.width-2))
+// View draws the box in the size of the last Resize. The cursor says whether the box has the focus.
+func (m *Model) View(t theme.Theme, cursor theme.Cursor) string {
+	edge := t.Quiet
+	if cursor == theme.CursorActive {
+		edge = t.Focus
+	}
+	line := func(text string) string {
+		return edge.Render(t.Meter.Fit("│ ", min(2, m.width))) + t.Text.Render(t.Meter.Fit(text, m.width-2))
 	}
 	title := "╭ " + m.title + " "
-	out := []string{t.Focus.Render(t.Meter.Fit(title+strings.Repeat("─", max(0, m.width-t.Meter.Width(title))), m.width))}
+	out := []string{edge.Render(t.Meter.Fit(title+strings.Repeat("─", max(0, m.width-t.Meter.Width(title))), m.width))}
 	for text := range strings.SplitSeq(m.area.View(), "\n") {
-		out = append(out, line("│ ", ansi.Strip(text)))
+		out = append(out, line(ansi.Strip(text)))
 	}
 	for _, text := range m.shown {
-		out = append(out, line("│ ", text))
+		out = append(out, line(text))
 	}
-	return strings.Join(append(out, t.Focus.Render("╰"+strings.Repeat("─", max(0, m.width-1)))), "\n")
+	return strings.Join(append(out, edge.Render("╰"+strings.Repeat("─", max(0, m.width-1)))), "\n")
 }

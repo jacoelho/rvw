@@ -14,7 +14,7 @@ import (
 func onFile(id string, file int, version int64, body string) reviewapi.Comment {
 	return reviewapi.Comment{
 		ID: id, File: &file, Author: reviewapi.Agent, Body: body, Version: version,
-		Target: reviewapi.Target{Kind: reviewapi.TargetLine, Side: reviewapi.New, Line: 1},
+		Target: reviewapi.Target{Kind: reviewapi.TargetLine, Path: string(rune('a'+file)) + ".go", Side: reviewapi.New, Line: 1},
 	}
 }
 

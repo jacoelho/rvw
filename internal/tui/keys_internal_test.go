@@ -6,7 +6,8 @@ import (
 )
 
 var allModes = []mode{modeList, modeListGroup, modeDiff, modeOldSide, modeNewSide, modeCard, modeOldCard, modeSelecting,
-	modeEditor, modeQuitQuestion, modeDropQuestion, modeDeleteQuestion, modeKeysWindow, modeChooser}
+	modeEditor, modeFinishSummary, modeFinishComments, modeFinishButtons, modeDeleteAllQuestion, modeDiscardQuestion,
+	modeNotDelivered, modeLastWords, modeQuitQuestion, modeDropQuestion, modeDeleteQuestion, modeKeysWindow, modeChooser}
 
 func TestEachKeyHasOneMeaningInAMode(t *testing.T) {
 	t.Parallel()

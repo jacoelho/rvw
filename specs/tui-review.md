@@ -257,3 +257,33 @@ Case: comments in the first and the third file, and the cursor is on the one in 
 
 Assumed: The TUI waits up to 2 seconds for the save before it exits.
 Case: the human presses Ctrl+S, then at once Ctrl+C and `y`.
+
+## TUR-52 When the summary is saved
+
+Assumed: The summary is saved when Finish closes, copies or sends, and Finish stays open when that fails.
+Case: the human types a summary and presses Esc.
+
+## TUR-53 Review that changed between copying and sending
+
+Assumed: Copy and send puts the review that was sent on the clipboard.
+Case: the browser saves a comment between the copy and the send.
+
+## TUR-54 Copy that fails
+
+Assumed: Copy and send does not send, and Finish shows the reason.
+Case: `pbcopy` exits 1.
+
+## TUR-55 Delete all with a filter
+
+Assumed: Only the comments that the filter shows are deleted, after a question that gives their number.
+Case: the human shows only the agent's comments and presses `X`.
+
+## TUR-56 Delete all over another client's change
+
+Assumed: Nothing is deleted, and Finish shows the current comments and asks to try again.
+Case: the browser edited one of the comments a second earlier.
+
+## TUR-57 Holding Ctrl+S
+
+Assumed: Where the terminal reports key repeats, a repeated Ctrl+S does nothing.
+Case: the human holds Ctrl+S in the diff.

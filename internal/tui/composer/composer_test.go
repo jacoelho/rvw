@@ -24,7 +24,7 @@ func open(t *testing.T, text string) *composer.Model {
 
 func view(m *composer.Model, height int) string {
 	m.Resize(cells.Meter{}, 20, height)
-	return ansi.Strip(m.View(theme.New(cells.Meter{}, theme.Dark)))
+	return ansi.Strip(m.View(theme.New(cells.Meter{}, theme.Dark), theme.CursorActive))
 }
 
 func TestOpeningChangesOnlyTabs(t *testing.T) {

@@ -18,7 +18,9 @@ import (
 
 // Config is what Run needs.
 type Config struct {
-	Client   *reviewclient.Client
+	Client *reviewclient.Client
+	// Copy puts a text on the clipboard.
+	Copy     func(ctx context.Context, text string) error
 	Terminal Terminal
 }
 
@@ -49,6 +51,7 @@ func Run(ctx context.Context, c Config) (Outcome, error) {
 	reads, cancel := context.WithCancel(ctx)
 	defer cancel()
 	m := newRoot(reads, c.Client)
+	m.copyText = c.Copy
 	err := runProgram(ctx, c.Terminal, m)
 	m.writes.finish(saveLimit, cancel)
 	if err != nil {

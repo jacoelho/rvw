@@ -147,3 +147,13 @@ Case: `cat seed.json | rvw last --seed - > review.md` at a shell prompt.
 
 Assumed: `rvw attach` lists the reviews from the oldest start to the newest.
 Case: `rvw last` started at 9:00 and `rvw uncommitted` at 10:00 in one worktree.
+
+## TUL-30 After a review that the agent did not get
+
+Assumed: The TUI stays open until the human closes it, offers to copy the review, and exits 0.
+Case: the agent closed the stdout pipe before the human sent the review.
+
+## TUL-31 Send without a reply
+
+Assumed: The TUI says that it is not known whether the agent got the review, and stays open until the human closes it.
+Case: rvw is killed after the human pressed Ctrl+S in Finish.

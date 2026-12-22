@@ -7,6 +7,7 @@ import (
 
 const (
 	keyCtrlC   = "ctrl+c"
+	keyCtrlS   = "ctrl+s"
 	keyEnter   = "enter"
 	keyEsc     = "esc"
 	keyTab     = "tab"
@@ -16,6 +17,9 @@ const (
 	helpMove   = "move"
 	helpQuit   = "quit"
 	helpClose  = "close"
+	helpLine   = "new line"
+	hintKeep   = "keep"
+	hintDelete = "delete"
 )
 
 // action is what a key does. The table below is the one place that ties keys to actions, so the bottom
@@ -55,6 +59,17 @@ const (
 	actSave
 	actLeaveEditor
 	actDropText
+	actFinish
+	actCloseFinish
+	actSend
+	actNextControl
+	actPressButton
+	actAgentOnly
+	actCommentReview
+	actAskDeleteAll
+	actDeleteAll
+	actDiscard
+	actCopyLast
 )
 
 type binding struct {
@@ -83,6 +98,13 @@ const (
 	modeOldCard
 	modeSelecting
 	modeEditor
+	modeFinishSummary
+	modeFinishComments
+	modeFinishButtons
+	modeDeleteAllQuestion
+	modeDiscardQuestion
+	modeNotDelivered
+	modeLastWords
 	modeQuitQuestion
 	modeDropQuestion
 	modeDeleteQuestion
@@ -102,7 +124,7 @@ var (
 	comment      = entry{name: "c", help: "comment on the line", hint: "comment", bindings: []binding{{"c", actComment}}}
 	commentToo   = entry{name: "c", help: "comment on the same lines", hint: "new comment", bindings: []binding{{"c", actComment}}}
 	editCard     = entry{name: keyEnter, help: "edit the comment", hint: "edit", bindings: []binding{{keyEnter, actEditComment}}}
-	deleteCard   = entry{name: "x", help: "delete the comment", hint: "delete", bindings: []binding{{"x", actAskDelete}}}
+	deleteCard   = entry{name: "x", help: "delete the comment", hint: hintDelete, bindings: []binding{{"x", actAskDelete}}}
 	selectLines  = entry{name: "V", help: "select lines to comment on", bindings: []binding{{"V", actSelect}}}
 	commentFile  = entry{name: "C", help: "comment on the file", bindings: []binding{{"C", actCommentFile}}}
 	split        = entry{name: "s", help: "show side by side", hint: "split", bindings: []binding{{"s", actSplit}}}
@@ -114,6 +136,10 @@ var (
 	quit         = entry{name: "q", help: helpQuit, hint: helpQuit, bindings: []binding{{"q", actAskQuit}, {keyCtrlC, actAskQuit}}}
 	keysEntry    = entry{name: "?", help: "keys", hint: "keys", bindings: []binding{{"?", actKeys}}}
 	quitAlso     = entry{name: keyCtrlC, help: helpQuit, bindings: []binding{{keyCtrlC, actAskQuit}}}
+	finishKey    = entry{name: keyCtrlS, help: "finish the review", hint: "finish", bindings: []binding{{keyCtrlS, actFinish}}}
+	sendKey      = entry{name: keyCtrlS, help: "send the review to the agent", hint: "send", bindings: []binding{{keyCtrlS, actSend}}}
+	backToReview = entry{name: keyEsc, help: "back to the review", hint: "back to review", bindings: []binding{{keyEsc, actCloseFinish}}}
+	stopKey      = entry{name: "q", help: helpClose, hint: helpClose, bindings: []binding{{"q", actQuit}, {keyEsc, actQuit}, {keyEnter, actQuit}, {keyCtrlC, actQuit}}}
 	// ofDiff are the keys of the diff that also work while the list has the focus.
 	ofDiff = unhinted([]entry{hunks, comments, switchLayout})
 	// onLine are the keys of the diff away from a comment, after those that differ by side.
@@ -122,17 +148,17 @@ var (
 	entries = map[mode][]entry{
 		modeList: join([]entry{
 			{name: keyEnter, help: "go to the diff", hint: "go to diff", bindings: []binding{{keyEnter, actGoToDiff}}},
-			nextPanel, files, quit,
+			finishKey, nextPanel, files, quit,
 		}, moving, ofDiff),
 		modeListGroup: join([]entry{
 			{name: keyEnter, help: "fold or unfold the group", hint: "fold", bindings: []binding{{keyEnter, actFold}}},
-			nextPanel, files, quit,
+			finishKey, nextPanel, files, quit,
 		}, moving, ofDiff),
-		modeDiff:    join([]entry{comment, toList}, onLine, []entry{split, quit, selectLines, commentFile}, moving),
-		modeNewSide: join([]entry{comment, toList}, onLine, []entry{unified, quit, selectLines, commentFile}, moving),
-		modeOldSide: join([]entry{comment, toNewSide}, onLine, []entry{unified, quit, selectLines, commentFile}, moving),
-		modeCard:    join([]entry{editCard, deleteCard, toList, comments, commentToo, files, hunks, switchLayout, quit, commentFile}, moving),
-		modeOldCard: join([]entry{editCard, deleteCard, toNewSide, comments, commentToo, files, hunks, switchLayout, quit, commentFile}, moving),
+		modeDiff:    join([]entry{comment, toList, finishKey}, onLine, []entry{split, quit, selectLines, commentFile}, moving),
+		modeNewSide: join([]entry{comment, toList, finishKey}, onLine, []entry{unified, quit, selectLines, commentFile}, moving),
+		modeOldSide: join([]entry{comment, toNewSide, finishKey}, onLine, []entry{unified, quit, selectLines, commentFile}, moving),
+		modeCard:    join([]entry{editCard, deleteCard, toList, finishKey, comments, commentToo, files, hunks, switchLayout, quit, commentFile}, moving),
+		modeOldCard: join([]entry{editCard, deleteCard, toNewSide, finishKey, comments, commentToo, files, hunks, switchLayout, quit, commentFile}, moving),
 		modeSelecting: {
 			{name: "c", help: "comment on the lines", hint: "comment", bindings: []binding{{"c", actComment}}},
 			{name: keysUpDown, help: "extend the selection", hint: "extend", bindings: []binding{{keyUp, actUp}, {keyDown, actDown}}},
@@ -140,18 +166,51 @@ var (
 			quit,
 		},
 		modeEditor: {
-			{name: "ctrl+s", help: "save the comment", hint: "save", bindings: []binding{{"ctrl+s", actSave}}},
-			{name: keyEnter, help: "new line", hint: "new line"},
+			{name: keyCtrlS, help: "save the comment", hint: "save", bindings: []binding{{keyCtrlS, actSave}}},
+			{name: keyEnter, help: helpLine, hint: helpLine},
 			{name: keyEsc, help: "close the editor", hint: helpClose, bindings: []binding{{keyEsc, actLeaveEditor}}},
 			quitAlso,
 		},
+		modeFinishSummary: {
+			sendKey,
+			{name: keyTab, help: "go to the comments", hint: "comments", bindings: []binding{{keyTab, actNextControl}}},
+			{name: keyEnter, help: helpLine, hint: helpLine},
+			backToReview, quitAlso,
+		},
+		modeFinishComments: join([]entry{
+			sendKey,
+			{name: keyTab, help: "go to the buttons", hint: "buttons", bindings: []binding{{keyTab, actNextControl}}},
+			editCard, deleteCard,
+			{name: "X", help: "delete all comments shown", hint: "delete all", bindings: []binding{{"X", actAskDeleteAll}}},
+			{name: "a", help: "only the agent's, all comments", hint: "agent only", bindings: []binding{{"a", actAgentOnly}}},
+			{name: "c", help: "comment on the review", hint: "review comment", bindings: []binding{{"c", actCommentReview}}},
+			backToReview,
+		}, moving, []entry{quitAlso}),
+		modeFinishButtons: {
+			{name: keyEnter, help: "use the button", hint: "use", bindings: []binding{{keyEnter, actPressButton}}},
+			{name: keyTab, help: "next button", hint: "next", bindings: []binding{{keyTab, actNextControl}}},
+			sendKey, backToReview, quitAlso,
+		},
+		modeDeleteAllQuestion: {
+			{name: "y", help: "delete the comments", hint: hintDelete, bindings: []binding{{"y", actDeleteAll}}},
+			{name: "n", help: "keep the comments", hint: hintKeep, bindings: []binding{{"n", actClose}, {keyEsc, actClose}}},
+		},
+		modeDiscardQuestion: {
+			{name: "y", help: "discard the review", hint: "discard", bindings: []binding{{"y", actDiscard}}},
+			{name: "n", help: "keep the review", hint: hintKeep, bindings: []binding{{"n", actClose}, {keyEsc, actClose}}},
+		},
+		modeNotDelivered: {
+			{name: "c", help: "copy the review", hint: "copy review", bindings: []binding{{"c", actCopyLast}}},
+			stopKey,
+		},
+		modeLastWords: {stopKey},
 		modeDropQuestion: {
 			{name: "y", help: "drop the text", hint: "drop", bindings: []binding{{"y", actDropText}}},
 			{name: "n", help: "go on writing", hint: "go on writing", bindings: []binding{{"n", actClose}, {keyEsc, actClose}}},
 		},
 		modeDeleteQuestion: {
-			{name: "y", help: "delete the comment", hint: "delete", bindings: []binding{{"y", actDelete}}},
-			{name: "n", help: "keep the comment", hint: "keep", bindings: []binding{{"n", actClose}, {keyEsc, actClose}}},
+			{name: "y", help: "delete the comment", hint: hintDelete, bindings: []binding{{"y", actDelete}}},
+			{name: "n", help: "keep the comment", hint: hintKeep, bindings: []binding{{"n", actClose}, {keyEsc, actClose}}},
 		},
 		modeQuitQuestion: {
 			{name: "y", help: helpQuit, hint: helpQuit, bindings: []binding{{"y", actQuit}}},
@@ -190,9 +249,10 @@ func unhinted(list []entry) []entry {
 // alone reports whether m has only its own keys, without the one for the keys window.
 func (m mode) alone() bool {
 	switch m {
-	case modeEditor, modeQuitQuestion, modeDropQuestion, modeDeleteQuestion, modeKeysWindow, modeChooser:
+	case modeEditor, modeQuitQuestion, modeDropQuestion, modeDeleteQuestion, modeKeysWindow, modeChooser,
+		modeFinishSummary, modeDeleteAllQuestion, modeDiscardQuestion, modeNotDelivered, modeLastWords:
 		return true
-	case modeList, modeListGroup, modeDiff, modeOldSide, modeNewSide, modeCard, modeOldCard, modeSelecting:
+	case modeList, modeListGroup, modeDiff, modeOldSide, modeNewSide, modeCard, modeOldCard, modeSelecting, modeFinishComments, modeFinishButtons:
 	}
 	return false
 }

@@ -35,7 +35,9 @@ func (m *root) resize() {
 	height := max(0, m.height-chrome)
 	m.tree.Resize(height)
 	m.diff.Resize(m.theme.Meter, m.diffWidth(), height)
-	if e := m.editor; e != nil {
+	if m.finish != nil {
+		m.resizeFinish()
+	} else if e := m.editor; e != nil {
 		e.text.Resize(m.theme.Meter, m.diff.BoxWidth(), max(minEditor, height/2))
 		_, y := e.text.Cursor()
 		m.diff.SetInset(&diffview.Inset{Replaces: e.id, At: e.at, Rows: e.text.Rows(), Focus: y})
@@ -53,14 +55,23 @@ func (m *root) diffWidth() int {
 func (m *root) View() tea.View {
 	v := tea.NewView(m.frame())
 	v.AltScreen = true
+	v.KeyboardEnhancements.ReportEventTypes = true
 	v.Cursor = m.textCursor()
 	return v
 }
 
 // textCursor returns where the terminal shows its cursor: in the editor, while that has the keys.
 func (m *root) textCursor() *tea.Cursor {
-	if _, small := tooSmall(m.width, m.height); small || m.mode() != modeEditor {
+	writing := m.mode() == modeEditor || m.mode() == modeFinishSummary
+	if _, small := tooSmall(m.width, m.height); small || !writing {
 		return nil
+	}
+	if m.finish != nil {
+		x, y := m.finishCursor()
+		if y >= m.height-1 || x >= m.width {
+			return nil
+		}
+		return tea.NewCursor(x, y)
 	}
 	left, top := m.diff.InsetAt()
 	x, y := m.editor.text.Cursor()
@@ -88,10 +99,13 @@ func (m *root) frame() string {
 	}
 	lines = append(lines, m.bottom())
 	screen := strings.Join(lines, "\n")
+	if m.finish != nil {
+		screen = m.finishBox(screen)
+	}
 	switch m.dialog {
 	case dialogQuit:
 		text := quitText
-		if m.editor != nil && m.editor.text.Changed() {
+		if m.unsaved() {
 			text += "\n\nThe text you are writing is unsaved. Quitting loses it."
 		}
 		return m.ask(screen, "Quit", text)
@@ -99,6 +113,12 @@ func (m *root) frame() string {
 		return m.ask(screen, "Unsaved text", "Drop the text you wrote?")
 	case dialogDelete:
 		return m.ask(screen, "Delete", "Delete this comment?\n\n"+m.theme.Meter.Fit(m.deleting.Body, min(askWidth, m.width-4)))
+	case dialogDeleteAll:
+		return m.ask(screen, "Delete all", "Delete "+plural(len(m.deletingAll), "comment")+"?")
+	case dialogDiscard:
+		return m.ask(screen, "Discard review", "Discard this review?\n\nIts comments and its summary are deleted, and the agent gets no review.")
+	case dialogEnded:
+		return m.ask(screen, m.endedTitle(), strings.TrimSpace(m.lastWords.text+"\n\n"+m.lastWords.copied))
 	case dialogKeys:
 		all := m.keysLines()
 		return m.overlay(screen, "Keys", all[m.keysTop:min(len(all), m.keysTop+m.dialogHeight())])
@@ -228,7 +248,7 @@ func (m *root) sides() string {
 }
 
 func (m *root) cursor(p panel) theme.Cursor {
-	if p == m.focus {
+	if p == m.focus && m.finish == nil {
 		return theme.CursorActive
 	}
 	return theme.CursorResting
@@ -271,8 +291,8 @@ func (m *root) diffPanel(width int) string {
 		return title + m.message(m.notice, width)
 	}
 	cursor, inset := m.cursor(panelDiff), ""
-	if m.editor != nil {
-		cursor, inset = theme.CursorResting, m.editor.text.View(m.theme)
+	if m.editor != nil && m.finish == nil {
+		cursor, inset = theme.CursorResting, m.editor.text.View(m.theme, theme.CursorActive)
 	}
 	return title + m.diff.View(m.theme, cursor, inset)
 }
@@ -310,12 +330,25 @@ func (m *root) overlay(screen, title string, text []string) string {
 		width = max(width, m.theme.Meter.Width(l))
 	}
 	width = min(width, m.width-4)
+	drawn := make([]string, len(text))
+	for i, l := range text {
+		drawn[i] = m.theme.Meter.Fit(l, width)
+	}
+	return m.box(screen, title, drawn, width)
+}
+
+// box draws a border with a title around lines that are width cells wide, over the screen.
+func (m *root) box(screen, title string, text []string, width int) string {
 	lines := []string{"╭─ " + title + " " + strings.Repeat("─", max(0, width-m.theme.Meter.Width(title)-1)) + "╮"}
 	for _, l := range text {
-		lines = append(lines, "│ "+m.theme.Meter.Fit(l, width)+" │")
+		lines = append(lines, "│ "+l+" │")
 	}
 	lines = append(lines, "╰"+strings.Repeat("─", width+2)+"╯")
-	x := (m.width - width - 4) / 2
-	y := max(0, (m.height-1-len(lines))/2)
+	x, y := m.boxAt(width, len(text))
 	return m.theme.Meter.Overlay(screen, strings.Join(lines, "\n"), x, y)
+}
+
+// boxAt returns the corner of a dialog with that many cells and lines of text.
+func (m *root) boxAt(width, height int) (x, y int) {
+	return (m.width - width - 4) / 2, max(0, (m.height-3-height)/2)
 }

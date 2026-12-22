@@ -40,6 +40,7 @@ type editor struct {
 	id      string
 	at      diffview.Lines
 	version int64 // of the comment that the text replaces, 0 when the server has none
+	review  bool  // the comment is about the whole review
 	saving  bool
 	stale   bool // the comment is not at version; the draft that is loading has the current one
 }
@@ -56,29 +57,52 @@ func (m *root) addComment() {
 		m.flash = noLine
 		return
 	}
-	m.edit(editor{id: "t-" + rand.Text(), at: at}, "New comment", "")
+	m.edit(editor{id: "t-" + rand.Text(), path: shownPath(m.session.Files[m.shown]), at: at}, "New comment", "")
 }
 
 func (m *root) addFileComment() {
 	if m.shown != none {
-		m.edit(editor{id: "t-" + rand.Text()}, "New comment", "")
+		m.edit(editor{id: "t-" + rand.Text(), path: shownPath(m.session.Files[m.shown])}, "New comment", "")
 	}
 }
 
 func (m *root) editComment() {
-	at, _ := m.diff.Lines()
-	if c, ok := m.diff.Comment(); ok {
-		m.edit(editor{id: c.ID, version: c.Version, at: at}, "Edit comment", c.Body)
+	c, ok := m.commentAtCursor()
+	if !ok {
+		return
 	}
+	e := editor{id: c.ID, version: c.Version, path: c.Target.Path, review: c.Target.Kind == reviewapi.TargetReview}
+	if c.Target.Side == reviewapi.Old {
+		e.at.Side = diffview.Old
+	}
+	switch c.Target.Kind {
+	case reviewapi.TargetLine:
+		e.at.Start, e.at.End = c.Target.Line, c.Target.Line
+	case reviewapi.TargetRange:
+		e.at.Start, e.at.End = c.Target.Start, c.Target.End
+	case reviewapi.TargetFile, reviewapi.TargetReview:
+	}
+	m.edit(e, "Edit comment", c.Body)
+}
+
+func (m *root) commentAtCursor() (reviewapi.Comment, bool) {
+	if m.finish != nil {
+		return m.finish.view.Comment()
+	}
+	return m.diff.Comment()
 }
 
 func (m *root) edit(e editor, title, body string) {
-	text, err := composer.New(title+"  "+e.at.String(), body)
+	about := e.at.String()
+	if e.review {
+		about = "the review"
+	}
+	text, err := composer.New(title+"  "+about, body)
 	if err != nil {
 		m.flash = "Edit this comment in the browser: " + err.Error() + "."
 		return
 	}
-	e.text, e.path = text, shownPath(m.session.Files[m.shown])
+	e.text = text
 	m.editor = &e
 }
 
@@ -120,11 +144,15 @@ func (m *root) save() tea.Cmd {
 		return nil
 	}
 	file := slices.IndexFunc(m.session.Files, func(f reviewapi.File) bool { return shownPath(f) == e.path })
-	if file < 0 && e.version == 0 {
+	if file < 0 && e.version == 0 && !e.review {
 		e.text.Notify("Not saved: this file is no longer part of the change.")
 		return nil
 	}
-	g, id, version, at := m.generation, e.id, e.version, placement(file, e.at)
+	at := reviewapi.Placement{Kind: reviewapi.TargetReview}
+	if !e.review {
+		at = placement(file, e.at)
+	}
+	g, id, version := m.generation, e.id, e.version
 	cmd, ok := m.writes.add(func(ctx context.Context) tea.Msg {
 		out := commentSaved{generation: g.ID()}
 		if version == 0 {
@@ -183,14 +211,16 @@ func (m *root) commentSaved(msg commentSaved) tea.Cmd {
 	}
 	edited := e.version != 0
 	m.closeEditor()
-	if edited {
+	if m.finish != nil {
+		m.finish.view.Select(msg.comment.ID)
+	} else if edited {
 		m.diff.GoToComment(msg.comment.ID)
 	}
 	return nil
 }
 
 func (m *root) askDelete() {
-	if c, ok := m.diff.Comment(); ok {
+	if c, ok := m.commentAtCursor(); ok {
 		m.dialog, m.deleting = dialogDelete, c
 	}
 }
@@ -246,6 +276,7 @@ func (m *root) showDraft(msg draftLoaded) tea.Cmd {
 	}
 	m.draft = msg.draft.Draft
 	m.setViewed(msg.draft.Viewed)
+	m.setSummary(msg.draft.Summary)
 	m.setComments(msg.draft.Comments)
 	if !stale {
 		return nil
@@ -264,6 +295,9 @@ func (m *root) showDraft(msg draftLoaded) tea.Cmd {
 // setComments replaces every comment, in the order of the result.
 func (m *root) setComments(list []reviewapi.Comment) {
 	m.session.Comments = list
+	if m.finish != nil {
+		m.finish.view.SetComments(list)
+	}
 	m.facts.Comments = make(map[int]int)
 	for _, c := range list {
 		if c.File != nil {

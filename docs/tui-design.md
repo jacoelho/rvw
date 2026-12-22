@@ -178,7 +178,7 @@ receiving a message. The column "What the user can ask" lists what each componen
 | `diagramview` | selected node, scroll both ways | one diagram | open file |
 | `ifaceview` | selected row, filter | one report page | next page, package filter, scope details, open file at line |
 | `palette` | query, selected result | ranked files, content matches | query changed, open file at line |
-| `finish` | selected control, summary text | comment counts, delivery state | send, copy, copy and send, discard review, edit, delete, delete all, add review comment |
+| `finish` | selected part and button, comment at the cursor, agent-only filter | comments, the drawn summary and editor boxes, a note | next part or button, agent only, the comment or the button that is selected |
 
 ```go
 // SetRows replaces the rows. The selected file and the collapsed groups stay, matched by file and row key.
@@ -197,6 +197,9 @@ Contracts that the signatures do not show:
   is open, the diff scrolls with the text cursor.
 - **One write at a time.** The root sends the changes of the draft, and the reads of it, from one queue of at most 64.
   So a reply never shows an older draft than the reply before it. After the human quits, the queue has 2 s to finish.
+  Copying and sending go through the same queue, so they include every change before them.
+- **The end of a send.** The server stops right after it answers a send. While the root waits for that answer, the end of
+  the connection does not close the program. A review that did not reach the agent is shown until the human closes it.
 - **The root alone changes review state**, and only after the server saved it, as `State` does on the web.
 - **Copies share memory.** A kept copy of a `composer.Model` changes when the current one is edited, because Bubbles'
   text area shares its buffer. Keep `Text()`, never an old model.

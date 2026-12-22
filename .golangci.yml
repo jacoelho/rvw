@@ -212,6 +212,7 @@ linters:
             - github.com/jacoelho/rvw/internal/reviewclient$
             - github.com/jacoelho/rvw/internal/tui/cells$
             - github.com/jacoelho/rvw/internal/tui/composer$
+            - github.com/jacoelho/rvw/internal/tui/finish$
             - github.com/jacoelho/rvw/internal/tui/diffview$
             - github.com/jacoelho/rvw/internal/tui/filetree$
             - github.com/jacoelho/rvw/internal/tui/rows$
@@ -274,6 +275,17 @@ linters:
             - charm.land/bubbletea/v2$
             - github.com/charmbracelet/x/ansi$
             - github.com/jacoelho/rvw/internal/tui/cells$
+            - github.com/jacoelho/rvw/internal/tui/theme$
+
+        tui-finish-production:
+          list-mode: strict
+          files:
+            - "**/internal/tui/finish/*.go"
+            - "!**/*_test.go"
+          allow:
+            - $gostd
+            - github.com/jacoelho/rvw/internal/reviewapi$
+            - github.com/jacoelho/rvw/internal/tui/rows$
             - github.com/jacoelho/rvw/internal/tui/theme$
 
         tui-filetree-production:

@@ -3,12 +3,16 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
 	"log/slog"
 	"os"
+	"os/exec"
 	"runtime/debug"
+	"strings"
+	"time"
 
 	"github.com/jacoelho/rvw/internal/review"
 	"github.com/jacoelho/rvw/internal/reviewclient"
@@ -80,8 +84,22 @@ func show(ctx context.Context, running []review.Running) (err error) {
 	if err != nil {
 		return err
 	}
-	_, err = tui.Run(ctx, tui.Config{Client: client, Terminal: terminal})
+	_, err = tui.Run(ctx, tui.Config{Client: client, Copy: copyText, Terminal: terminal})
 	return err
+}
+
+// copyText puts text on the clipboard.
+func copyText(ctx context.Context, text string) error {
+	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, "pbcopy")
+	// Without a UTF-8 locale pbcopy reads its input as Mac Roman.
+	cmd.Env = append(os.Environ(), "LC_ALL=en_US.UTF-8")
+	cmd.Stdin = strings.NewReader(text)
+	if out, err := cmd.CombinedOutput(); err != nil {
+		return fmt.Errorf("pbcopy: %w: %s", err, bytes.TrimSpace(out))
+	}
+	return nil
 }
 
 // buildVersion names the commit rvw was built from, or its release tag.

@@ -102,6 +102,11 @@ func (c *Client) Status(ctx context.Context, countsFrom int) (reviewapi.Status, 
 	return s, err
 }
 
+// Cancel discards the review and its draft, and ends it.
+func (c *Client) Cancel(ctx context.Context) error {
+	return c.do(ctx, call{method: http.MethodPost, path: "/api/cancel"}, nil)
+}
+
 // holdRetry is the wait before Hold connects again. holdTries is how many connections in a row may be
 // refused before Hold takes the review to be gone.
 const (
@@ -215,6 +220,43 @@ func (g Generation) DeleteComment(ctx context.Context, id string, version int64)
 	return g.client.do(ctx, call{
 		method: http.MethodDelete, path: commentPath(id), generation: g.id, condition: "If-Match", tag: versionTag(version),
 	}, nil)
+}
+
+// DeleteComments removes comments that the caller knows at these versions, all of them or none.
+func (g Generation) DeleteComments(ctx context.Context, comments []reviewapi.CommentVersion) error {
+	return g.client.do(ctx, call{
+		method: http.MethodPost, path: "/api/comments/delete", generation: g.id, body: reviewapi.DeleteComments{Comments: comments},
+	}, nil)
+}
+
+// SetSummary replaces the summary of the review.
+func (g Generation) SetSummary(ctx context.Context, summary string) error {
+	return g.client.do(ctx, call{
+		method: http.MethodPut, path: "/api/summary", generation: g.id, body: reviewapi.SetSummary{Summary: summary},
+	}, nil)
+}
+
+// Result returns the review as Finish would send it now, as Markdown.
+func (g Generation) Result(ctx context.Context) (text string, err error) {
+	const path = "/api/result.md"
+	resp, err := g.client.send(ctx, call{method: http.MethodGet, path: path, generation: g.id})
+	if err != nil {
+		return "", err
+	}
+	defer func() { err = errors.Join(err, resp.Body.Close()) }()
+	data, err := io.ReadAll(http.MaxBytesReader(nil, resp.Body, maxReply))
+	if err != nil {
+		return "", fmt.Errorf("read the reply of %s: %w", path, err)
+	}
+	return string(data), nil
+}
+
+// Finish sends the review to the agent and ends it, also when the agent did not get it, which the reply
+// tells. An error other than ErrSuperseded, ErrEnded and *RefusedError leaves open whether it was sent.
+func (g Generation) Finish(ctx context.Context) (reviewapi.Delivery, error) {
+	var d reviewapi.Delivery
+	err := g.client.do(ctx, call{method: http.MethodPost, path: "/api/finish", generation: g.id}, &d)
+	return d, err
 }
 
 func commentPath(id string) string { return "/api/comments/" + url.PathEscape(id) }
