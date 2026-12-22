@@ -12,6 +12,7 @@ import { LineDrag, type Selection } from "./linedrag";
 import { type Align, VirtualList } from "./scroller";
 import { earlierCard } from "./earlier";
 import { clock, earlierStatus, lineTarget, type State, targetEnd, targetLabel } from "./state";
+import { visibleLine } from "./visible";
 
 export const ROW_HEIGHT = 20;
 const CONTEXT_STEP = 50;
@@ -1376,13 +1377,14 @@ export function gapRanges(d: TextDiff, wants: readonly Selection[]): [number, nu
  */
 function width(l: Line | null): number {
   if (!l) return 0;
+  const text = visibleLine(l.text);
   let extra = 0;
-  for (let k = 0; k < l.text.length; k++) {
-    const c = l.text.charCodeAt(k);
+  for (let k = 0; k < text.length; k++) {
+    const c = text.charCodeAt(k);
     if (c === 9) extra += 3;
     else if (c >= 0x1100 && isWide(c)) extra++;
   }
-  return l.text.length + extra + 2;
+  return text.length + extra + 2;
 }
 
 function isWide(c: number): boolean {

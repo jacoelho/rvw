@@ -1880,3 +1880,52 @@ Proposed for revision 21. The accepted history through Q-68 remains intact.
 - Keep Q-47's search boundary and Q-63's separate agent diagrams. Parsing the requested file
   answers a narrower question about source edits even without a working toolchain. Wider roots,
   cross-file reads, persisted analysis and a new launch mode have no supporting trial yet.
+
+## Q-70 — Hidden characters shown as marks
+
+Accepted by the repository owner on 2026-12-22 for contract revision 22 (REQ-DIFF-014). rvw displayed bidirectional controls and zero-width characters as the browser
+does: reordered or not at all. A reviewer could approve code that reads differently from what the compiler sees.
+
+`web/src/visible.ts` owns which characters are hidden and how a mark is written. `dom.ts` applies it to all text,
+tooltips and accessible names, and `code.ts` to code, after highlighting and word changes are placed on the original
+text. `web/scripts/check-text.mjs` fails lint when a view sets text, a tooltip or a name directly. The mark is plain text,
+so copying from the page copies the mark. A line of the diff that holds a hidden character is also underlined, which
+draws the eye and separates it from a line that contains the literal text `<U+202E>`. Elsewhere the two look the same.
+
+Rejected:
+
+- **Marking on the server.** The quoted code in the result and search positions would no longer match the file.
+- **A styled element for each mark.** Tooltips, accessible names and diagram labels cannot hold elements, and a line of
+  thousands of hidden characters would create thousands of elements.
+- **A warning banner on the file.** It does not say where the character is, and misses paths and comments.
+- **Marking every joiner and variation selector.** Emoji and text in several scripts would fill with marks. One variation
+  selector after a visible character outside ASCII therefore stays unmarked, as does one joiner after that character or
+  its selector, and can still make two such names look equal. One after an ASCII character is marked, which includes the
+  variation selector of a keycap emoji.
+- **Leaving every joiner and variation selector after a character outside ASCII unmarked.** They are outside ASCII
+  themselves, so one accented letter would cover a run of any length, which can carry hidden data.
+- **Marking text fields.** A field holds the text being edited, so a mark in it would be saved.
+
+## Q-71 — A missing ignored file that comes back
+
+Accepted by the repository owner on 2026-12-22 for contract revision 22; amends Q-57. When an ignored file is tracked by the index and missing from the worktree,
+`git add -A` removes its entry from the private index. If the file came back, the check listed nothing, because the
+file is ignored and the private index no longer held it. Resolving again still added it, because the real index
+tracks it. rvw now lists the entries with a missing file just before `git add -A` and keeps them in a second private
+index. The check asks `git diff-files --diff-filter=D` how many of their files are still missing. A submodule's empty directory counts as
+present, as it does for `git add -A`.
+
+`FuzzChangedAgreesWithResolve` found the case. It applies random edits before and after a snapshot and requires that
+when the check finds no change, resolving again gives the same trees. It leaves out the known misses of Q-57.
+
+Known misses: an ignored file that comes back is not noticed when its entry is unmerged and has no version from the
+current branch, when a merge conflict left entries for both a file and a file below the same path and both are missing,
+or when the file was deleted between the listing and `git add -A`.
+
+Rejected:
+
+- **Listing ignored files in the check.** It would walk directories such as `node_modules` every 10 s.
+- **Testing the paths in Go.** Whether a path counts as present, such as one below a symlink, is Git's decision.
+- **Comparing with the real index.** Staging a file would then change the answer.
+- **Comparing a copy of the index from before `git add -A` with the written tree.** It has no gap between two commands,
+  but it copies the whole index a second time for every snapshot and misses every unmerged entry.

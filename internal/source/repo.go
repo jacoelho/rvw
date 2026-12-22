@@ -4,6 +4,7 @@ package source
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -495,7 +496,10 @@ func (r *Repo) uncommittedTree(ctx context.Context) (tree string, _ *privateInde
 	if err = copyFile(realIndex, x.path); err != nil && !errors.Is(err, errNoSource) {
 		return "", nil, fmt.Errorf("copy index: %w", err)
 	}
-	env := x.env()
+	if err = x.keepDropped(ctx, r.run); err != nil {
+		return "", nil, err
+	}
+	env := indexEnv(x.path)
 	if _, err = r.run.output(ctx, 1<<20, env, "-c", "core.splitIndex=false", "add", "-A"); err != nil {
 		return "", nil, err
 	}
@@ -513,18 +517,61 @@ func (r *Repo) uncommittedTree(ctx context.Context) (tree string, _ *privateInde
 // and their stat data, as git add -A left them (REQ-SRC-005).
 type privateIndex struct {
 	dir, path string
-	mu        sync.Mutex // serialises checks and close
-	closed    bool
+	// dropped counts the missing files of a second index, droppedPath, which holds the entries git
+	// add -A removes from path because their files are gone. Without any there is no second index.
+	dropped int
+	mu      sync.Mutex // serialises checks and close
+	closed  bool
 }
 
-func (x *privateIndex) env() []string { return []string{"GIT_INDEX_FILE=" + x.path} }
+func (x *privateIndex) droppedPath() string { return filepath.Join(x.dir, "dropped") }
+
+// indexEnv points git at the index file path.
+func indexEnv(path string) []string { return []string{"GIT_INDEX_FILE=" + path} }
+
+// keepDropped sets x.dropped and writes its index; it must run before git add -A removes the entries from x. A missing
+// file comes back into the uncommitted tree even where it is ignored, because the real index still
+// tracks it, while x no longer does.
+func (x *privateIndex) keepDropped(ctx context.Context, run runner) error {
+	out, err := run.output(ctx, maxRawOutput, indexEnv(x.path),
+		"diff-files", "--raw", "-z", "--no-abbrev", "--no-renames", "--diff-filter=D", "--ignore-submodules=dirty")
+	if err != nil {
+		return err
+	}
+	files, _, err := parseRaw(out)
+	if err != nil {
+		return err
+	}
+	if len(files) == 0 {
+		return nil
+	}
+	var entries strings.Builder
+	for _, f := range files {
+		fmt.Fprintf(&entries, "%s %s 0\t%s\x00", f.OldMode, f.OldBlob, f.OldPath)
+	}
+	if _, err = run.outputStdin(ctx, 4<<10, indexEnv(x.droppedPath()), strings.NewReader(entries.String()),
+		"-c", "core.splitIndex=false", "update-index", "-z", "--index-info"); err != nil {
+		return err
+	}
+	x.dropped, err = x.missingDropped(ctx, run)
+	return err
+}
+
+// missingDropped counts the entries of the second index whose files are missing. A submodule's empty
+// directory is not missing.
+func (x *privateIndex) missingDropped(ctx context.Context, run runner) (int, error) {
+	out, err := run.output(ctx, maxRawOutput, indexEnv(x.droppedPath()),
+		"diff-files", "-z", "--name-only", "--diff-filter=D", "--ignore-submodules=dirty")
+	return bytes.Count(out, []byte{0}), err
+}
 
 // errFound stops a listing at its first byte: a check needs only to know that there is output.
 var errFound = errors.New("found")
 
 // changed reports whether the worktree differs from x: a tracked file's content or mode differs or
-// it is gone, or a file that is not ignored is not in x. Refreshing x's stat data first keeps a
-// file touched but unchanged from counting; refreshing hashes such files without writing objects.
+// it is gone, a file that is not ignored is not in x, or a dropped entry's file is back. Refreshing
+// x's stat data first keeps a file touched but unchanged from counting; refreshing hashes such
+// files without writing objects.
 // Dirty submodule worktrees are ignored, as git add -A records only a submodule's commit.
 func (x *privateIndex) changed(ctx context.Context, run runner) (bool, error) {
 	x.mu.Lock()
@@ -532,7 +579,7 @@ func (x *privateIndex) changed(ctx context.Context, run runner) (bool, error) {
 	if x.closed {
 		return false, ErrClosed
 	}
-	env := x.env()
+	env := indexEnv(x.path)
 	// -q: files that need an update are reported by diff-files, not here.
 	if _, err := run.output(ctx, 1<<20, env, "-c", "core.splitIndex=false", "update-index", "-q", "--refresh"); err != nil {
 		return false, err
@@ -552,7 +599,11 @@ func (x *privateIndex) changed(ctx context.Context, run runner) (bool, error) {
 	if errors.Is(err, errFound) {
 		return true, nil
 	}
-	return false, err
+	if err != nil || x.dropped == 0 {
+		return false, err
+	}
+	missing, err := x.missingDropped(ctx, run)
+	return missing < x.dropped && err == nil, err
 }
 
 // close deletes x's directory; it is idempotent.

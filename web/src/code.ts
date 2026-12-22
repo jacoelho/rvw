@@ -2,13 +2,14 @@
 // <span>s. Code is only ever set as text.
 
 import type { HighlightClass, Range, Span } from "./api";
+import { visible } from "./visible";
 
-export function renderCode(el: HTMLElement, text: string, spans: Span[] | undefined, changed: Range[] | undefined): void {
+export function renderCode(el: HTMLElement, text: string, spans: Span[] | undefined, changed: Range[] = []): void {
+  // One class for the line, not an element for each mark: a line can hold any number of them.
+  // The line feed leaves a final carriage return unmarked, as visibleLine does; one string serves every piece.
+  const line = `${text}\n`;
+  el.classList.toggle("has-hidden", visible(line, 0, text.length) !== text);
   const segs = segments(text, spans);
-  if (!changed?.length) {
-    for (const [cls, t] of segs) el.append(piece(cls, t, false));
-    return;
-  }
   let pos = 0;
   let r = 0;
   for (const [cls, t] of segs) {
@@ -26,7 +27,7 @@ export function renderCode(el: HTMLElement, text: string, spans: Span[] | undefi
           end = Math.min(t.length, range[0] - pos);
         }
       }
-      el.append(piece(cls, t.slice(off, end), inside));
+      el.append(piece(cls, visible(line, pos + off, pos + end), inside));
       off = end;
     }
     pos += t.length;

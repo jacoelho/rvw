@@ -1,6 +1,35 @@
 // Element construction and figure formatting shared by every view.
 
-/** A new element with an optional class and text; text is only ever set as text. */
+import { visible, visibleLine } from "./visible";
+
+/** Sets el's text, with hidden characters marked; text is only ever set as text. */
+export function setText(el: Element, text: string): void {
+  el.textContent = visible(text);
+}
+
+/** A div showing one line of a file. */
+export function codeLine(cls: string, line: string): HTMLDivElement {
+  const el = h("div", cls);
+  el.textContent = visibleLine(line) || " ";
+  return el;
+}
+
+/** Appends text[from, to) to el, with hidden characters marked as they are within the whole text. */
+export function appendText(el: Element, text: string, from?: number, to?: number): void {
+  el.append(visible(text, from, to));
+}
+
+/** Sets el's tooltip, with hidden characters marked. */
+export function setTitle(el: HTMLElement, text: string): void {
+  el.title = visible(text);
+}
+
+/** Sets el's accessible name, with hidden characters marked. */
+export function setLabel(el: Element, text: string): void {
+  el.setAttribute("aria-label", visible(text));
+}
+
+/** A new element with an optional class and text. */
 export function h<K extends keyof HTMLElementTagNameMap>(
   tag: K,
   cls?: string,
@@ -8,7 +37,7 @@ export function h<K extends keyof HTMLElementTagNameMap>(
 ): HTMLElementTagNameMap[K] {
   const el = document.createElement(tag);
   if (cls) el.className = cls;
-  if (text !== undefined) el.textContent = text;
+  if (text !== undefined) setText(el, text);
   return el;
 }
 
@@ -32,9 +61,9 @@ export function agentMark(label?: string): SVGSVGElement {
     svg.setAttribute("aria-hidden", "true");
   } else {
     svg.setAttribute("role", "img");
-    svg.setAttribute("aria-label", label);
+    setLabel(svg, label);
     const title = document.createElementNS(SVG_NS, "title");
-    title.textContent = label;
+    setText(title, label);
     svg.append(title);
   }
   const box = document.createElementNS(SVG_NS, "rect");

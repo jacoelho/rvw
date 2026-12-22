@@ -2,7 +2,7 @@
 // to the server, and the rules a save follows. Where the editor is shown is the caller's.
 
 import { type Comment, type CommentSite, HttpError, NoReply, type Placement, ServerGone } from "./api";
-import { h } from "./dom";
+import { h, setText } from "./dom";
 import { newCommentId, type SaveOutcome, type State } from "./state";
 
 /**
@@ -297,7 +297,7 @@ export class CommentEditor {
   }
 
   private setError(text: string): void {
-    this.error.textContent = text;
+    setText(this.error, text);
     this.errors++;
   }
 }

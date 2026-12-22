@@ -170,19 +170,19 @@ func (r *repo) state(worktree string) repoState {
 	}
 }
 
-func hashFile(t *testing.T, p string) string {
-	t.Helper()
+func hashFile(tb testing.TB, p string) string {
+	tb.Helper()
 	data, err := os.ReadFile(p)
 	if err != nil {
-		t.Fatal(err)
+		tb.Fatal(err)
 	}
 	sum := sha256.Sum256(data)
 	return hex.EncodeToString(sum[:])
 }
 
 // hashTree maps every file under root, except skipped top-level entries, to its mode and hash.
-func hashTree(t *testing.T, root string, skip func(rel string) bool) map[string]string {
-	t.Helper()
+func hashTree(tb testing.TB, root string, skip func(rel string) bool) map[string]string {
+	tb.Helper()
 	out := map[string]string{}
 	err := filepath.WalkDir(root, func(p string, d fs.DirEntry, err error) error {
 		if err != nil {
@@ -207,13 +207,13 @@ func hashTree(t *testing.T, root string, skip func(rel string) bool) map[string]
 		}
 		h := info.Mode().String()
 		if d.Type().IsRegular() {
-			h += " " + hashFile(t, p)
+			h += " " + hashFile(tb, p)
 		}
 		out[rel] = h
 		return nil
 	})
 	if err != nil {
-		t.Fatal(err)
+		tb.Fatal(err)
 	}
 	return out
 }

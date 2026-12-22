@@ -53,8 +53,7 @@ test("a cycle's closing edge is drawn", () => {
   assert.match(svg, />back</);
 });
 
-test("the largest diagram the seed allows fits pele's limits and draws", () => {
-  const label = "😀".repeat(25);
+for (const [kind, label] of [["4-byte characters", "😀".repeat(25)], ["hidden 2-byte characters", "\xad".repeat(50)]]) test(`the largest diagram the seed allows, of ${kind}, fits pele's limits and draws`, () => {
   const nodes = Array.from({ length: 60 }, () => node(label));
   const edges = [];
   for (let from = 0; from < 60 && edges.length < 150; from++) {

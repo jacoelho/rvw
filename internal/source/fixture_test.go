@@ -70,17 +70,17 @@ func run(m *testing.M) int {
 
 // repo is a fixture repository driven by the real git executable.
 type repo struct {
-	t   *testing.T
+	t   testing.TB
 	dir string
 }
 
-func newRepo(t *testing.T) *repo {
-	t.Helper()
-	dir, err := filepath.EvalSymlinks(t.TempDir())
+func newRepo(tb testing.TB) *repo {
+	tb.Helper()
+	dir, err := filepath.EvalSymlinks(tb.TempDir())
 	if err != nil {
-		t.Fatal(err)
+		tb.Fatal(err)
 	}
-	r := &repo{t: t, dir: dir}
+	r := &repo{t: tb, dir: dir}
 	r.git("init", "-q", "-b", "main")
 	return r
 }

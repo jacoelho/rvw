@@ -4,7 +4,7 @@
 // group delivers, and Discard ends the review without delivering.
 
 import { type Api, type Comment, type EarlierComment, type Quote, type Target } from "./api";
-import { h } from "./dom";
+import { codeLine, h, setText, setTitle } from "./dom";
 import { earlierCard } from "./earlier";
 import { CommentEditor } from "./editor";
 import { VirtualList } from "./scroller";
@@ -326,7 +326,7 @@ export class FinishDialog {
   }
 
   private copyFailed(err: unknown): void {
-    this.status.textContent = `Copy failed: ${err instanceof Error ? err.message : String(err)}`;
+    setText(this.status, `Copy failed: ${err instanceof Error ? err.message : String(err)}`);
     this.hooks.failed(err);
   }
 
@@ -389,7 +389,7 @@ export class FinishDialog {
       const state: Copied = copied === null ? "no" : copied === reply.markdown ? "yes" : "stale";
       this.hooks.ended({ kind: "sent", markdown: reply.markdown, copied: state });
     } catch (err) {
-      this.status.textContent = err instanceof Error ? err.message : String(err);
+      setText(this.status, err instanceof Error ? err.message : String(err));
       this.hooks.failed(err);
     }
   }
@@ -416,13 +416,13 @@ export class FinishDialog {
     const shown = this.shownComments();
     if (shown.length === 0 || this.edit) return;
     const deleted = await this.state.deleteComments(shown);
-    this.status.textContent = deleted ? "" : "Another page changed a comment meanwhile; nothing was deleted. Check the list and delete again.";
+    setText(this.status, deleted ? "" : "Another page changed a comment meanwhile; nothing was deleted. Check the list and delete again.");
   }
 
   /** Shows the confirmation bar for a destructive action; action runs only from its button. */
   private ask(text: string, label: string, action: () => Promise<void>, counts = false): void {
-    this.confirmText.textContent = text;
-    this.confirmYes.textContent = label;
+    setText(this.confirmText, text);
+    setText(this.confirmYes, label);
     this.confirm = { action, counts };
     this.confirmBar.hidden = false;
     this.confirmYes.focus();
@@ -485,7 +485,7 @@ export class FinishDialog {
       this.el.close();
       this.hooks.ended({ kind: "cancelled" });
     } catch (err) {
-      this.status.textContent = err instanceof Error ? err.message : String(err);
+      setText(this.status, err instanceof Error ? err.message : String(err));
       this.hooks.failed(err);
     }
   }
@@ -560,11 +560,11 @@ export class FinishDialog {
     if (earlier.length > 0) rows.push({ k: "earlier-head" }, ...earlier.map((e) => ({ k: "earlier" as const, e })));
     this.rows = rows;
     const shown = this.shownComments().length;
-    this.listTitle.textContent = `Comments (${this.state.sortedComments().length})`;
-    this.deleteAll.textContent = this.agentOnly.checked ? "Delete agent comments" : "Delete all";
+    setText(this.listTitle, `Comments (${this.state.sortedComments().length})`);
+    setText(this.deleteAll, this.agentOnly.checked ? "Delete agent comments" : "Delete all");
     this.deleteAll.hidden = shown === 0;
     this.deleteAll.disabled = ed !== null;
-    this.deleteAll.title = ed ? "Save or close the open editor first" : "";
+    setTitle(this.deleteAll, ed ? "Save or close the open editor first" : "");
     // The delete confirmation names a count; any change to the list makes the human confirm again.
     if (this.confirm?.counts) this.hideConfirm();
     this.list.setSource({
@@ -714,12 +714,12 @@ function fillQuote(block: HTMLElement, q: QuoteState): void {
     block.replaceChildren(h("div", "fin-quote-line", "Could not load the code."));
     return;
   }
-  block.replaceChildren(...q.code.map((l) => h("div", "fin-quote-line", l === "" ? " " : l)));
+  block.replaceChildren(...q.code.map((l) => codeLine("fin-quote-line", l)));
   let note = block.nextElementSibling;
   if (!(note instanceof HTMLElement && note.classList.contains("fin-quote-note"))) {
     if (q.note === "") return;
     note = h("div", "fin-quote-note");
     block.after(note);
   }
-  note.textContent = q.note;
+  setText(note, q.note);
 }

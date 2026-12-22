@@ -4,7 +4,7 @@
   "type": "module",
   "scripts": {
     "typecheck": "tsc --noEmit",
-    "lint": "node scripts/check-unions.mjs && node scripts/check-chrome.mjs && node scripts/design.mjs",
+    "lint": "node scripts/check-unions.mjs && node scripts/check-chrome.mjs && node scripts/check-text.mjs && node scripts/design.mjs",
     "test": "node --test 'test/*.test.mjs'",
     "build": "tsc --noEmit && node scripts/build.mjs"
   },

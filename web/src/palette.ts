@@ -2,7 +2,7 @@
 // file, and #text over the changed files' contents. Its query and results are transient UI state.
 
 import { type Api, BadReply, HttpError, isGone, type SearchMatch, type Side } from "./api";
-import { h } from "./dom";
+import { appendText, h, setText } from "./dom";
 import { fileIcon } from "./fileicon";
 import { type Ranked, rankFiles } from "./fuzzy";
 import { VirtualList } from "./scroller";
@@ -188,13 +188,13 @@ export class Palette {
         if (this.rows.length === 0) status = "No matching files";
         break;
       case "fileLine":
-        this.mode.textContent = `Go to line ${q.line} of a file`;
+        setText(this.mode, `Go to line ${q.line} of a file`);
         this.rows = this.rank(q.path);
         if (this.rows.length === 0) status = "No matching file";
         break;
       case "line": {
         const f = this.state.files[this.hooks.current()];
-        this.mode.textContent = `Go to line ${q.line} of the shown file`;
+        setText(this.mode, `Go to line ${q.line} of the shown file`);
         status = f ? f.path : "No file is shown";
         break;
       }
@@ -211,7 +211,7 @@ export class Palette {
         break;
       }
     }
-    this.status.textContent = status;
+    setText(this.status, status);
     this.list.setSource(this.source());
     this.list.scrollToIndex(0, "start");
   }
@@ -240,7 +240,7 @@ export class Palette {
       this.rows = reply.matches.map((m) => ({ k: "match", m }));
       const n = reply.matches.length;
       const count = `${n} ${n === 1 ? "match" : "matches"}`;
-      this.status.textContent = reply.truncated ? `${count}. Search stopped early; some files may not be listed` : count;
+      setText(this.status, reply.truncated ? `${count}. Search stopped early; some files may not be listed` : count);
       this.sel = 0;
       this.list.setSource(this.source());
       this.list.scrollToIndex(0, "start");
@@ -248,7 +248,7 @@ export class Palette {
       // A superseded search, aborted or not, shows nothing.
       if (this.search !== ctl) return;
       this.search = null;
-      this.status.textContent = searchError(err);
+      setText(this.status, searchError(err));
       if (isGone(err)) this.hooks.failed(err);
     }
   }
@@ -307,10 +307,25 @@ export class Palette {
     const f = this.state.files[m.file]!;
     el.append(fileIcon(f.path), h("span", "pal-loc", `${f.path}:${m.line}`));
     const code = h("span", "pal-code");
-    code.append(`${m.cutStart ? "…" : ""}${m.before}`, h("mark", "", m.match), `${m.after}${m.cutEnd ? "…" : ""}`);
+    const text = m.before + m.match + m.after;
+    // A line shown to its end keeps its line feed, so a final carriage return is not marked.
+    const line = m.cutEnd ? text : `${text}\n`;
+    const end = m.before.length + m.match.length;
+    if (m.cutStart) code.append("…");
+    appendText(code, line, 0, m.before.length);
+    code.append(mark(line, m.before.length, end));
+    appendText(code, line, end, text.length);
+    if (m.cutEnd) code.append("…");
     el.append(code);
     return el;
   }
+}
+
+/** text[from, to) highlighted as a match. */
+function mark(text: string, from: number, to: number): HTMLElement {
+  const el = h("mark");
+  appendText(el, text, from, to);
+  return el;
 }
 
 /** text in a span, with the characters at positions in <mark>. */
@@ -321,11 +336,11 @@ function marked(cls: string, text: string, positions: readonly number[]): HTMLEl
     const start = positions[k]!;
     let end = start + 1;
     while (positions[++k] === end) end++;
-    if (start > at) el.append(text.slice(at, start));
-    el.append(h("mark", "", text.slice(start, end)));
+    if (start > at) appendText(el, text, at, start);
+    el.append(mark(text, start, end));
     at = end;
   }
-  if (at < text.length) el.append(text.slice(at));
+  if (at < text.length) appendText(el, text, at);
   return el;
 }
 

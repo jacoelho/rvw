@@ -23,11 +23,16 @@ lint: $(BIN)/golangci-lint web/node_modules
 $(BIN)/golangci-lint: go.mod .golangci.yml Makefile | $(BIN)
 	$(GO) install github.com/golangci/golangci-lint/v2/cmd/golangci-lint@$(GOLANGCI_LINT_VERSION)
 
+# The tests of cmd/rvw build and run rvw themselves, so Go's test cache misses changes to web/dist.
+CACHED_TESTS = $$($(GO) list ./... | grep -v '/cmd/rvw$$')
+
 test:
-	$(GO) test ./...
+	$(GO) test $(CACHED_TESTS)
+	$(GO) test -count=1 ./cmd/rvw
 
 test-race:
-	$(GO) test -race ./...
+	$(GO) test -race $(CACHED_TESTS)
+	$(GO) test -race -count=1 ./cmd/rvw
 
 vet:
 	$(GO) vet ./...

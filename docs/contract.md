@@ -127,10 +127,15 @@ which revision 18 accepted**: a package is eligible through a changed file's old
 derivation only when it serves a new snapshot, and a module whose files cannot be written is a reason a package is not
 derived.
 
-**Proposed revision 21 against 708e246** (Q-69). Revision 20 remains the latest accepted revision.
+**Proposed revision 21 against 708e246** (Q-69). It is not accepted; revision 22, accepted later, does not include it.
 The amendments below describe the candidate build. They replace only the named clauses for this
 proposal. Earlier acceptance and proposal statuses, including the separate clauses in REQ-PERF-003,
 are unchanged. REQ-CMT-018, REQ-SES-018/019 and REQ-NAV-020 continue to apply.
+
+Contract revision: 22, 2026-12-22, against workspace `main` at 6118731. Accepted by the repository owner on 2026-12-22: it adds hidden
+characters shown as marks (Q-70: new REQ-DIFF-014 and AC-DIFF-006) and the notice when a missing ignored file that the
+index tracks comes back (Q-71). **It changes REQ-SRC-005, REQ-SES-010 and AC-SES-004, which earlier revisions
+accepted.** It leaves revision 21 proposed.
 
 ## Intent and boundary
 
@@ -362,8 +367,8 @@ Basis: Repository owner, 2026-11-05 (Q-01, Q-38).
 #### REQ-SRC-005 — Uncommitted tree construction
 
 Status: accepted
-Statement: When the rvw command builds an uncommitted tree, the rvw command shall copy the file named by `git rev-parse --git-path index` to a private file outside the worktree, or create a new private file when that index does not exist, run `git -c core.splitIndex=false add -A` and `git write-tree` against the private file only, and delete it when the snapshot is released or the rvw command exits.
-Basis: Proposed (Q-07). Revision 1 accepted deleting the private file before serving; revision 10, which the owner accepted on 2026-11-07, keeps it for the change check (REQ-SES-010, Q-57), which compares the worktree against it without writing objects. Copying the index lets `git add -A` reuse its stat cache, so only changed files are hashed. Executed observation: on Apple Git 2.54 this left the real index unchanged and excluded ignored files. A copy placed inside the worktree was itself included in the tree, so the copy must live outside it. With `core.splitIndex=true`, the temp-index add wrote a `sharedindex` file into the real Git directory unless split index was disabled. `--git-path` resolves a linked worktree's own index; an unborn repository may have no index file.
+Statement: When the rvw command builds an uncommitted tree, the rvw command shall copy the file named by `git rev-parse --git-path index` to a private file outside the worktree, or create a new private file when that index does not exist, run `git -c core.splitIndex=false add -A` and `git write-tree` against the private file only, keep in a second private file the entries of the copied index that `git add -A` removed because their worktree files were missing, and delete both when the snapshot is released or the rvw command exits.
+Basis: Proposed (Q-07). Revision 1 accepted deleting the private file before serving; revision 10, which the owner accepted on 2026-11-07, keeps it for the change check (REQ-SES-010, Q-57), which compares the worktree against it without writing objects. Copying the index lets `git add -A` reuse its stat cache, so only changed files are hashed. Executed observation: on Apple Git 2.54 this left the real index unchanged and excluded ignored files. A copy placed inside the worktree was itself included in the tree, so the copy must live outside it. With `core.splitIndex=true`, the temp-index add wrote a `sharedindex` file into the real Git directory unless split index was disabled. `--git-path` resolves a linked worktree's own index; an unborn repository may have no index file. Revision 22, which the owner accepted on 2026-12-22, adds the second private file (Q-71).
 
 #### REQ-SRC-007 — Unresolvable source
 
@@ -424,8 +429,8 @@ Basis: Proposed (Q-13). A draft has one writer.
 #### REQ-SES-010 — Change notice
 
 Status: accepted
-Statement: While a session is open and a review page is visible, the review UI shall show a notice within 20 seconds after `HEAD` resolves to a different commit than when the snapshot was taken, the base ref of a `branch` source resolves to a different commit or to none, or, for a source with uncommitted changes, a worktree file's content differs from the uncommitted tree or an untracked, unignored file is added, or a changed file that had a blob absent from the local object database when the snapshot was taken has every blob present, since the changed-file list then differs (REQ-SES-013).
-Basis: Proposed (Q-17, Q-57). Revision 1 accepted a moved-`HEAD` notice within 10 s. Revision 10, which the owner accepted on 2026-11-07, adds the base ref and worktree edits, which the repository owner asked for on 2026-11-07, and widens the bound to fit a check that runs at most every 10 s (REQ-SES-014). A change to the index alone, or to ignore rules outside the worktree, is not detected (Q-57). Revision 11, which the owner accepted on 2026-11-07, adds a file's absent blobs all arriving (Q-58).
+Statement: While a session is open and a review page is visible, the review UI shall show a notice within 20 seconds after `HEAD` resolves to a different commit than when the snapshot was taken, the base ref of a `branch` source resolves to a different commit or to none, or, for a source with uncommitted changes, a worktree file's content differs from the uncommitted tree or an untracked, unignored file is added, or a worktree file that the index tracked and that was missing when the snapshot was taken exists again, ignored or not, or a changed file that had a blob absent from the local object database when the snapshot was taken has every blob present, since the changed-file list then differs (REQ-SES-013).
+Basis: Proposed (Q-17, Q-57). Revision 1 accepted a moved-`HEAD` notice within 10 s. Revision 10, which the owner accepted on 2026-11-07, adds the base ref and worktree edits, which the repository owner asked for on 2026-11-07, and widens the bound to fit a check that runs at most every 10 s (REQ-SES-014). A change to the index alone, or to ignore rules outside the worktree, is not detected (Q-57). Revision 11, which the owner accepted on 2026-11-07, adds a file's absent blobs all arriving (Q-58). Revision 22, which the owner accepted on 2026-12-22, adds a missing tracked file that comes back; one whose entry was unmerged with no version from the current branch, or that was deleted while the snapshot was being taken, is not detected (Q-71).
 
 #### REQ-SES-011 — Finish acknowledgement
 
@@ -848,6 +853,12 @@ Basis: Proposed (Q-49). The human who hides whitespace in one round usually want
 Status: accepted
 Statement: The review UI shall offer a Wrap lines setting which, while on, wraps each shown line's code text within its column in the unified and split views, shows its line number and change mark on its first visual line only, and keeps the same file and the nearest line in view when it is toggled.
 Basis: The repository owner asked for wrapping after comparing rvw with diffshub, 2026-11-06 (Q-51). Q-11 deferred wrapping until rows could be measured; the virtual list has measured rows since Finish-dialog comments needed them. The setting is a presentation choice kept in the browser, like the diff view, not in the draft.
+
+#### REQ-DIFF-014 — Hidden characters
+
+Status: accepted
+Statement: Wherever the review UI displays text from the snapshot, a comment or a seed, other than in a text field, the review UI shall show each hidden character as its code point in the form `<U+202E>`, where a hidden character is a Unicode default-ignorable code point, a bidirectional control, a line or paragraph separator, an interlinear annotation character or a control character other than tab and line feed; it shall leave unmarked a carriage return that ends a line, a variation selector directly after a visible character outside ASCII, and a joiner directly after such a character or after that character's variation selector. In the diff, it shall also underline each line of code that holds a hidden character. The review result, search and comment targets shall use the original text.
+Basis: Accepted in revision 22 (Q-70). A bidirectional control can make code read differently from what the compiler sees, and a zero-width character can make two different names look equal. The human approves what the page shows. Emoji and several scripts need joiners and variation selectors, but never a run of them, which could carry hidden data.
 
 ### File navigation
 
@@ -1331,7 +1342,7 @@ Counterexample: Exiting 0 on cancel fails.
 ### AC-SES-004 — Change notice and refresh
 
 Covers: REQ-SES-010, REQ-SES-013, REQ-SES-014, REQ-SES-015, REQ-SES-016, REQ-SES-017, REQ-SES-018, REQ-DRF-006, REQ-SRC-005
-Expected: For `rvw uncommitted`, editing a tracked file, adding an untracked file, deleting an untracked file or committing shows the notice within 20 seconds; touching a file without changing it, adding an ignored file or staging a file unchanged does not, and no check writes an object. For `rvw last` and `rvw branch`, only a new commit or a moved or deleted base ref shows it. A status request without the visible flag never runs the check; a failing check leaves the status working and is logged once. After a worktree edit that inserts a line above a line comment and changes the line of another, Refresh moves the first down one line, makes the second a file comment with its body and author, lists it on the page, keeps the summary, saves the new draft and deletes the old one; a request naming the old generation is refused with the new one, and a second open page reloads by itself. Refresh with nothing changed keeps the page and the draft. After a refresh, Finish delivers the carried comments with the new snapshot's code. In a partial clone, the last missing blob of a changed file arriving shows the notice without fetching anything, and Refresh then advances the generation with the same trees, and comments keep their paths and quote their own file's lines. With review steps, a refresh after renaming a stepped file keeps it in its step, one after deleting it drops it, and a step left with no file is not shown. With a diagram, a refresh after renaming a node's file keeps it in its node, and one after deleting a node's only file keeps the node, its label and its edges, with no file. With interface changes, a refresh after inserting a line above one entry's range moves the range down one line and keeps the entry; one after reverting the lines of another entry's `new` range drops that entry and names it on stderr.
+Expected: For `rvw uncommitted`, editing a tracked file, adding an untracked file, deleting an untracked file or committing shows the notice within 20 seconds; touching a file without changing it, adding an ignored file or staging a file unchanged does not, and no check writes an object. A missing ignored file that the index tracks causes no notice while it stays missing, and shows it when the file exists again. After any worktree edits the fuzz test makes, a check that finds no change means that resolving again gives the same trees. For `rvw last` and `rvw branch`, only a new commit or a moved or deleted base ref shows it. A status request without the visible flag never runs the check; a failing check leaves the status working and is logged once. After a worktree edit that inserts a line above a line comment and changes the line of another, Refresh moves the first down one line, makes the second a file comment with its body and author, lists it on the page, keeps the summary, saves the new draft and deletes the old one; a request naming the old generation is refused with the new one, and a second open page reloads by itself. Refresh with nothing changed keeps the page and the draft. After a refresh, Finish delivers the carried comments with the new snapshot's code. In a partial clone, the last missing blob of a changed file arriving shows the notice without fetching anything, and Refresh then advances the generation with the same trees, and comments keep their paths and quote their own file's lines. With review steps, a refresh after renaming a stepped file keeps it in its step, one after deleting it drops it, and a step left with no file is not shown. With a diagram, a refresh after renaming a node's file keeps it in its node, and one after deleting a node's only file keeps the node, its label and its edges, with no file. With interface changes, a refresh after inserting a line above one entry's range moves the range down one line and keeps the entry; one after reverting the lines of another entry's `new` range drops that entry and names it on stderr.
 Verification: Go tests in `internal/source`, `internal/review` and `internal/server`; browser tests in `cmd/rvw`.
 Counterexample: Moving a comment by searching for its original text reattaches it to a duplicated line and fails the line check.
 
@@ -1453,6 +1464,13 @@ Counterexample: Showing the `git diff-pairs -w -p` patch puts new-side text on o
 Covers: REQ-DIFF-013, REQ-PERF-001
 Expected: With Wrap lines on, a 2,000-character line shows whole without horizontal scrolling in the unified and split views, its number and change mark on its first visual line only, and a split row is as tall as its taller half. Toggling Wrap lines, and toggling the view while it is on, keeps the nearest line in view. In a 10,000-line file of long lines, the document holds at most the visible rows plus 50 overscan rows, and jumping to the last hunk and back leaves the first row in place. The setting survives a reload.
 Verification: Browser tests in `cmd/rvw`.
+
+### AC-DIFF-006 — Hidden characters
+
+Covers: REQ-DIFF-014
+Expected: A changed line holding U+202E, U+2066 and U+2069, a changed line holding U+200B, a path holding U+202E and a comment holding U+202E each show the marks, in the diff, the file list, the file header, search results and the Finish dialog, and none of those characters remains in the page's text or attributes. In the diff, only the lines that hold a hidden character are underlined. The result holds the original characters and no mark. An emoji built with a joiner and a line ending in a carriage return show no mark. After a character outside ASCII, a second variation selector or joiner in a row is marked.
+Verification: Unit tests in `web/test`; browser test in `cmd/rvw`.
+Counterexample: Marking the text on the server puts the marks in the result's quoted code and fails the original-text check.
 
 ### AC-NAV-001 — Vendored directories
 

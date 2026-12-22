@@ -1,10 +1,12 @@
 import type { Diagram } from "./api";
+import { visible } from "./visible.ts";
 
 /**
  * The longest flowchart text a diagram can make: 60 nodes and 150 edges whose labels hold 100
- * characters of at most 9 entity characters each (REQ-CMT-017), with room for the syntax around them.
+ * bytes (REQ-CMT-017), each at most 17 entity characters: a hidden character of 2 bytes is written as
+ * the 8 characters of its mark. The rest is room for the syntax around them.
  */
-export const MAX_FLOWCHART_CHARS = 250_000;
+export const MAX_FLOWCHART_CHARS = 400_000;
 
 /**
  * Writes d as the Mermaid flowchart pele draws (REQ-NAV-015). Node k is n<k>, whatever the seed
@@ -45,6 +47,6 @@ export function fileCount(n: number): string {
 
 function entities(s: string): string {
   let out = "";
-  for (const c of s) out += `#${c.codePointAt(0)};`;
+  for (const c of visible(s)) out += `#${c.codePointAt(0)};`;
   return out;
 }

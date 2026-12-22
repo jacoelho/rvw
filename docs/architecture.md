@@ -89,7 +89,8 @@ Inside a boundary, values are trusted; there is no re-validation.
   the live worktree. A refresh replaces it; nothing else does.
 - **Change check and refresh** ([Q-57](decisions.md#q-57--change-notice-and-refresh), contract revision 10,
   accepted). `source.Snapshot.Changed` decides whether resolving the source again could give other trees; an
-  uncommitted snapshot keeps its private index for it, which `Snapshot.Close` deletes, and `Repo.Close` deletes every
+  uncommitted snapshot keeps its private index for it, and a second one of the entries whose files were missing
+  ([Q-71](decisions.md#q-71--a-missing-ignored-file-that-comes-back)), which `Snapshot.Close` deletes, and `Repo.Close` deletes every
   live snapshot's. The server holds the served snapshot and what it derived from it as one `generation` (snapshot,
   round facts, content facts, the moved list, the sticky changed flag), replaced whole through an atomic pointer.
   - Requests: every handler that reads or changes the review is `bound`: it holds `refreshMu` shared and checks the
@@ -287,6 +288,9 @@ Designed for at least 1,000 changed files of 10,000 lines each and up to 4,096 c
   its widest half's width in columns divided by the code column's width in characters, and its measured height is
   cached under a key holding that width, so a resize re-estimates every row not in view instead of trusting heights
   measured at another width. While wrapping is on, neither view scrolls sideways and split's shared scrollbar is hidden.
+- Text reaches the page through `dom.ts` or `code.ts`, which show hidden characters as marks by `visible.ts`
+  ([Q-70](decisions.md#q-70--hidden-characters-shown-as-marks)). Positions are computed on the original text;
+  the marks exist only in the page. `web/scripts/check-text.mjs` rejects a view that sets text directly.
 - Startup reads content only as `git` needs to list changes. Line counts and generated files are read in the
   background after the UI is served.
 
@@ -408,7 +412,7 @@ Designed for at least 1,000 changed files of 10,000 lines each and up to 4,096 c
 ## Go review
 
 See [the candidate amendments](contract.md#req-api-001--packages-eligible-for-derivation) and
-[Q-69](decisions.md#q-69--evidence-for-go-review). Revision 20 remains accepted.
+[Q-69](decisions.md#q-69--evidence-for-go-review). Revision 21 remains proposed.
 
 | Review question | Path through the code | Verification |
 | --- | --- | --- |

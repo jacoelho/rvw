@@ -1,5 +1,5 @@
 import type { ChangedSymbol, Side, SymbolOutline } from "./api";
-import { count, h } from "./dom";
+import { count, h, setLabel, setTitle } from "./dom";
 import { VirtualList } from "./scroller";
 
 type SymbolPart = "Header" | "Body" | "Docs";
@@ -108,7 +108,7 @@ function symbolRow(change: ChangedSymbol, jump: Jump): HTMLElement {
   const row = h("div", "symbol");
   const label = h("div", "symbol-label");
   const name = h("code", "", change.name);
-  name.title = change.name;
+  setTitle(name, change.name);
   const parts = [change.header && "Header", change.body && "Body", change.doc && "Documentation"].filter(Boolean);
   label.append(name, h("span", "muted", parts.join(" · ") || "Unpaired"));
   row.append(label);
@@ -121,7 +121,7 @@ function symbolRow(change: ChangedSymbol, jump: Jump): HTMLElement {
     actions.append(group);
     const add = (part: SymbolPart, line: number): void => {
       const button = h("button", "link", `${part} L${line}`);
-      button.setAttribute("aria-label", `${change.name} ${side} ${part} line ${line}`);
+      setLabel(button, `${change.name} ${side} ${part} line ${line}`);
       button.addEventListener("click", () => jump(side, line));
       group.append(button);
     };

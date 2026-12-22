@@ -5,7 +5,7 @@ import { register, render } from "pele/core";
 import flowchart from "pele/diagrams/flowchart";
 
 import type { Diagram, DiagramEdge, DiagramNode } from "./api";
-import { agentMark, h } from "./dom";
+import { agentMark, h, setLabel, setText, setTitle } from "./dom";
 import { edgeEnds, fileCount, flowchartText, MAX_FLOWCHART_CHARS, nodeIndex } from "./flowchart";
 import type { State } from "./state";
 
@@ -140,10 +140,10 @@ export class DiagramView {
     const change = node.change ? `, ${node.change}` : "";
     if (node.change) g.classList.add(`mark-${node.change}`);
     g.setAttribute("tabindex", "0");
-    g.setAttribute("aria-label", node.label + change + files + (node.note ? `. ${node.note}` : ""));
+    setLabel(g, node.label + change + files + (node.note ? `. ${node.note}` : ""));
     if (node.note) {
       const tip = document.createElementNS(SVG_NS, "title");
-      tip.textContent = node.note;
+      setText(tip, node.note);
       g.prepend(tip);
     }
     if (node.files.length === 0) {
@@ -219,7 +219,7 @@ function markEdge(g: SVGGElement, edge: DiagramEdge, d: Diagram): void {
   g.classList.add(`mark-${edge.change}`);
   g.setAttribute("role", "img");
   const label = edge.label ? ` "${edge.label}"` : "";
-  g.setAttribute("aria-label", `Edge${label} from ${d.nodes[edge.from]!.label} to ${d.nodes[edge.to]!.label}, ${edge.change}`);
+  setLabel(g, `Edge${label} from ${d.nodes[edge.from]!.label} to ${d.nodes[edge.to]!.label}, ${edge.change}`);
 }
 
 /** The key to the agent's marks: the three node styles and the two edge styles (REQ-NAV-018). */
@@ -289,7 +289,7 @@ export function diagramList(diagrams: readonly Diagram[], choose: (k: number) =>
   const buttons = diagrams.map((d, k) => {
     const b = h("button", "diagram-item");
     b.append(flowIcon(), h("span", "diagram-item-title", d.title));
-    b.title = d.note || d.title;
+    setTitle(b, d.note || d.title);
     b.addEventListener("click", () => choose(k));
     nav.append(b);
     return b;
