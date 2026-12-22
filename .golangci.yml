@@ -143,8 +143,20 @@ linters:
             - github.com/jacoelho/rvw/internal/iface$
             - github.com/jacoelho/rvw/internal/language$
             - github.com/jacoelho/rvw/internal/review$
+            - github.com/jacoelho/rvw/internal/reviewapi$
             - github.com/jacoelho/rvw/internal/round$
             - github.com/jacoelho/rvw/internal/source$
+            - github.com/jacoelho/rvw/internal/worddiff$
+
+        # The wire format, for the server and any client. A client must not reach the domain through it.
+        reviewapi-production:
+          list-mode: strict
+          files:
+            - "**/internal/reviewapi/*.go"
+            - "!**/*_test.go"
+          allow:
+            - $gostd
+            - github.com/jacoelho/rvw/internal/highlight$
             - github.com/jacoelho/rvw/internal/worddiff$
 
         round-production:

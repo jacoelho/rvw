@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/jacoelho/rvw/internal/review"
+	"github.com/jacoelho/rvw/internal/reviewapi"
 )
 
 func TestRefreshWaitsForBoundRequest(t *testing.T) {
@@ -24,11 +25,11 @@ func TestRefreshWaitsForBoundRequest(t *testing.T) {
 	}
 	read := s.bound(func(http.ResponseWriter, *http.Request, *generation) { close(entered); <-release })
 	get := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/api/interface/derived/quotes?d=0", nil)
-	get.Header.Set(generationHeader, "1")
+	get.Header.Set(reviewapi.GenerationHeader, "1")
 	go read(httptest.NewRecorder(), get)
 	<-entered
 	post := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/api/refresh", nil)
-	post.Header.Set(generationHeader, "1")
+	post.Header.Set(reviewapi.GenerationHeader, "1")
 	reply := httptest.NewRecorder()
 	go func() {
 		defer close(done)

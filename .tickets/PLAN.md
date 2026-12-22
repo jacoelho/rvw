@@ -27,7 +27,7 @@ Tickets 01 to 03 change the server and the web UI only, so the TUI starts on one
 
 ## Tickets
 
-- [ ] [Give the API reply shapes one Go owner](01-wire-types.md)
+- [x] [Give the API reply shapes one Go owner](01-wire-types.md)
 - [ ] [Show the same file order and groups in every client](02-server-file-order.md)
 - [ ] [Rank file names for the file search on the server](03-server-file-ranking.md)
 - [ ] [Review a running review with rvw attach](04-attach.md)

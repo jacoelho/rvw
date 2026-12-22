@@ -1,4 +1,4 @@
-package server
+package reviewapi_test
 
 import (
 	"encoding/json/v2"
@@ -7,11 +7,12 @@ import (
 	"testing"
 
 	"github.com/jacoelho/rvw/internal/highlight"
+	"github.com/jacoelho/rvw/internal/reviewapi"
 )
 
 func TestHighlightWireClasses(t *testing.T) {
 	t.Parallel()
-	spans := spansJSON{
+	spans := reviewapi.Spans{
 		{Text: " "},
 		{Class: highlight.ClassKeyword, Text: "var"},
 		{Class: highlight.ClassString, Text: `"x"`},

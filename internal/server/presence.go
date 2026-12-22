@@ -7,12 +7,9 @@ import (
 	"slices"
 	"sync"
 	"time"
-)
 
-// pageHeader names the page a request comes from. Each page load picks a random id, and a page
-// restored from the back/forward cache picks a new one, so an id that sent a close notice never
-// returns (Q-42).
-const pageHeader = "Rvw-Page"
+	"github.com/jacoelho/rvw/internal/reviewapi"
+)
 
 // maxPageIDLen bounds a page id; the UI sends a 36-character UUID.
 const maxPageIDLen = 64
@@ -24,7 +21,7 @@ const closedPagesKept = 32
 // pageID identifies one page load; parsePageID makes one from a request header.
 type pageID string
 
-var errPageID = errors.New("missing or malformed " + pageHeader + " header")
+var errPageID = errors.New("missing or malformed " + reviewapi.PageHeader + " header")
 
 // parsePageID validates a page id: 1 to 64 ASCII letters, digits, '-' or '_'.
 func parsePageID(s string) (pageID, error) {
@@ -48,7 +45,7 @@ func pageIDByte(c byte) bool {
 }
 
 // requestPage is the page of a request that passed the handler chain, which validated the header.
-func requestPage(r *http.Request) pageID { return pageID(r.Header.Get(pageHeader)) }
+func requestPage(r *http.Request) pageID { return pageID(r.Header.Get(reviewapi.PageHeader)) }
 
 // presence is the single owner of the close grace (Q-42). A close notice arms one timer and marks
 // its page closed; a request from any page not marked closed disarms it; when it fires, gone

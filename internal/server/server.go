@@ -18,6 +18,7 @@ import (
 
 	"github.com/jacoelho/rvw/internal/iface"
 	"github.com/jacoelho/rvw/internal/review"
+	"github.com/jacoelho/rvw/internal/reviewapi"
 	"github.com/jacoelho/rvw/internal/round"
 	"github.com/jacoelho/rvw/internal/source"
 )
@@ -319,7 +320,7 @@ func (s *Server) handler(addr string) http.Handler {
 			http.Error(w, "cross-origin request refused", http.StatusForbidden)
 			return
 		}
-		page, err := parsePageID(r.Header.Get(pageHeader))
+		page, err := parsePageID(r.Header.Get(reviewapi.PageHeader))
 		if err != nil {
 			http.Error(w, err.Error(), http.StatusBadRequest)
 			return

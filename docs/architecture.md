@@ -20,6 +20,7 @@ agent ──runs──▶ cmd/rvw ─── lifecycle, signals, stdout
                         ├─ internal/language   a path's language
                         ├─ internal/language/go/declarations  requested file outline
                         ├─ internal/highlight  syntax spans: one linear scanner per language
+                        ├─ internal/reviewapi  the JSON API's bodies, headers and fixed values
                         ├─ internal/worddiff   word changes in paired lines
                         └─ web (embedded dist) ◀── browser
 ```
@@ -43,6 +44,7 @@ Each fact has one owner. Other modules ask the owner; none recomputes its rules.
 | `internal/language/go/interfaces` | Candidates, side outcomes, module trees, offline worker and toolchain, package identity, typed facts and attribution | Seed placement and UI |
 | `internal/language/go/declarations` | Physical spans and syntax edits for one Git file pair | Git, type analysis and storage |
 | `internal/server` | Loopback authentication, HTTP translation and validation, file slots, generation replacement, background reads and analysis worker lifetime, session shutdown | Domain rules |
+| `internal/reviewapi` | The JSON API's request and reply types, header names, fixed values and the span encoding, as data that a Go client can import too | Every rule: which values are valid, what a request means, limits |
 | `internal/round` | The review ledger, its store and lock, retention refs it names, round states, pre-set viewed marks, earlier comments and their statuses (see Review rounds) | Git commands, the draft, HTTP |
 | `cmd/rvw` | Arguments, defaulting an omitted base ref to origin/HEAD's target, `rvw validate` (resolve, `review.ValidateSeed`, a note when a draft file exists; no lock, draft, ledger or server), the session's start and end, signals, opening the browser, the stdout write, reading the ledger at start and recording a delivered round | Everything above |
 | `web` | Layout and interaction. One client (`Api`) decodes every reply at the boundary; one store (`State`) holds every draft and status fact and changes only after the server saved it; one `CommentEditor` owns a comment's save rules. `State` alone says whether a comment is saved; an editor's row placement derives from it; the editor owns only the base its writes assume. The search palette owns query parsing, fuzzy file ranking and its transient query and results. `arrangement.ts` alone decides where each file shows and the shown order (review steps, the tree, rvw's groups) as a pure function of `State`'s facts, the steps and the filter; the tree, navigation, the strip and the palette take that order. The review strip (`strip.ts`) draws each file's viewed state from `State` in shown order and holds only which file is shown | Any rule the server owns: gaps, vendored or generated status, result order, quote limits, the omission note, search-text rules |
