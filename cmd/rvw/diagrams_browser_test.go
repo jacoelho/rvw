@@ -5,6 +5,8 @@ package main
 import (
 	"fmt"
 	"testing"
+
+	"github.com/jacoelho/rvw/acceptance/support"
 )
 
 const (
@@ -130,7 +132,7 @@ func TestBrowserNarrowRail(t *testing.T) {
 	p.waitURL()
 	pg := openPage(t, p)
 	pg.ready()
-	pg.send("Emulation.setDeviceMetricsOverride", map[string]any{"width": 700, "height": viewHeight, "deviceScaleFactor": 1, "mobile": false})
+	pg.send("Emulation.setDeviceMetricsOverride", map[string]any{"width": 700, "height": support.ViewHeight, "deviceScaleFactor": 1, "mobile": false})
 	pg.frames()
 	pg.waitTrue("the page opens on the diagram", diagramShown+` === "Flow"`)
 

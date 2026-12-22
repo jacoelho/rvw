@@ -7,6 +7,8 @@ import (
 	"fmt"
 	"strings"
 	"testing"
+
+	"github.com/jacoelho/rvw/acceptance/support"
 )
 
 // Search palette locators.
@@ -107,7 +109,7 @@ func startSearch(t *testing.T) (*proc, *page) {
 	return p, pg
 }
 
-func (pg *page) cmdK() { pg.press("k", "KeyK", 75, modMeta) }
+func (pg *page) cmdK() { pg.press("k", "KeyK", 75, support.ModMeta) }
 
 func (pg *page) enter() { pg.press("Enter", "Enter", 13, 0) }
 

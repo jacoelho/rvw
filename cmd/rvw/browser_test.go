@@ -11,6 +11,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/jacoelho/rvw/acceptance/support"
 )
 
 // Browser tests drive the embedded UI in headless Chrome with real mouse and keyboard input, and
@@ -163,7 +165,7 @@ func TestBrowserCommentLifecycle(t *testing.T) {
 	pg.click("new line 1", newLine(1), 0)
 	pg.waitFocus("the diff editor", diffEditor)
 	pg.insertText("draft")
-	pg.click("new line 2", newLine(2), modShift)
+	pg.click("new line 2", newLine(2), support.ModShift)
 	pg.waitTrue("the range target", editorTarget+`.startsWith("lines 1–2")`)
 	if got := pg.text(diffEditor + `.value`); got != "draft" {
 		pg.fatalf("after the retarget the draft reads %q, want %q", got, "draft")
@@ -1048,7 +1050,7 @@ func TestBrowserLostCreateReply(t *testing.T) {
 	pg.waitFocus("the diff editor", diffEditor)
 	pg.insertText("here")
 	pg.sendLost()
-	pg.click("new line 2", newLine(2), modShift)
+	pg.click("new line 2", newLine(2), support.ModShift)
 	pg.waitTrue("the retarget notice", editorError+`.startsWith("This comment may already be saved here")`)
 	if got := pg.text(editorTarget); !strings.HasPrefix(got, "line 3") {
 		pg.fatalf("after the refused retarget the editor targets %q", got)
@@ -1870,7 +1872,7 @@ func (pg *page) leave() int {
 		} `json:"entries"`
 		CurrentIndex int `json:"currentIndex"`
 	}
-	if err := pg.b.call(pg.session, "Page.getNavigationHistory", nil, &hist); err != nil {
+	if err := pg.tab.Call("Page.getNavigationHistory", nil, &hist); err != nil {
 		pg.fatalf("navigation history: %v", err)
 	}
 	back := hist.Entries[hist.CurrentIndex].ID
@@ -1903,7 +1905,7 @@ func TestBrowserBackForwardCache(t *testing.T) {
 
 		// The grace runs from the notice, which reaches rvw before leave returns: coming back at
 		// 6 s leaves the restored page's poll at least 4 s on a loaded machine.
-		notes := len(pg.notesNow())
+		notes := len(pg.tab.Notes())
 		back := pg.leave()
 		left = time.Now()
 		time.Sleep(6 * time.Second)
@@ -1944,13 +1946,13 @@ const bfcacheAttempts = 3
 func (pg *page) restoredFromCache(notes int) bool {
 	pg.t.Helper()
 	const timedOut = "back/forward cache not used: TimeoutPuttingInCache"
-	deadline := time.Now().Add(pageWait)
+	deadline := time.Now().Add(support.PageLimit)
 	for {
 		var ok bool
-		if err := pg.tryEval(`window.rvwRestored === true`, &ok); err == nil && ok {
+		if err := pg.tab.Eval(`window.rvwRestored === true`, &ok); err == nil && ok {
 			return true
 		}
-		if fresh := pg.notesNow()[notes:]; len(fresh) > 0 {
+		if fresh := pg.tab.Notes()[notes:]; len(fresh) > 0 {
 			if len(fresh) == 1 && fresh[0] == timedOut {
 				return false
 			}
@@ -2005,7 +2007,7 @@ func TestBrowserPollRestartKeepsOneLoop(t *testing.T) {
 
 			var released float64
 			pg.eval(`window.rvwStatusHold = null, window.rvwStatusRelease(), performance.now()`, &released)
-			// Two intervals outlast pageWait, so this waits on its own deadline.
+			// Two intervals outlast support.PageLimit, so this waits on its own deadline.
 			after := fmt.Sprintf(`window.rvwStatusStarts.filter((t) => t > %f).length >= 2`, released)
 			deadline := time.Now().Add(time.Duration(3*s.IntervalMs) * time.Millisecond)
 			for !pg.bool(after) {

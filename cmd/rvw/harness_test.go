@@ -23,6 +23,8 @@ import (
 	"syscall"
 	"testing"
 	"time"
+
+	"github.com/jacoelho/rvw/acceptance/support"
 )
 
 // Paths set by TestMain: the rvw binary under test and a directory holding the fake open.
@@ -56,7 +58,7 @@ func runTests(m *testing.M) int {
 		return 1
 	}
 	defer os.RemoveAll(dir)
-	defer stopSharedBrowser()
+	defer support.StopSharedChrome()
 	rvwBin = filepath.Join(dir, "rvw")
 	build := exec.CommandContext(context.Background(), "go", "build", "-o", rvwBin, ".")
 	build.Stdout, build.Stderr = os.Stderr, os.Stderr

@@ -6,6 +6,8 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+
+	"github.com/jacoelho/rvw/acceptance/support"
 )
 
 // selTexts is the code text of the highlighted lines, in display order, as JSON.
@@ -186,9 +188,9 @@ func TestBrowserDragWithinOneLine(t *testing.T) {
 	pg.releaseAt(x+3, y+2, 0)
 	pg.waitTrue("the line editor", editorTarget+`.startsWith("line 2")`)
 
-	x, y = pg.pressAt("new line 5", newLine(5), modShift)
-	pg.dragTo(x+3, y, modShift)
-	pg.releaseAt(x+3, y, modShift)
+	x, y = pg.pressAt("new line 5", newLine(5), support.ModShift)
+	pg.dragTo(x+3, y, support.ModShift)
+	pg.releaseAt(x+3, y, support.ModShift)
 	pg.waitTrue("the extended editor", editorTarget+`.startsWith("lines 2–5")`)
 	pg.noPageErrors()
 }
@@ -406,7 +408,7 @@ func TestBrowserModifierDragSelectsNothing(t *testing.T) {
 	for _, tc := range []struct {
 		name string
 		mod  int
-	}{{"Shift", modShift}, {"Alt", modAlt}, {"Ctrl", modCtrl}, {"Meta", modMeta}} {
+	}{{"Shift", support.ModShift}, {"Alt", support.ModAlt}, {"Ctrl", support.ModCtrl}, {"Meta", support.ModMeta}} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			p := dragWorld(t).start(procOptions{}, "last")
