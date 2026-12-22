@@ -225,7 +225,6 @@ func (l *list) step(k int, s Step, groups []grouping) {
 	}
 }
 
-// round adds a round group with its directories.
 func (l *list) round(key, label string, d *dir) {
 	if d.count == 0 {
 		return

@@ -875,8 +875,8 @@ class Page {
   }
 
   /**
-   * Shows an arrangement that places files otherwise. A file the human chose stays shown, expanding
-   * its group; the file picked at load is replaced by the first file outside a collapsed group, so
+   * When the new rows put the shown file in a collapsed group, a file the human chose expands the
+   * group. The file picked at load gives way to the first file outside a collapsed group instead, so
    * groups still start collapsed.
    */
   private regroup(a: Arrangement, filter: string): void {

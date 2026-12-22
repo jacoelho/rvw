@@ -12,7 +12,6 @@ const ROW_HEIGHT = 28;
 
 type FoldKind = "dir" | GroupKind;
 
-/** A row the human can collapse. */
 interface FoldRow {
   readonly kind: FoldKind;
   readonly key: string;
@@ -29,11 +28,9 @@ interface StepRow {
   readonly key: string;
   readonly label: string;
   readonly depth: number;
-  /** The index in the session's steps. */
   readonly step: number;
 }
 
-/** A row that contains the deeper rows after it. */
 type HoldingRow = FoldRow | StepRow;
 
 type TreeRow =
@@ -97,7 +94,6 @@ export class FileTree {
     this.rebuild();
   }
 
-  /** Shows the arrangement the server made for filter. */
   showFiltered(a: Arrangement, filter: string): void {
     this.take(a, filter);
     this.rebuild();
@@ -150,9 +146,8 @@ export class FileTree {
   }
 
   /**
-   * Shows an arrangement that places files otherwise, made for filter. The selected file keeps its
-   * place on screen while rows around it regroup; with reveal, a selected file in a collapsed group
-   * expands it.
+   * The selected file keeps its place on screen while rows around it regroup; with reveal, a
+   * selected file in a collapsed group expands it.
    */
   regroup(a: Arrangement, filter: string, reveal: boolean): void {
     const rowOf = (): number => this.rows.findIndex((r) => r.kind === "file" && r.i === this.selected);
@@ -179,7 +174,6 @@ export class FileTree {
     const order: number[] = [];
     const folded = new Set<number>();
     const dirsOf = new Map<number, string[]>();
-    /** The rows that contain the one at hand, outermost first. */
     let within: HoldingRow[] = [];
     let rounds = false;
     for (const r of this.arrangement.rows) {

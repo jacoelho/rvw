@@ -118,7 +118,8 @@ type Server struct {
 	// pageClosed is set before Run ends the session because the page closed, so Abandon reports
 	// PageClosed rather than Interrupted for the session's interrupted fate.
 	pageClosed atomic.Bool
-	// arranged rises after each change that can move a file in the arrangement.
+	// arranged is the status reply's arrangement counter. Raise it only after the change is
+	// visible to readers: a client that loads the old rows at the new count never asks again.
 	arranged atomic.Uint64
 }
 

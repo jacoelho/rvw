@@ -339,27 +339,21 @@ export type FileOrder = "agent" | "tree";
 export type GroupKind = "vendored" | "generated" | "round";
 
 interface RowPlace {
-  /** Opaque; a row keeps it from one arrangement to the next. */
   readonly key: string;
   readonly label: string;
-  /** A row contains the deeper rows after it. */
   readonly depth: number;
 }
 
 interface HoldingRow extends RowPlace {
-  /** Files at any depth below. */
   readonly count: number;
 }
 
-/** One row of the file list. */
 export type ArrangementRow =
-  /** step is the index in the session's steps. */
   | ({ readonly kind: "step"; readonly step: number } & HoldingRow)
   /** The heading over the files outside every step; it contains nothing. */
   | ({ readonly kind: "other" } & RowPlace)
   | ({ readonly kind: "dir" } & HoldingRow)
   | ({ readonly kind: GroupKind; readonly collapsed: boolean } & HoldingRow)
-  /** file is the changed file's index. */
   | ({ readonly kind: "file"; readonly file: number } & RowPlace);
 
 /** The file list the server arranged (REQ-NAV-011, REQ-NAV-013). */
