@@ -1,0 +1,172 @@
+//go:build darwin
+
+package support
+
+import (
+	"bytes"
+	"io"
+	"maps"
+	"net/http"
+	"os"
+	"os/exec"
+	"regexp"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+)
+
+// waitLimit bounds every wait on a child process and every request.
+const waitLimit = 30 * time.Second
+
+// Process is one running rvw that serves a review.
+type Process struct {
+	t      *testing.T
+	cmd    *exec.Cmd
+	client *http.Client
+	stderr *output
+	done   chan struct{}
+	// Address is the host and port rvw listens on.
+	Address string
+	// Token is the session token requests carry.
+	Token string
+}
+
+var reviewAt = regexp.MustCompile(`msg="review at" url="http://(127\.0\.0\.1:\d+)/#token=([^"\s]+)"`)
+
+// Start runs binary in the world's repository and waits until it names the review's address on
+// stderr. A process still running when the test ends is interrupted, then killed.
+func (w *World) Start(binary string, args ...string) *Process {
+	w.t.Helper()
+	p := &Process{
+		t: w.t, stderr: &output{}, done: make(chan struct{}),
+		client: &http.Client{Timeout: waitLimit, Transport: &http.Transport{}},
+	}
+	p.cmd = exec.CommandContext(w.t.Context(), binary, args...) //nolint:gosec // The tests build the binary and name the arguments.
+	p.cmd.Dir, p.cmd.Env, p.cmd.Stderr = w.Repo, w.environment(), p.stderr
+	p.cmd.Cancel = func() error { return p.cmd.Process.Signal(os.Interrupt) }
+	p.cmd.WaitDelay = waitLimit
+	if err := p.cmd.Start(); err != nil {
+		w.t.Fatal(err)
+	}
+	go func() {
+		defer close(p.done)
+		if err := p.cmd.Wait(); err != nil {
+			p.stderr.note("rvw ended: " + err.Error())
+		}
+	}()
+	w.t.Cleanup(func() {
+		p.client.CloseIdleConnections()
+		<-p.done
+	})
+	p.waitAddress()
+	return p
+}
+
+func (p *Process) waitAddress() {
+	p.t.Helper()
+	deadline := time.NewTimer(waitLimit)
+	defer deadline.Stop()
+	tick := time.NewTicker(10 * time.Millisecond)
+	defer tick.Stop()
+	for {
+		if match := reviewAt.FindStringSubmatch(p.stderr.String()); match != nil {
+			p.Address, p.Token = match[1], match[2]
+			return
+		}
+		select {
+		case <-p.done:
+			p.t.Fatalf("rvw ended before it named the review's address; stderr:\n%s", p.stderr)
+		case <-deadline.C:
+			p.t.Fatalf("rvw did not name the review's address within %v; stderr:\n%s", waitLimit, p.stderr)
+		case <-tick.C:
+		}
+	}
+}
+
+// WaitExit waits for the process to end and returns its exit status.
+func (p *Process) WaitExit() int {
+	p.t.Helper()
+	select {
+	case <-p.done:
+	case <-time.After(waitLimit):
+		p.t.Fatalf("rvw did not end within %v; stderr:\n%s", waitLimit, p.stderr)
+	}
+	return p.cmd.ProcessState.ExitCode()
+}
+
+// Request is one HTTP request to a running rvw.
+type Request struct {
+	// Header replaces the headers Do sends by default; a name with no values removes one.
+	Header http.Header
+	Method string
+	// Path is the path with its query.
+	Path string
+	Body string
+}
+
+// Reply is what rvw answered.
+type Reply struct {
+	Header http.Header
+	Body   string
+	Status int
+}
+
+// Do sends a request as the first generation of one page of the review: with the session token, the
+// page and generation headers, the review's own Origin on a request that can change state, and a
+// JSON content type on a request with a body.
+func (p *Process) Do(request Request) Reply {
+	p.t.Helper()
+	req, err := http.NewRequestWithContext(p.t.Context(), request.Method, "http://"+p.Address+request.Path, strings.NewReader(request.Body))
+	if err != nil {
+		p.t.Fatal(err)
+	}
+	req.Header.Set("Authorization", "Bearer "+p.Token)
+	req.Header.Set("Rvw-Page", "acceptance")
+	req.Header.Set("Rvw-Generation", "1")
+	if request.Method != http.MethodGet {
+		req.Header.Set("Origin", "http://"+p.Address)
+	}
+	if request.Body != "" {
+		req.Header.Set("Content-Type", "application/json")
+	}
+	maps.Copy(req.Header, request.Header)
+	resp, err := p.client.Do(req)
+	if err != nil {
+		p.t.Fatalf("%s %s: %v; stderr:\n%s", request.Method, request.Path, err, p.stderr)
+	}
+	body, err := io.ReadAll(resp.Body)
+	if closeErr := resp.Body.Close(); err == nil {
+		err = closeErr
+	}
+	if err != nil {
+		p.t.Fatalf("%s %s: read the reply: %v", request.Method, request.Path, err)
+	}
+	return Reply{Header: resp.Header, Body: string(body), Status: resp.StatusCode}
+}
+
+// output collects what a process writes while the test reads it.
+type output struct {
+	buffer bytes.Buffer
+	mu     sync.Mutex
+}
+
+// Write appends data.
+func (o *output) Write(data []byte) (int, error) {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	return o.buffer.Write(data)
+}
+
+func (o *output) note(line string) {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	o.buffer.WriteString(line + "\n")
+}
+
+// String returns everything written so far.
+func (o *output) String() string {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	return o.buffer.String()
+}
