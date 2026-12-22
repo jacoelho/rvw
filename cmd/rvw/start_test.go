@@ -43,7 +43,13 @@ func TestTerminalThatCannotDrawGetsTheBrowser(t *testing.T) {
 func TestBackgroundJobGetsTheBrowser(t *testing.T) {
 	t.Parallel()
 	w := terminalWorld(t)
-	terminal := w.StartTerminal(support.TerminalOptions{}, "/bin/sh", "-c", `set -m; "$0" last & wait`, rvwBin)
+	const script = `set -m; "$0" last & while [ ! -e stop ]; do sleep 0.05; done; kill $!; wait`
+	terminal := w.StartTerminal(support.TerminalOptions{}, "/bin/sh", "-c", script, rvwBin)
+	// A cleanup would be too late: the end of the test's context kills the shell, and the job would stay.
+	defer func() {
+		w.Write("stop", "")
+		terminal.WaitExit()
+	}()
 	w.WaitCall("open")
 	checkNoTerminalUI(t, terminal)
 }
