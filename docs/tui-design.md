@@ -48,7 +48,7 @@ All routes keep the existing authentication, Host check and generation header.
 
 | Change | Shape | Reason |
 | --- | --- | --- |
-| New `GET /api/arrangement?order=agent\|tree&filter=` | `{"version":3,"order":[4,0,1],"rows":[{"kind":"dir","key":"d:web","label":"web","depth":0,"count":2,"collapsed":true},{"kind":"file","key":"f:4","label":"api.ts","depth":1,"file":4}]}` | One owner for order and groups. `order` ignores the filter. `collapsed` is the starting state; a client keeps its own toggles by `key` |
+| New `GET /api/arrangement?order=agent\|tree&filter=` | `{"version":3,"order":[4,0,1],"rows":[{"kind":"vendored","key":"d:vendor","label":"vendor","depth":0,"count":2,"collapsed":true},{"kind":"file","key":"f:4","label":"api.go","depth":1,"file":4}]}` | One owner for order and groups. `order` ignores the filter. A row contains the deeper rows after it. `collapsed` is the starting state; a client keeps its own toggles by `key` |
 | New `GET /api/files?q=` | `{"files":[{"file":4,"ranges":[[0,3]]}]}`, best first, at most 50, as the page shows today | One copy of the ranking rule |
 | New `GET /api/draft` | The session's `comments`, `summary`, `viewed`, `hide_whitespace`, plus `draft` | Reload after another client's write (TUL-12) without the whole session |
 | New `GET /api/presence` | Reply headers at once, then no bytes until the session ends | A lost connection is that client's close notice (TUL-11) |
