@@ -50,7 +50,7 @@ func (m *chooser) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case tea.WindowSizeMsg:
 		m.width, m.height = msg.Width, msg.Height
 	case tea.KeyPressMsg:
-		return m, m.act(resolve(modeChooser, msg.String()))
+		return m, m.act(resolve(modeChooser, 0, msg.String()))
 	}
 	return m, nil
 }
@@ -105,7 +105,7 @@ func (m *chooser) frame() string {
 	for len(lines) < m.height-1 {
 		lines = append(lines, fit(""))
 	}
-	return strings.Join(append(lines, m.theme.Quiet.Render(fit(" "+hints(modeChooser, m.width-1)))), "\n")
+	return strings.Join(append(lines, m.theme.Quiet.Render(fit(" "+hints(modeChooser, 0, m.width-1)))), "\n")
 }
 
 // clock writes t in the zone of now, with the date when t is on another day.

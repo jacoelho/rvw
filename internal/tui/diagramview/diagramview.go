@@ -1,0 +1,265 @@
+// Package diagramview is a diagram of the agent in the terminal UI: the list of its nodes, which holds the
+// selection, and beside it the drawing, which scrolls. It knows no keys and asks for nothing.
+package diagramview
+
+import (
+	"strings"
+
+	"github.com/jacoelho/rvw/internal/reviewapi"
+	"github.com/jacoelho/rvw/internal/tui/cells"
+	"github.com/jacoelho/rvw/internal/tui/rows"
+	"github.com/jacoelho/rvw/internal/tui/theme"
+)
+
+// The changes that the agent marks parts of a diagram with.
+const (
+	added    = "added"
+	removed  = "removed"
+	modified = "modified"
+)
+
+// sign returns the mark of a change, and "" for none.
+func sign(change string) string {
+	switch change {
+	case added:
+		return "+"
+	case removed:
+		return "-"
+	case modified:
+		return "~"
+	}
+	return ""
+}
+
+// Nodes is the list of a diagram's nodes. The zero value is empty.
+type Nodes struct {
+	nodes  []reviewapi.Node
+	cursor int
+	top    int
+	page   int
+}
+
+// Show replaces the nodes and moves the cursor to the first. Nodes keeps list, so the caller must not
+// change it.
+func (n *Nodes) Show(list []reviewapi.Node) { *n = Nodes{nodes: list, page: n.page} }
+
+// Node returns the node at the cursor, and the zero Node when there is none.
+func (n *Nodes) Node() reviewapi.Node {
+	if len(n.nodes) == 0 {
+		return reviewapi.Node{}
+	}
+	return n.nodes[n.cursor]
+}
+
+// Move moves the cursor by i nodes.
+func (n *Nodes) Move(i int) { n.cursor = rows.Clamp(n.cursor+i, len(n.nodes)) }
+
+// Page moves the cursor by i windows.
+func (n *Nodes) Page(i int) { n.Move(i * max(1, n.page-1)) }
+
+// Home moves the cursor to the first node.
+func (n *Nodes) Home() { n.cursor = 0 }
+
+// End moves the cursor to the last node.
+func (n *Nodes) End() { n.Move(len(n.nodes)) }
+
+// Resize sets the number of lines that View draws and keeps the cursor among them.
+func (n *Nodes) Resize(height int) {
+	n.page = height
+	n.top = rows.Scroll(n.top, n.cursor, height, len(n.nodes))
+}
+
+// View draws the list in width cells and the height of the last Resize, with its cursor drawn as cursor.
+func (n *Nodes) View(t theme.Theme, width int, cursor theme.Cursor) string {
+	lines := make([]string, 0, n.page)
+	for i := n.top; i < len(n.nodes) && len(lines) < n.page; i++ {
+		mark := theme.CursorNone
+		if i == n.cursor {
+			mark = cursor
+		}
+		lines = append(lines, nodeLine(t, n.nodes[i], width, mark))
+	}
+	for len(lines) < n.page {
+		lines = append(lines, strings.Repeat(" ", max(0, width)))
+	}
+	return strings.Join(lines, "\n")
+}
+
+// minLabel is the narrowest label worth showing beside the number of files.
+const minLabel = 12
+
+func nodeLine(t theme.Theme, node reviewapi.Node, width int, cursor theme.Cursor) string {
+	change, text := sign(node.Change), t.Row(cursor, t.Text)
+	files := ""
+	if len(node.Files) > 0 {
+		files = " " + FileCount(len(node.Files))
+	}
+	room := width - 4 - t.Meter.Width(files)
+	if room < minLabel {
+		files, room = "", width-4
+	}
+	return text.Render(cursor.Sign()+" ") + t.Row(cursor, signStyle(t, change)).Render(t.Meter.Fit(change, 2)) +
+		text.Render(t.Meter.Fit(node.Label, room)) + t.Row(cursor, t.Quiet).Render(files)
+}
+
+// Drawing is the picture of a diagram with the notes around it. The zero value is empty.
+type Drawing struct {
+	diagram  reviewapi.Diagram
+	node     reviewapi.Node // the one described below the drawing
+	failure  string         // why there is no picture
+	picture  []string
+	intro    []string // the note, and why there is no picture, in lines
+	about    []string // the description of node, in lines
+	widest   int      // cells of the longest line of picture
+	x, y     int      // the first cell and line shown; the lines count from the intro
+	width    int
+	height   int // without the lines below the drawing
+	meter    cells.Meter
+	measured bool
+}
+
+// Show draws another diagram and starts at its top left. Drawing keeps d, so the caller must not change it.
+func (d *Drawing) Show(diagram reviewapi.Diagram) {
+	*d = Drawing{diagram: diagram}
+	picture, err := draw(diagram)
+	if err != nil {
+		d.failure = "The diagram could not be drawn: " + err.Error()
+	}
+	d.picture = picture
+}
+
+// Describe names the node whose note is shown below the drawing.
+func (d *Drawing) Describe(node reviewapi.Node) { d.node = node }
+
+// Resize sets the cells and lines that View draws, and what measures them.
+func (d *Drawing) Resize(meter cells.Meter, width, height int) {
+	if !d.measured || meter != d.meter || width != d.width {
+		d.meter, d.width, d.measured = meter, width, true
+		d.widest = 0
+		for _, line := range d.picture {
+			d.widest = max(d.widest, meter.Width(line))
+		}
+		d.intro = d.wrapped(d.diagram.Note, d.failure)
+	}
+	d.about = nil
+	if d.node.Note != "" {
+		d.about = d.wrapped(d.node.Label + ": " + d.node.Note)
+	}
+	if most := max(0, height/3); len(d.about) > most {
+		d.about = d.about[:most]
+	}
+	d.height = max(0, height-1-len(d.about))
+	d.scroll(0, 0)
+}
+
+// wrapped breaks the texts into lines of the drawing, with an empty line after each.
+func (d *Drawing) wrapped(texts ...string) []string {
+	var out []string
+	for _, text := range texts {
+		if text == "" {
+			continue
+		}
+		for _, line := range d.meter.Wrap(text, d.width-2) {
+			out = append(out, " "+line)
+		}
+		out = append(out, "")
+	}
+	return out
+}
+
+// scroll moves the window by cells and lines, but not past the ends of the drawing.
+func (d *Drawing) scroll(right, down int) {
+	d.x = max(0, min(d.x+right, d.widest-d.width))
+	d.y = max(0, min(d.y+down, len(d.intro)+len(d.picture)-d.height))
+}
+
+// Move scrolls down by n lines.
+func (d *Drawing) Move(n int) { d.scroll(0, n) }
+
+// Sideways scrolls right by n cells.
+func (d *Drawing) Sideways(n int) { d.scroll(n, 0) }
+
+// Page scrolls down by n windows.
+func (d *Drawing) Page(n int) { d.scroll(0, n*max(1, d.height-1)) }
+
+// Home scrolls to the top left.
+func (d *Drawing) Home() { d.x, d.y = 0, 0 }
+
+// End scrolls to the last line.
+func (d *Drawing) End() { d.scroll(0, len(d.intro)+len(d.picture)) }
+
+// View draws the diagram in the size of the last Resize. Its last line has the key to the marks and says
+// where the drawing goes on.
+func (d *Drawing) View(t theme.Theme) string {
+	lines := make([]string, 0, d.height+len(d.about)+1)
+	for i := d.y; len(lines) < d.height; i++ {
+		switch at := i - len(d.intro); {
+		case at < 0:
+			lines = append(lines, t.Quiet.Render(t.Meter.Fit(d.intro[i], d.width)))
+		case at < len(d.picture):
+			lines = append(lines, t.Meter.Line([]cells.Run{{Text: d.picture[at], Style: t.Text}}, d.x, d.width, t.Text))
+		default:
+			lines = append(lines, strings.Repeat(" ", max(0, d.width)))
+		}
+	}
+	for _, line := range d.about {
+		lines = append(lines, t.Text.Render(t.Meter.Fit(line, d.width)))
+	}
+	return strings.Join(append(lines, d.legend(t)), "\n")
+}
+
+func (d *Drawing) legend(t theme.Theme) string {
+	used := make(map[string]bool)
+	for _, n := range d.diagram.Nodes {
+		used[n.Change] = true
+	}
+	for _, e := range d.diagram.Edges {
+		used[e.Change] = true
+	}
+	var out strings.Builder
+	room := d.width
+	put := func(text string, plain bool) {
+		if n := t.Meter.Width(text); n <= room {
+			style := t.Quiet
+			if !plain {
+				style = signStyle(t, strings.TrimSpace(text))
+			}
+			out.WriteString(style.Render(text))
+			room -= n
+		}
+	}
+	for _, change := range []string{added, removed, modified} {
+		if used[change] {
+			put(" "+sign(change), false)
+			put(" "+change+" ", true)
+		}
+	}
+	more := d.more()
+	if n := t.Meter.Width(more); more != "" && n <= room {
+		put(strings.Repeat(" ", room-n), true)
+		put(more, true)
+	}
+	return out.String() + strings.Repeat(" ", max(0, room))
+}
+
+// more names the sides where the drawing goes on.
+func (d *Drawing) more() string {
+	var out strings.Builder
+	for _, side := range []struct {
+		name string
+		more bool
+	}{
+		{"←", d.x > 0},
+		{"→", d.x+d.width < d.widest},
+		{"↑", d.y > 0},
+		{"↓", d.y+d.height < len(d.intro)+len(d.picture)},
+	} {
+		if side.more {
+			out.WriteString(side.name + " ")
+		}
+	}
+	if out.Len() == 0 {
+		return ""
+	}
+	return "more " + out.String()
+}

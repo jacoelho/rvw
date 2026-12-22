@@ -1,0 +1,138 @@
+package diagramview_test
+
+import (
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/charmbracelet/x/ansi"
+
+	"github.com/jacoelho/rvw/internal/reviewapi"
+	"github.com/jacoelho/rvw/internal/tui/cells"
+	"github.com/jacoelho/rvw/internal/tui/diagramview"
+	"github.com/jacoelho/rvw/internal/tui/theme"
+)
+
+func plain() theme.Theme { return theme.New(cells.Meter{}, theme.NoColor) }
+
+func drawn(d reviewapi.Diagram, width, height int) (*diagramview.Drawing, string) {
+	var m diagramview.Drawing
+	m.Show(d)
+	m.Resize(cells.Meter{}, width, height)
+	return &m, ansi.Strip(m.View(plain()))
+}
+
+func pair(from, to reviewapi.Node, edge reviewapi.Edge) reviewapi.Diagram {
+	edge.To = 1
+	return reviewapi.Diagram{Title: "T", Nodes: []reviewapi.Node{from, to}, Edges: []reviewapi.Edge{edge}}
+}
+
+func TestLabelsAreDrawnAsWritten(t *testing.T) {
+	t.Parallel()
+	for _, label := range []string{
+		"<b>M</b>", "`**bold**`", "$$x^2$$", "fa:fa-car go", "a<br>b", `a\nb`, "#35;x", "1. list", `say "hi"`, "日本語", "end", "a|b", "x --> y",
+	} {
+		_, got := drawn(pair(reviewapi.Node{Label: label}, reviewapi.Node{Label: "other"}, reviewapi.Edge{Label: label}), 120, 12)
+		if n := strings.Count(got, label); n != 2 {
+			t.Errorf("label %q is drawn %d times, want on its node and its edge:\n%s", label, n, got)
+		}
+	}
+}
+
+func TestHiddenCharactersInLabelsAreMarked(t *testing.T) {
+	t.Parallel()
+	_, got := drawn(pair(reviewapi.Node{Label: "a\u202eb"}, reviewapi.Node{Label: "c"}, reviewapi.Edge{}), 120, 12)
+	if !strings.Contains(got, "a<U+202E>b") {
+		t.Errorf("the label hides U+202E:\n%s", got)
+	}
+}
+
+func TestChangedPartsCarryTheirSign(t *testing.T) {
+	t.Parallel()
+	_, got := drawn(pair(reviewapi.Node{Label: "new", Change: "added"}, reviewapi.Node{Label: "same"}, reviewapi.Edge{Label: "gone", Change: "removed"}), 120, 12)
+	for _, want := range []string{"│ + new", "- gone", "│ same", "+ added", "- removed"} {
+		if !strings.Contains(got, want) {
+			t.Errorf("the drawing lacks %q:\n%s", want, got)
+		}
+	}
+	if strings.Contains(got, "~") {
+		t.Errorf("the drawing shows a mark that the diagram does not use:\n%s", got)
+	}
+}
+
+func chain(n int) reviewapi.Diagram {
+	d := reviewapi.Diagram{Title: "Chain"}
+	for i := range n {
+		d.Nodes = append(d.Nodes, reviewapi.Node{Label: strings.Repeat(string(rune('a'+i)), 5)})
+		if i > 0 {
+			d.Edges = append(d.Edges, reviewapi.Edge{From: i - 1, To: i})
+		}
+	}
+	return d
+}
+
+func TestScrollingStopsAtTheEndsOfTheDrawing(t *testing.T) {
+	t.Parallel()
+	m, first := drawn(chain(12), 40, 8)
+	if !strings.Contains(first, "aaaaa") || strings.Contains(first, "lllll") || !strings.Contains(first, "more →") {
+		t.Fatalf("the start of a wide drawing is\n%s", first)
+	}
+	m.Sideways(10_000)
+	last := ansi.Strip(m.View(plain()))
+	if !strings.Contains(last, "│ lllll │") || !strings.Contains(last, "more ← ") || strings.Contains(last, "← →") {
+		t.Errorf("the end of a wide drawing is\n%s", last)
+	}
+	m.Home()
+	m.Sideways(-5)
+	m.Move(-3)
+	if got := ansi.Strip(m.View(plain())); got != first {
+		t.Errorf("back at the start the drawing is\n%s\nwant\n%s", got, first)
+	}
+}
+
+func TestViewFillsItsSize(t *testing.T) {
+	t.Parallel()
+	d := chain(3)
+	d.Note = strings.Repeat("a long note ", 20)
+	for _, size := range [][2]int{{99, 30}, {39, 6}, {20, 3}, {10, 1}} {
+		var m diagramview.Drawing
+		m.Show(d)
+		m.Describe(reviewapi.Node{Label: "node", Note: strings.Repeat("why ", 60)})
+		m.Resize(cells.Meter{}, size[0], size[1])
+		lines := strings.Split(ansi.Strip(m.View(plain())), "\n")
+		if len(lines) != size[1] {
+			t.Errorf("%v: %d lines", size, len(lines))
+		}
+		for _, l := range lines {
+			if w := ansi.StringWidth(l); w != size[0] {
+				t.Errorf("%v: a line of %d cells: %q", size, w, l)
+			}
+		}
+	}
+}
+
+func TestLargestDiagramIsDrawn(t *testing.T) {
+	t.Parallel()
+	d := reviewapi.Diagram{Title: "Large"}
+	for range 60 {
+		d.Nodes = append(d.Nodes, reviewapi.Node{Label: strings.Repeat("\u202e", 33)})
+	}
+	for i := range 150 {
+		d.Edges = append(d.Edges, reviewapi.Edge{From: i % 60, To: (i + 1 + i/60) % 60, Label: strings.Repeat("\u202e", 33)})
+	}
+	if _, got := drawn(d, 100, 30); strings.Contains(got, "could not be drawn") {
+		t.Errorf("the largest diagram of a seed is refused:\n%s", got)
+	}
+}
+
+func TestNodesShowMarksAndFiles(t *testing.T) {
+	t.Parallel()
+	var m diagramview.Nodes
+	m.Show([]reviewapi.Node{{Label: "server", Change: "modified", Files: []int{1, 2}}, {Label: "one", Files: []int{0}}, {Label: "none"}})
+	m.Move(1)
+	m.Resize(4)
+	want := []string{"  ~ server         2 files", "▸   one             1 file", "    none                  ", strings.Repeat(" ", 26)}
+	if got := strings.Split(ansi.Strip(m.View(plain(), 26, theme.CursorActive)), "\n"); !slices.Equal(got, want) {
+		t.Errorf("View =\n%s\nwant\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
+	}
+}

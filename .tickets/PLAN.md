@@ -38,7 +38,7 @@ Tickets 01 to 03 change the server and the web UI only, so the TUI starts on one
 - [x] [Finish the review from the TUI](08-finish.md)
 - [x] [Run the TUI when a human starts rvw in a terminal](09-human-terminal.md)
 - [x] [Open the TUI in a pane beside the agent](10-pane.md)
-- [ ] [Show diagrams](11-diagrams.md)
+- [x] [Show diagrams](11-diagrams.md)
 - [ ] [Use the mouse](12-mouse.md)
 - [ ] [Do everything the web UI does](13-parity.md)
 
@@ -138,3 +138,7 @@ Tickets 01 to 03 change the server and the web UI only, so the TUI starts on one
 - TUL-35 Tested: cmd/rvw/start_test.go TestSignalGivesTheTerminalBack
 - TUL-36 Tested: cmd/rvw/start_test.go TestAttachToAnUnknownReviewNamesIt
 - TUL-37 Tested: internal/pane/pane_test.go TestHerdrPaneIsClosedWhenItsCommandCannotRun
+- TUR-58 Tested: internal/tui/diagrams_internal_test.go TestReviewOpensOnItsFirstDiagram
+- TUR-59 Tested: internal/tui/diagrams_internal_test.go TestEnterOnANodeWithFilesListsThemInShownOrder
+- TUR-60 Tested: internal/tui/diagrams_internal_test.go TestEnterOnANodeWithoutFilesDoesNothing
+- TUR-61 Tested: internal/tui/diagrams_internal_test.go TestRefreshWithoutDiagramsShowsTheFiles

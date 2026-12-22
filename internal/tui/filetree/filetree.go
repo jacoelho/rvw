@@ -3,6 +3,7 @@
 package filetree
 
 import (
+	"cmp"
 	"fmt"
 	"slices"
 	"strings"
@@ -94,6 +95,29 @@ func (m *Model) Select(file int) {
 	if at := m.find(func(r reviewapi.ArrangementRow) bool { return r.File != nil && *r.File == file }); at >= 0 {
 		m.cursor = at
 	}
+}
+
+// Reveal moves the cursor to a file and expands the groups around it. It returns false, and stays, when no
+// row has the file.
+func (m *Model) Reveal(file int) bool {
+	at := slices.IndexFunc(m.rows, func(r reviewapi.ArrangementRow) bool { return r.File != nil && *r.File == file })
+	if at < 0 {
+		return false
+	}
+	m.expandAbove(at)
+	m.cursor = slices.Index(m.shown, at)
+	return true
+}
+
+// Sort puts files in the order of the list. Files without a row come last.
+func (m *Model) Sort(files []int) {
+	rank := make(map[int]int, len(m.rows))
+	for i, r := range m.rows {
+		if r.File != nil {
+			rank[*r.File] = i - len(m.rows)
+		}
+	}
+	slices.SortStableFunc(files, func(a, b int) int { return cmp.Or(cmp.Compare(rank[a], rank[b]), cmp.Compare(a, b)) })
 }
 
 // Page moves the cursor by n windows.

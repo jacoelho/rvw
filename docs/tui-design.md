@@ -176,7 +176,7 @@ receiving a message. The column "What the user can ask" lists what each componen
 | `filetree` | selected file, toggles by row key, scroll, filter text | arrangement rows, viewed marks, counts | show file, go to diff, toggle viewed for a file or group, order changed, filter changed |
 | `diffview` | cursor line, range, scroll both ways, wrap, open gaps | one file's diff, its comments | comment on target, edit, delete, still applies, expand gap, toggle viewed, changed symbols |
 | `composer` | text, cursor | starting text | save, discard |
-| `diagramview` | selected node, scroll both ways | one diagram | open file |
+| `diagramview` | `Nodes`: the selected node. `Drawing`: scroll both ways | one diagram | the files of the selected node |
 | `ifaceview` | selected row, filter | one report page | next page, package filter, scope details, open file at line |
 | `palette` | query, selected result | ranked files, content matches | query changed, open file at line |
 | `finish` | selected part and button, comment at the cursor, agent-only filter | comments, the drawn summary and editor boxes, a note | next part or button, agent only, the comment or the button that is selected |
@@ -405,6 +405,9 @@ Under 100 columns one panel fills the screen, and `tab` switches.
                                 │
  enter open file  esc back to file  ctrl+s finish  tab drawing  d D diagram  q quit  ? keys
 ```
+
+The drawing has square boxes, because sketch marks nothing in text itself: rvw puts the signs into the labels. The
+legend below it also names the sides that go on (`more ← → ↑ ↓`). A node with several files shows them in a dialog.
 
 ### Interface changes
 

@@ -35,6 +35,9 @@ func (m *root) resize() {
 	height := max(0, m.height-chrome)
 	m.tree.Resize(height)
 	m.diff.Resize(m.theme.Meter, m.diffWidth(), height)
+	m.diagrams.nodes.Resize(height)
+	m.diagrams.drawing.Describe(m.diagrams.nodes.Node())
+	m.diagrams.drawing.Resize(m.theme.Meter, m.diffWidth(), height)
 	if m.finish != nil {
 		m.resizeFinish()
 	} else if e := m.editor; e != nil {
@@ -117,6 +120,8 @@ func (m *root) frame() string {
 		return m.ask(screen, "Delete all", "Delete "+plural(len(m.deletingAll), "comment")+"?")
 	case dialogDiscard:
 		return m.ask(screen, "Discard review", "Discard this review?\n\nIts comments and its summary are deleted, and the agent gets no review.")
+	case dialogNodeFiles:
+		return m.nodeFilesBox(screen)
 	case dialogEnded:
 		return m.ask(screen, m.endedTitle(), strings.TrimSpace(m.lastWords.text+"\n\n"+m.lastWords.copied))
 	case dialogKeys:
@@ -132,7 +137,7 @@ func (m *root) bottom() string {
 	if m.flash != "" && !m.mode().alone() {
 		return m.theme.Text.Render(m.theme.Meter.Fit(" "+m.flash, m.width))
 	}
-	return m.theme.Quiet.Render(m.theme.Meter.Fit(" "+hints(m.mode(), m.width-1), m.width))
+	return m.theme.Quiet.Render(m.theme.Meter.Fit(" "+hints(m.mode(), m.has(), m.width-1), m.width))
 }
 
 func blank(width, height int) string {
@@ -156,19 +161,49 @@ func (m *root) header() string {
 	if !m.loaded {
 		return m.theme.Quiet.Render(m.theme.Meter.Fit(" rvw", m.width))
 	}
-	files := len(m.session.Files)
-	view, right := "[1 Files]", fmt.Sprintf("%d/%d", m.viewed, files)
-	if m.width >= 2*minWidth {
-		view = fmt.Sprintf("[1 Files %d]", files)
+	view, right := m.tabs(), fmt.Sprintf("%d/%d", m.viewed, len(m.session.Files))
+	if m.countsFit() {
 		right += fmt.Sprintf(" viewed  %s", plural(len(m.session.Comments), "comment"))
 	}
 	left := view
 	if name := " rvw  " + m.session.Source + "  "; m.theme.Meter.Width(name+view+right)+1 <= m.width || m.width >= twoPanels {
 		room := m.width - m.theme.Meter.Width(view+right) - 1
-		left = strings.TrimRight(m.theme.Meter.Fit(name, min(room, m.theme.Meter.Width(name))), " ") + "  " + view
+		left = trimEnd(m.theme.Meter.Fit(name, min(room, m.theme.Meter.Width(name)))) + "  " + view
 	}
 	return m.ends(left, right, m.width, m.theme.Text)
 }
+
+// countsFit reports whether the header is wide enough for how much each view has.
+func (m *root) countsFit() bool { return m.width >= 2*minWidth }
+
+// tabs draws the views that have content, each with its key, and the shown one in brackets.
+func (m *root) tabs() string {
+	var out strings.Builder
+	for _, tab := range []struct {
+		name  string
+		count int
+		view  view
+	}{
+		{"1 Files", len(m.session.Files), viewFiles},
+		{"2 Diagrams", len(m.session.Diagrams), viewDiagrams},
+	} {
+		if tab.count == 0 && tab.view != viewFiles {
+			continue
+		}
+		text := tab.name
+		if m.countsFit() {
+			text += fmt.Sprintf(" %d", tab.count)
+		}
+		if tab.view == m.view {
+			out.WriteString("[" + text + "]")
+		} else {
+			out.WriteString(" " + text + " ")
+		}
+	}
+	return trimEnd(out.String())
+}
+
+func trimEnd(text string) string { return strings.TrimRight(text, " ") }
 
 func plural(n int, noun string) string {
 	if n == 1 {
@@ -178,14 +213,18 @@ func plural(n int, noun string) string {
 }
 
 func (m *root) panels() string {
-	if m.width < twoPanels {
-		if m.focus == panelDiff {
-			return m.diffPanel(m.width)
-		}
-		return m.listPanel(m.width)
+	list, content := m.listPanel, m.diffPanel
+	if m.view == viewDiagrams {
+		list, content = m.nodesPanel, m.drawingPanel
 	}
-	left := strings.Split(m.listPanel(listWidth-1), "\n")
-	right := strings.Split(m.diffPanel(m.diffWidth()), "\n")
+	if m.width < twoPanels {
+		if m.focused() == panelDiff {
+			return content(m.width)
+		}
+		return list(m.width)
+	}
+	left := strings.Split(list(listWidth-1), "\n")
+	right := strings.Split(content(m.diffWidth()), "\n")
 	for i := range left {
 		border := m.theme.Quiet.Render(" │")
 		if i == 1 {
@@ -202,7 +241,7 @@ func (m *root) title(p panel, left, right string, width int) string {
 }
 
 func (m *root) titleStyle(p panel) lipgloss.Style {
-	if p == m.focus {
+	if p == m.focused() {
 		return m.theme.Strong
 	}
 	return m.theme.Text
@@ -217,7 +256,7 @@ const (
 )
 
 func (m *root) weight(p panel) weight {
-	if p == m.focus {
+	if p == m.focused() {
 		return heavy
 	}
 	return light
@@ -248,7 +287,7 @@ func (m *root) sides() string {
 }
 
 func (m *root) cursor(p panel) theme.Cursor {
-	if p == m.focus && m.finish == nil {
+	if p == m.focused() && m.finish == nil && m.dialog == dialogNone {
 		return theme.CursorActive
 	}
 	return theme.CursorResting
@@ -306,7 +345,7 @@ const quitText = "Quit this view of the review?\n\n" +
 
 func (m *root) keysLines() []string {
 	var lines []string
-	for _, e := range available(m.panelMode()) {
+	for _, e := range available(m.panelMode(), m.has()) {
 		lines = append(lines, m.theme.Meter.Fit(e.name, 11)+e.help)
 	}
 	return lines

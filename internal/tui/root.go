@@ -11,6 +11,7 @@ import (
 	"github.com/jacoelho/rvw/internal/reviewclient"
 	"github.com/jacoelho/rvw/internal/tui/diffview"
 	"github.com/jacoelho/rvw/internal/tui/filetree"
+	"github.com/jacoelho/rvw/internal/tui/rows"
 	"github.com/jacoelho/rvw/internal/tui/theme"
 )
 
@@ -31,6 +32,7 @@ const (
 	dialogDelete
 	dialogDeleteAll
 	dialogDiscard
+	dialogNodeFiles
 	dialogEnded // the review is over, and the human has yet to read how
 )
 
@@ -78,6 +80,8 @@ type root struct { //nolint:govet // fieldalignment: grouped by what the fields 
 	keysTop  int
 	focus    panel
 	dialog   dialog
+	view     view
+	diagrams diagramsView
 
 	finish      *finishing          // nil when the Finish screen is closed
 	deletingAll []reviewapi.Comment // what dialogDeleteAll asks about
@@ -157,7 +161,7 @@ func (m *root) update(msg tea.Msg) tea.Cmd {
 
 func (m *root) press(msg tea.KeyPressMsg) tea.Cmd {
 	m.flash = ""
-	a := resolve(m.mode(), msg.String())
+	a := resolve(m.mode(), m.has(), msg.String())
 	switch {
 	case msg.IsRepeat && msg.String() == keyCtrlS:
 		return nil
@@ -239,7 +243,11 @@ func (m *root) showReview(msg reviewLoaded) tea.Cmd {
 		}
 	}
 	m.arrangement = msg.arrangement.Version
+	m.setDiagrams()
 	if first {
+		if m.has()&hasDiagrams != 0 { // REQ-NAV-014
+			m.view = viewDiagrams
+		}
 		return tea.Batch(m.loadStatus(), m.follow())
 	}
 	return m.follow()
@@ -338,6 +346,8 @@ func (m *root) mode() mode {
 		return modeDeleteAllQuestion
 	case dialogDiscard:
 		return modeDiscardQuestion
+	case dialogNodeFiles:
+		return modeNodeFiles
 	case dialogEnded:
 		if m.lastWords.review != "" {
 			return modeNotDelivered
@@ -354,6 +364,15 @@ func (m *root) panelMode() mode {
 	}
 	if m.finish != nil {
 		return m.finishMode()
+	}
+	if m.view == viewDiagrams {
+		switch {
+		case m.diagrams.focus == panelDiff:
+			return modeDrawing
+		case len(m.diagrams.nodes.Node().Files) == 0:
+			return modeNodeWithoutFiles
+		}
+		return modeNode
 	}
 	if m.focus == panelDiff {
 		return m.diffMode()
@@ -391,11 +410,9 @@ func (m *root) act(a action) tea.Cmd {
 	case actPageUp, actPageDown, actHome, actEnd:
 		return m.jump(a)
 	case actNextFile:
-		m.tree.MoveFile(1)
-		return m.follow()
+		return m.nextFile(1)
 	case actPreviousFile:
-		m.tree.MoveFile(-1)
-		return m.follow()
+		return m.nextFile(-1)
 	case actNextHunk:
 		m.diff.MoveHunk(1)
 	case actPreviousHunk:
@@ -443,15 +460,33 @@ func (m *root) act(a action) tea.Cmd {
 	case actDropText:
 		m.dialog = dialogNone
 		m.closeEditor()
+	case actShowFiles, actShowDiagrams, actNextDiagram, actPreviousDiagram, actLeft, actRight, actOpenNode, actOpenNodeFile:
+		return m.actInDiagrams(a)
 	default:
 		return m.actInFinish(a)
 	}
 	return nil
 }
 
+func (m *root) nextFile(step int) tea.Cmd {
+	m.view = viewFiles
+	m.tree.MoveFile(step)
+	return m.follow()
+}
+
+// focused returns the panel of the shown view that has the keys.
+func (m *root) focused() panel {
+	if m.view == viewDiagrams {
+		return m.diagrams.focus
+	}
+	return m.focus
+}
+
 // nextPanel goes round the list, the old side when the diff is side by side, and the diff's new side.
 func (m *root) nextPanel() {
 	switch {
+	case m.view == viewDiagrams:
+		m.diagrams.focus = panelDiff - m.diagrams.focus
 	case m.focus == panelList:
 		m.focus = panelDiff
 		m.diff.SetSide(diffview.New)
@@ -469,8 +504,14 @@ func (m *root) move(n int) tea.Cmd {
 	switch {
 	case m.dialog == dialogKeys:
 		m.keysTop += n
+	case m.dialog == dialogNodeFiles:
+		m.diagrams.at = rows.Clamp(m.diagrams.at+n, len(m.diagrams.files))
 	case m.finish != nil:
 		m.finish.view.Move(n)
+	case m.view == viewDiagrams && m.diagrams.focus == panelDiff:
+		m.diagrams.drawing.Move(n)
+	case m.view == viewDiagrams:
+		m.diagrams.nodes.Move(n)
 	case m.focus == panelDiff && m.diff.Selecting():
 		m.diff.Extend(n)
 	case m.focus == panelDiff:
@@ -494,6 +535,10 @@ func (m *root) jump(a action) tea.Cmd {
 	switch {
 	case m.finish != nil:
 		r = &m.finish.view
+	case m.view == viewDiagrams && m.diagrams.focus == panelDiff:
+		r = &m.diagrams.drawing
+	case m.view == viewDiagrams:
+		r = &m.diagrams.nodes
 	case m.focus == panelDiff:
 		r = &m.diff
 	}

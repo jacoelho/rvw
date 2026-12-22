@@ -120,6 +120,8 @@ linters:
             - golang.org/x/exp/apidiff$
             - golang.org/x/sys/unix$
             - golang.org/x/tools/go/packages$
+            - tuios.dev/sketch$
+            - tuios.dev/sketch/text$
           deny:
             - pkg: encoding/json$
               desc: use encoding/json/v2 and encoding/json/jsontext
@@ -224,6 +226,7 @@ linters:
             - github.com/jacoelho/rvw/internal/tui/cells$
             - github.com/jacoelho/rvw/internal/tui/composer$
             - github.com/jacoelho/rvw/internal/tui/finish$
+            - github.com/jacoelho/rvw/internal/tui/diagramview$
             - github.com/jacoelho/rvw/internal/tui/diffview$
             - github.com/jacoelho/rvw/internal/tui/filetree$
             - github.com/jacoelho/rvw/internal/tui/rows$
@@ -273,6 +276,21 @@ linters:
             - github.com/jacoelho/rvw/internal/tui/theme$
             - github.com/jacoelho/rvw/internal/worddiff$
             - charm.land/lipgloss/v2$
+
+        tui-diagramview-production:
+          list-mode: strict
+          files:
+            - "**/internal/tui/diagramview/*.go"
+            - "!**/*_test.go"
+          allow:
+            - $gostd
+            - charm.land/lipgloss/v2$
+            - github.com/jacoelho/rvw/internal/reviewapi$
+            - github.com/jacoelho/rvw/internal/tui/cells$
+            - github.com/jacoelho/rvw/internal/tui/rows$
+            - github.com/jacoelho/rvw/internal/tui/theme$
+            - tuios.dev/sketch$
+            - tuios.dev/sketch/text$
 
         tui-composer-production:
           list-mode: strict

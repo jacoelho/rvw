@@ -287,3 +287,23 @@ Case: the browser edited one of the comments a second earlier.
 
 Assumed: Where the terminal reports key repeats, a repeated Ctrl+S does nothing.
 Case: the human holds Ctrl+S in the diff.
+
+## TUR-58 First screen of a review with diagrams
+
+Assumed: The TUI opens on the first diagram.
+Case: the agent's seed has two diagrams.
+
+## TUR-59 Diagram node with several files
+
+Assumed: `Enter` shows the node's files in the order of the file list, and the human chooses one.
+Case: a node names three files in another order than the review steps.
+
+## TUR-60 Diagram node without files
+
+Assumed: `Enter` does nothing, and the bottom row does not offer it.
+Case: a node for a service outside the repository.
+
+## TUR-61 Refresh that removes the diagrams
+
+Assumed: The TUI shows the files, and the diagram keys are gone.
+Case: the human reads a diagram while another client refreshes to a review without any.
