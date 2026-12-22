@@ -25,8 +25,8 @@ const (
 	hintDelete = "delete"
 )
 
-// action is what a key does. The table below is the one place that ties keys to actions, so the bottom
-// row and the keys window cannot disagree with what a key does.
+// action is what a key does. Only the table of entries may tie a key to one: the bottom row and the keys
+// window are made from that table.
 type action uint8
 
 const (
@@ -121,13 +121,13 @@ const (
 )
 
 type binding struct {
-	key  string // as tea.KeyPressMsg.String names it
+	key  string
 	does action
 }
 
 // entry is one line of the keys window. It may hold two opposite keys, such as next and previous.
 type entry struct {
-	name     string // the keys as the user reads them
+	name     string
 	help     string
 	hint     string // for the bottom row; empty leaves the entry out of it
 	bindings []binding
