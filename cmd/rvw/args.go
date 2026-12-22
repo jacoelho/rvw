@@ -44,7 +44,6 @@ const (
 	modeReview mode = iota
 	// modeValidate checks the seed against the source instead of starting a review (REQ-CMT-015).
 	modeValidate
-	// modeAttach shows the review of a running rvw in this terminal.
 	modeAttach
 	modeHelp
 )

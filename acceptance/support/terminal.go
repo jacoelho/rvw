@@ -52,9 +52,8 @@ type Terminal struct {
 	shown    Screen
 	// drawing guards the emulator. A reply that the program does not read can hold it, so waits use
 	// showing alone and stay bounded.
-	drawing sync.Mutex
-	showing sync.Mutex
-	// frameOpen is set between the start and the end of a synchronized update.
+	drawing   sync.Mutex
+	showing   sync.Mutex
 	frameOpen bool
 }
 
