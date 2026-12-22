@@ -300,7 +300,6 @@ func bottomRow(s support.Screen) string {
 	return rows[len(rows)-1]
 }
 
-// hints splits the bottom row at the two spaces between hints.
 func hints(s support.Screen) []string { return strings.Split(strings.TrimSpace(bottomRow(s)), "  ") }
 
 func startReview(t *testing.T, w *support.World) (binary string) {

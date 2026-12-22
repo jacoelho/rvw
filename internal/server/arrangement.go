@@ -67,7 +67,7 @@ func (s *Server) orderSteps(order reviewapi.Order) (steps []arrangement.Step, ok
 	}
 }
 
-// rankLimit bounds the files of one file search (TUR-34).
+// rankLimit bounds the files of one file search.
 const rankLimit = 50
 
 // getFiles serves the file search. Equal matches keep the shown order; a request that names no

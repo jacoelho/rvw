@@ -73,7 +73,7 @@ func registeredRoutes(t *testing.T, dir string) []string {
 }
 
 // requireScenario fails the test when the base build's replies show that the scenario covers less
-// than it must: a status it meant to reach, a refusal the ticket names, or a route.
+// than it must: a status it meant to reach, an expected refusal, or a route.
 func requireScenario(t *testing.T, base []exchange, routes []string) {
 	t.Helper()
 	mux := http.NewServeMux()

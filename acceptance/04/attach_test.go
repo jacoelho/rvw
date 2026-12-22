@@ -323,7 +323,6 @@ func openedURLs(t *testing.T, path string, calls int) []string {
 	return urls
 }
 
-// eventually reports whether condition holds within 5 s.
 func eventually(condition func() bool) bool {
 	for end := time.Now().Add(5 * time.Second); time.Now().Before(end); time.Sleep(10 * time.Millisecond) {
 		if condition() {
