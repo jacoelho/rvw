@@ -58,6 +58,7 @@ func (m *root) diffWidth() int {
 func (m *root) View() tea.View {
 	v := tea.NewView(m.frame())
 	v.AltScreen = true
+	v.MouseMode = tea.MouseModeCellMotion
 	v.KeyboardEnhancements.ReportEventTypes = true
 	v.Cursor = m.textCursor()
 	return v
@@ -161,7 +162,7 @@ func (m *root) header() string {
 	if !m.loaded {
 		return m.theme.Quiet.Render(m.theme.Meter.Fit(" rvw", m.width))
 	}
-	view, right := m.tabs(), fmt.Sprintf("%d/%d", m.viewed, len(m.session.Files))
+	view, right := m.drawnTabs(), fmt.Sprintf("%d/%d", m.viewed, len(m.session.Files))
 	if m.countsFit() {
 		right += fmt.Sprintf(" viewed  %s", plural(len(m.session.Comments), "comment"))
 	}
@@ -176,28 +177,37 @@ func (m *root) header() string {
 // countsFit reports whether the header is wide enough for how much each view has.
 func (m *root) countsFit() bool { return m.width >= 2*minWidth }
 
-// tabs draws the views that have content, each with its key, and the shown one in brackets.
-func (m *root) tabs() string {
-	var out strings.Builder
-	for _, tab := range []struct {
-		name  string
-		count int
-		view  view
-	}{
-		{"1 Files", len(m.session.Files), viewFiles},
-		{"2 Diagrams", len(m.session.Diagrams), viewDiagrams},
-	} {
-		if tab.count == 0 && tab.view != viewFiles {
-			continue
+// tab is the name of a view in the header, with its key.
+type tab struct {
+	text string
+	view view
+}
+
+// tabs returns the views that have content.
+func (m *root) tabs() []tab {
+	var out []tab
+	add := func(name string, count int, v view) {
+		if count == 0 && v != viewFiles {
+			return
 		}
-		text := tab.name
 		if m.countsFit() {
-			text += fmt.Sprintf(" %d", tab.count)
+			name += fmt.Sprintf(" %d", count)
 		}
+		out = append(out, tab{name, v})
+	}
+	add("1 Files", len(m.session.Files), viewFiles)
+	add("2 Diagrams", len(m.session.Diagrams), viewDiagrams)
+	return out
+}
+
+// drawnTabs draws the names of the views, the shown one in brackets.
+func (m *root) drawnTabs() string {
+	var out strings.Builder
+	for _, tab := range m.tabs() {
 		if tab.view == m.view {
-			out.WriteString("[" + text + "]")
+			out.WriteString("[" + tab.text + "]")
 		} else {
-			out.WriteString(" " + text + " ")
+			out.WriteString(" " + tab.text + " ")
 		}
 	}
 	return trimEnd(out.String())

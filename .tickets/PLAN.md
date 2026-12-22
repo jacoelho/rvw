@@ -39,7 +39,7 @@ Tickets 01 to 03 change the server and the web UI only, so the TUI starts on one
 - [x] [Run the TUI when a human starts rvw in a terminal](09-human-terminal.md)
 - [x] [Open the TUI in a pane beside the agent](10-pane.md)
 - [x] [Show diagrams](11-diagrams.md)
-- [ ] [Use the mouse](12-mouse.md)
+- [x] [Use the mouse](12-mouse.md)
 - [ ] [Do everything the web UI does](13-parity.md)
 
 ## Gaps
@@ -142,3 +142,7 @@ Tickets 01 to 03 change the server and the web UI only, so the TUI starts on one
 - TUR-59 Tested: internal/tui/diagrams_internal_test.go TestEnterOnANodeWithFilesListsThemInShownOrder
 - TUR-60 Tested: internal/tui/diagrams_internal_test.go TestEnterOnANodeWithoutFilesDoesNothing
 - TUR-61 Tested: internal/tui/diagrams_internal_test.go TestRefreshWithoutDiagramsShowsTheFiles
+- TUR-62 Tested: internal/tui/mouse_internal_test.go TestWheelScrollsThePanelUnderTheMouse
+- TUR-63 Tested: internal/tui/mouse_internal_test.go TestClickDoesNotLoseText
+- TUR-64 Tested: internal/tui/mouse_internal_test.go TestSecondClickOnANodeOpensItsFile
+- TUR-65 Tested: internal/tui/mouse_internal_test.go TestDragOverNumbersOnly

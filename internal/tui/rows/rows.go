@@ -14,3 +14,33 @@ func Scroll(top, cursor, height, count int) int {
 
 // Clamp returns the row nearest to i among count rows, and 0 when there are none.
 func Clamp(i, count int) int { return max(0, min(i, count-1)) }
+
+// Window is the part of a list that is on the screen. It follows the cursor, and can be scrolled away from
+// it until the cursor moves. The zero value has no lines.
+type Window struct {
+	top, height   int
+	cursor, count int
+}
+
+// Follow sets the lines of the window, the cursor and the number of rows. It shows the cursor when one of
+// them changes.
+func (w *Window) Follow(cursor, height, count int) {
+	if next := (Window{top: w.top, height: height, cursor: cursor, count: count}); next != *w {
+		*w = next
+		w.top = Scroll(w.top, cursor, height, count)
+	}
+}
+
+// Scroll moves the window by n rows and leaves the cursor.
+func (w *Window) Scroll(n int) { w.top = max(0, min(w.top+n, w.count-w.height)) }
+
+// Height returns the lines of the window.
+func (w *Window) Height() int { return w.height }
+
+// Rows returns the first shown row and the row after the last.
+func (w *Window) Rows() (from, to int) { return w.top, min(w.count, w.top+w.height) }
+
+// At returns the row on a line of the window, and false when there is none.
+func (w *Window) At(line int) (int, bool) {
+	return w.top + line, 0 <= line && line < w.height && w.top+line < w.count
+}

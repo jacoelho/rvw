@@ -147,6 +147,31 @@ func (m *Model) End() { m.Move(len(m.shown)) }
 
 func (m *Model) scroll() { m.top = rows.Scroll(m.top, m.cursor, m.listHeight()/each, len(m.shown)) }
 
+// Click moves the focus to the part at the cell x, y of the view, whose summary takes that many rows, and the
+// cursor to the comment there. It returns true on a button, which then has the focus.
+func (m *Model) Click(x, y, summary int) bool {
+	buttons := m.buttonRows()
+	if row := y - m.height + len(buttons); 0 <= row && row < len(buttons) {
+		for _, b := range buttons[row] {
+			if from, to := m.buttonAt(buttons[row], b); from <= x && x < to {
+				m.focus, m.button = Buttons, b
+				m.scroll()
+				return true
+			}
+		}
+		return false
+	}
+	line := y - summary - m.Space() - 1
+	switch {
+	case y < summary:
+		m.focus = Summary
+	case 0 <= line && line < m.listHeight()/each*each && m.top+line/each < len(m.shown):
+		m.focus, m.cursor = Comments, m.top+line/each
+	}
+	m.scroll()
+	return false
+}
+
 // Resize sets the cells and lines that View draws.
 func (m *Model) Resize(width, height int) {
 	m.width, m.height = width, height
@@ -280,7 +305,7 @@ func place(c *reviewapi.Comment) string {
 
 // drawButtons draws a row of buttons: discarding at the left, the others at the right.
 func (m *Model) drawButtons(t theme.Theme, row []Button) string {
-	var left, right strings.Builder
+	var out strings.Builder
 	used := 0
 	for _, b := range row {
 		cursor, style := theme.CursorNone, t.Text
@@ -290,14 +315,25 @@ func (m *Model) drawButtons(t theme.Theme, row []Button) string {
 		if m.focus == Buttons && b == m.button {
 			cursor = theme.CursorActive
 		}
-		text := cursor.Sign() + " " + labels[b]
-		used += len(labels[b]) + 3
-		part := t.Row(cursor, style).Render(text) + " "
-		if b == Discard {
-			left.WriteString(part)
-		} else {
-			right.WriteString(part)
+		from, to := m.buttonAt(row, b)
+		out.WriteString(strings.Repeat(" ", max(0, from-used)))
+		out.WriteString(t.Row(cursor, style).Render(cursor.Sign() + " " + labels[b]))
+		used = to
+	}
+	return out.String() + strings.Repeat(" ", max(0, m.width-used))
+}
+
+// buttonAt returns the cells of a button in its row: the first and the one after the last.
+func (m *Model) buttonAt(row []Button, b Button) (from, to int) {
+	size := func(b Button) int { return len(labels[b]) + 2 }
+	if b == Discard {
+		return 0, size(b)
+	}
+	from = m.width
+	for _, other := range row {
+		if other >= b {
+			from -= size(other) + 1
 		}
 	}
-	return left.String() + strings.Repeat(" ", max(0, m.width-used)) + right.String()
+	return from, from + size(b)
 }

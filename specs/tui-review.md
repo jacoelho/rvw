@@ -307,3 +307,23 @@ Case: a node for a service outside the repository.
 
 Assumed: The TUI shows the files, and the diagram keys are gone.
 Case: the human reads a diagram while another client refreshes to a review without any.
+
+## TUR-62 Mouse wheel
+
+Assumed: The wheel scrolls the panel under the pointer by 3 rows and does not change the file that is shown.
+Case: the diff has the focus and the human turns the wheel over the file list.
+
+## TUR-63 Mouse while a question or an editor is open
+
+Assumed: Clicks outside the editor or the question do nothing.
+Case: the human clicks another file while a comment has unsaved text.
+
+## TUR-64 Clicks in lists
+
+Assumed: One click selects a file or a diagram node, and a click on the selected node opens it.
+Case: the human clicks the same diagram node twice.
+
+## TUR-65 Dragging over the text of a diff
+
+Assumed: Only a drag that starts on a line number selects lines.
+Case: the human drags over the code of three lines.

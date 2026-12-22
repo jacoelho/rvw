@@ -35,13 +35,12 @@ func sign(change string) string {
 type Nodes struct {
 	nodes  []reviewapi.Node
 	cursor int
-	top    int
-	page   int
+	window rows.Window
 }
 
 // Show replaces the nodes and moves the cursor to the first. Nodes keeps list, so the caller must not
 // change it.
-func (n *Nodes) Show(list []reviewapi.Node) { *n = Nodes{nodes: list, page: n.page} }
+func (n *Nodes) Show(list []reviewapi.Node) { *n = Nodes{nodes: list} }
 
 // Node returns the node at the cursor, and the zero Node when there is none.
 func (n *Nodes) Node() reviewapi.Node {
@@ -55,7 +54,7 @@ func (n *Nodes) Node() reviewapi.Node {
 func (n *Nodes) Move(i int) { n.cursor = rows.Clamp(n.cursor+i, len(n.nodes)) }
 
 // Page moves the cursor by i windows.
-func (n *Nodes) Page(i int) { n.Move(i * max(1, n.page-1)) }
+func (n *Nodes) Page(i int) { n.Move(i * max(1, n.window.Height()-1)) }
 
 // Home moves the cursor to the first node.
 func (n *Nodes) Home() { n.cursor = 0 }
@@ -63,23 +62,34 @@ func (n *Nodes) Home() { n.cursor = 0 }
 // End moves the cursor to the last node.
 func (n *Nodes) End() { n.Move(len(n.nodes)) }
 
-// Resize sets the number of lines that View draws and keeps the cursor among them.
-func (n *Nodes) Resize(height int) {
-	n.page = height
-	n.top = rows.Scroll(n.top, n.cursor, height, len(n.nodes))
+// Resize sets the number of lines that View draws and keeps the cursor among them, unless Scroll moved the
+// list away from it.
+func (n *Nodes) Resize(height int) { n.window.Follow(n.cursor, height, len(n.nodes)) }
+
+// Scroll moves the drawn part of the list by i nodes, until the cursor moves.
+func (n *Nodes) Scroll(i int) { n.window.Scroll(i) }
+
+// Click moves the cursor to the node on a line of the view. It returns true when the cursor was there already.
+func (n *Nodes) Click(line int) bool {
+	row, ok := n.window.At(line)
+	if !ok || row == n.cursor {
+		return ok
+	}
+	n.cursor = row
+	return false
 }
 
 // View draws the list in width cells and the height of the last Resize, with its cursor drawn as cursor.
 func (n *Nodes) View(t theme.Theme, width int, cursor theme.Cursor) string {
-	lines := make([]string, 0, n.page)
-	for i := n.top; i < len(n.nodes) && len(lines) < n.page; i++ {
+	lines := make([]string, 0, n.window.Height())
+	for i, to := n.window.Rows(); i < to; i++ {
 		mark := theme.CursorNone
 		if i == n.cursor {
 			mark = cursor
 		}
 		lines = append(lines, nodeLine(t, n.nodes[i], width, mark))
 	}
-	for len(lines) < n.page {
+	for len(lines) < n.window.Height() {
 		lines = append(lines, strings.Repeat(" ", max(0, width)))
 	}
 	return strings.Join(lines, "\n")

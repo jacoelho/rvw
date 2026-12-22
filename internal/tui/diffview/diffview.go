@@ -366,6 +366,9 @@ func (m *Model) SetSide(s Side) {
 
 // Resize sets the cells and lines that View draws, and what measures them. It keeps the cursor on the screen.
 func (m *Model) Resize(meter cells.Meter, width, height int) {
+	if meter == m.meter && width == m.width && height == m.page {
+		return
+	}
 	m.page = height
 	if meter != m.meter || width != m.width {
 		m.meter, m.width = meter, width
@@ -375,6 +378,54 @@ func (m *Model) Resize(meter cells.Meter, width, height int) {
 	}
 	m.fit()
 	m.scroll()
+}
+
+// Scroll moves the view by n rows. The cursor stays in it, except while lines are selected or there is an
+// inset.
+func (m *Model) Scroll(n int) {
+	m.top = max(0, min(m.top+n, len(m.rows)-m.page))
+	if in := max(m.top, min(m.cursor, m.top+m.page-1)); in != m.cursor && !m.selecting && m.inset == nil {
+		m.Move(in - m.cursor)
+	}
+}
+
+// Click drops the selection and moves the cursor to the cell x, y of the view. It returns true on the number
+// of a line that a selection can start at.
+func (m *Model) Click(x, y int) bool {
+	m.EndSelection()
+	i := m.top + y
+	if y < 0 || y >= m.page || i >= len(m.rows) {
+		return false
+	}
+	r := m.rows[i]
+	if m.split && !r.box() {
+		m.side = Old
+		if x > m.LeftWidth() {
+			m.side, x = New, x-m.LeftWidth()-1
+		}
+	}
+	m.goTo(i)
+	return r.kind == rowLine && !r.lines(m.sideOf(r)).wholeFile() && x <= m.gutter()
+}
+
+// Drag selects the lines from the cursor of the last Click to line y of the view. Above and below the view it
+// scrolls by one row.
+func (m *Model) Drag(y int) {
+	to := rows.Clamp(m.top+max(-1, min(y, m.page)), len(m.rows))
+	if to == m.cursor || !m.selecting && !m.Select() {
+		return
+	}
+	step := 1
+	if to < m.cursor {
+		step = -1
+	}
+	at := m.cursor
+	for i := at; i != to+step; i += step {
+		if r := m.rows[i]; r.kind == rowLine && !r.lines(m.selected).wholeFile() {
+			at = i
+		}
+	}
+	m.goTo(at)
 }
 
 // fit builds the rows again when the layout changes. The cursor stays on its line, on the focused side

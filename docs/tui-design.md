@@ -229,6 +229,13 @@ How focus, cursor and keys look is in [Panels](#panels).
 | 100 columns or more | list of 32 columns, then the diff |
 | diff area of 100 or more (pane of 133) | side by side, when chosen |
 
+## Mouse
+
+The TUI asks the terminal for clicks, drags and the wheel, so the terminal's own text selection needs its modifier key,
+usually Option or Shift. A click moves the focus and the cursor, a drag over line numbers selects lines, and the wheel
+scrolls what is under the pointer. Views, buttons and comments in Finish take clicks too. A key can do everything the
+mouse can.
+
 ## Panels
 
 The mockups below were drawn from one key table by a throwaway script. Colour is not shown; every state must read without it.

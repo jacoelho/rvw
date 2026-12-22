@@ -75,6 +75,7 @@ type root struct { //nolint:govet // fieldalignment: grouped by what the fields 
 	editor   *editor           // nil when none is open
 	deleting reviewapi.Comment // what dialogDelete asks about
 	flash    string            // in the bottom row until the next key
+	dragging bool              // the mouse button went down on a line number
 	width    int
 	height   int
 	keysTop  int
@@ -117,6 +118,8 @@ func (m *root) update(msg tea.Msg) tea.Cmd {
 		return m.press(msg)
 	case tea.PasteMsg:
 		m.write(msg)
+	case tea.MouseMsg:
+		return m.mouse(msg)
 	case written:
 		return tea.Batch(m.writes.next(), m.update(msg.msg))
 	case draftLoaded:
@@ -160,7 +163,7 @@ func (m *root) update(msg tea.Msg) tea.Cmd {
 }
 
 func (m *root) press(msg tea.KeyPressMsg) tea.Cmd {
-	m.flash = ""
+	m.flash, m.dragging = "", false
 	a := resolve(m.mode(), m.has(), msg.String())
 	switch {
 	case msg.IsRepeat && msg.String() == keyCtrlS:
@@ -279,7 +282,7 @@ func (m *root) showFile(msg fileLoaded) tea.Cmd {
 	if msg.request != m.request {
 		return nil
 	}
-	m.waiting = false
+	m.waiting, m.dragging = false, false
 	if msg.err != nil {
 		m.shown, m.notice = none, "This file could not be loaded: "+msg.err.Error()
 		return m.readFailed(msg.err)

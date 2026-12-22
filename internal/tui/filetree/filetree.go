@@ -27,8 +27,7 @@ type Model struct {
 	rows    []reviewapi.ArrangementRow
 	shown   []int // indexes into rows, without what a collapsed row contains
 	cursor  int   // index into shown
-	top     int
-	page    int
+	window  rows.Window
 }
 
 // SetRows replaces the rows. The cursor stays on its row, then on its file, and otherwise goes to the
@@ -121,7 +120,7 @@ func (m *Model) Sort(files []int) {
 }
 
 // Page moves the cursor by n windows.
-func (m *Model) Page(n int) { m.Move(n * max(1, m.page-1)) }
+func (m *Model) Page(n int) { m.Move(n * max(1, m.window.Height()-1)) }
 
 // Home moves the cursor to the first row.
 func (m *Model) Home() { m.cursor = 0 }
@@ -187,23 +186,33 @@ func (m *Model) Fold() bool {
 	return true
 }
 
-// Resize sets the number of lines that View draws and keeps the cursor among them.
-func (m *Model) Resize(height int) {
-	m.page = height
-	m.top = rows.Scroll(m.top, m.cursor, height, len(m.shown))
+// Resize sets the number of lines that View draws and keeps the cursor among them, unless Scroll moved the
+// list away from it.
+func (m *Model) Resize(height int) { m.window.Follow(m.cursor, height, len(m.shown)) }
+
+// Scroll moves the drawn part of the list by n rows, until the cursor moves.
+func (m *Model) Scroll(n int) { m.window.Scroll(n) }
+
+// Click moves the cursor to the row on a line of the view. It returns false when there is none.
+func (m *Model) Click(line int) bool {
+	row, ok := m.window.At(line)
+	if ok {
+		m.cursor = row
+	}
+	return ok
 }
 
 // View draws the list in width cells and the height of the last Resize, with its cursor drawn as cursor.
 func (m *Model) View(t theme.Theme, f Facts, width int, cursor theme.Cursor) string {
-	lines := make([]string, 0, m.page)
-	for i := m.top; i < len(m.shown) && len(lines) < m.page; i++ {
+	lines := make([]string, 0, m.window.Height())
+	for i, to := m.window.Rows(); i < to; i++ {
 		mark := theme.CursorNone
 		if i == m.cursor {
 			mark = cursor
 		}
 		lines = append(lines, m.line(t, f, m.shown[i], width, mark))
 	}
-	for len(lines) < m.page {
+	for len(lines) < m.window.Height() {
 		lines = append(lines, strings.Repeat(" ", max(0, width)))
 	}
 	return strings.Join(lines, "\n")

@@ -73,6 +73,34 @@ func TestFoldHidesFilesAndSurvivesNewRows(t *testing.T) {
 	}
 }
 
+func TestScrolledListStaysUntilTheCursorMoves(t *testing.T) {
+	t.Parallel()
+	var m filetree.Model
+	m.SetRows(tree())
+	top := func() string {
+		m.Resize(2)
+		line, _, _ := strings.Cut(ansi.Strip(m.View(theme.New(cells.Meter{}, theme.Dark), filetree.Facts{Files: make([]reviewapi.File, 3)}, 12, theme.CursorActive)), "\n")
+		return strings.TrimSpace(line)
+	}
+	top()
+	m.Scroll(99)
+	if got := top(); got != "▾ two" {
+		t.Errorf("scrolled to the end the first row is %q", got)
+	}
+	if !m.Click(1) || m.Click(2) {
+		t.Error("the view has two rows to click")
+	}
+	if file, _ := m.File(); file != 2 {
+		t.Errorf("a click on the last row chose file %d", file)
+	}
+	m.Scroll(-99)
+	m.Home()
+	m.Move(1)
+	if got := top(); got != "▾ one" {
+		t.Errorf("after the cursor moved the first row is %q", got)
+	}
+}
+
 func TestCursorStaysOnItsFile(t *testing.T) {
 	t.Parallel()
 	var m filetree.Model
