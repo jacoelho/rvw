@@ -1,10 +1,10 @@
 package cells_test
 
 import (
-	"slices"
 	"strings"
 	"testing"
 
+	"charm.land/lipgloss/v2"
 	"github.com/charmbracelet/x/ansi"
 
 	"github.com/jacoelho/rvw/internal/tui/cells"
@@ -13,9 +13,9 @@ import (
 func line(m cells.Meter, offset, width int, texts ...string) string {
 	runs := make([]cells.Run, len(texts))
 	for i, s := range texts {
-		runs[i] = cells.Run{Text: s, Style: cells.Style{}}
+		runs[i] = cells.Run{Text: s, Style: lipgloss.NewStyle()}
 	}
-	return m.Line(runs, offset, width, cells.Style{})
+	return m.Line(runs, offset, width, lipgloss.NewStyle())
 }
 
 func TestLineDrawsExactlyTheWindow(t *testing.T) {
@@ -98,27 +98,5 @@ func TestOverlayKeepsWhatIsAround(t *testing.T) {
 	got := ansi.Strip((cells.Meter{}).Overlay(base, "XX\nYY", 1, 1))
 	if want := "aaaaa\nbXXbb\ncYYcc"; got != want {
 		t.Errorf("Overlay = %q; want %q", got, want)
-	}
-}
-
-func TestWrapBreaksAfterSpaces(t *testing.T) {
-	t.Parallel()
-	for _, tt := range []struct {
-		name, text string
-		want       []string
-	}{
-		{"nothing", "", []string{""}},
-		{"a full line", "one two", []string{"one two"}},
-		{"words", "one two three", []string{"one two", "three"}},
-		{"a long word", "abcdefghij kl", []string{"abcdefg", "hij kl"}},
-		{"spaces at the start", "  one two", []string{"  one", "two"}},
-		{"line ends", "a\r\n\nb\r", []string{"a", "", "b"}},
-		{"a tab", "a\tbcd", []string{"a", "bcd"}},
-		{"wide characters", "世界世界", []string{"世界世", "界"}},
-		{"a control character", "\x1bab", []string{"<U+001B>", "ab"}},
-	} {
-		if got := (cells.Meter{}).Wrap(tt.text, 7); !slices.Equal(got, tt.want) {
-			t.Errorf("%s: Wrap(%q) = %q, want %q", tt.name, tt.text, got, tt.want)
-		}
 	}
 }

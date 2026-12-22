@@ -5,6 +5,8 @@ import (
 	"math"
 	"testing"
 
+	"charm.land/lipgloss/v2"
+
 	"github.com/jacoelho/rvw/internal/highlight"
 	"github.com/jacoelho/rvw/internal/tui/cells"
 	"github.com/jacoelho/rvw/internal/tui/theme"
@@ -24,7 +26,7 @@ func luminance(c color.Color) float64 {
 }
 
 func orOwn(c, own color.Color) color.Color {
-	if c == nil {
+	if _, none := c.(lipgloss.NoColor); none {
 		return own
 	}
 	return c
@@ -41,16 +43,16 @@ func TestTextIsReadable(t *testing.T) {
 		"light": {text: color.Black, background: color.White, palette: theme.Light},
 	} {
 		th := theme.New(cells.Meter{}, terminal.palette)
-		check := func(what string, s cells.Style) {
-			text := luminance(orOwn(s.Foreground, terminal.text))
-			background := luminance(orOwn(s.Background, terminal.background))
+		check := func(what string, s lipgloss.Style) {
+			text := luminance(orOwn(s.GetForeground(), terminal.text))
+			background := luminance(orOwn(s.GetBackground(), terminal.background))
 			contrast := (max(text, background) + 0.05) / (min(text, background) + 0.05)
 			if contrast < least {
 				t.Errorf("%s: the contrast of %s is %.2f, want at least %.1f", name, what, contrast, least)
 			}
 		}
 		for _, cursor := range []theme.Cursor{theme.CursorNone, theme.CursorActive} {
-			for role, style := range map[string]cells.Style{
+			for role, style := range map[string]lipgloss.Style{
 				"text": th.Text, "quiet text": th.Quiet, "a hunk": th.Hunk, "added lines": th.Plus, "deleted lines": th.Minus,
 			} {
 				check(role, th.Row(cursor, style))

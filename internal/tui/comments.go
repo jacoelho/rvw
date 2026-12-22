@@ -97,7 +97,12 @@ func (m *root) edit(e editor, title, body string) {
 	if e.review {
 		about = "the review"
 	}
-	e.text = composer.New(title+"  "+about, body)
+	text, err := composer.New(title+"  "+about, body)
+	if err != nil {
+		m.flash = "Edit this comment in the browser: " + err.Error() + "."
+		return
+	}
+	e.text = text
 	m.editor = &e
 }
 

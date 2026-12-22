@@ -5,10 +5,10 @@ import (
 	"strings"
 
 	tea "charm.land/bubbletea/v2"
+	"charm.land/lipgloss/v2"
 	"github.com/charmbracelet/x/ansi"
 
 	"github.com/jacoelho/rvw/internal/reviewapi"
-	"github.com/jacoelho/rvw/internal/tui/cells"
 	"github.com/jacoelho/rvw/internal/tui/diffview"
 	"github.com/jacoelho/rvw/internal/tui/filetree"
 	"github.com/jacoelho/rvw/internal/tui/theme"
@@ -193,7 +193,7 @@ func blank(width, height int) string {
 }
 
 // ends draws left and right at the two ends of a line. Left is cut when both do not fit.
-func (m *root) ends(left, right string, width int, style cells.Style) string {
+func (m *root) ends(left, right string, width int, style lipgloss.Style) string {
 	room := width - m.theme.Meter.Width(right) - 1
 	if right == "" || room < 1 {
 		return style.Render(m.theme.Meter.Fit(left, width))
@@ -329,7 +329,7 @@ func (m *root) title(p panel, left, right string, width int) string {
 	return m.ends(left, right, width, m.titleStyle(p)) + "\n" + m.rule(m.weight(p), "", width)
 }
 
-func (m *root) titleStyle(p panel) cells.Style {
+func (m *root) titleStyle(p panel) lipgloss.Style {
 	if p == m.focused() {
 		return m.theme.Strong
 	}

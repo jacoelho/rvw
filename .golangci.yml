@@ -104,8 +104,12 @@ linters:
             - $all
           allow:
             - $gostd
+            - charm.land/bubbles/v2/key$
+            - charm.land/bubbles/v2/textarea$
+            - charm.land/bubbles/v2/textinput$
             - charm.land/bubbletea/v2$
             - charm.land/cvt$
+            - charm.land/lipgloss/v2$
             - github.com/alecthomas/chroma/v2
             - github.com/charmbracelet/colorprofile$
             - github.com/charmbracelet/ultraviolet$
@@ -212,6 +216,7 @@ linters:
           allow:
             - $gostd
             - charm.land/bubbletea/v2$
+            - charm.land/lipgloss/v2$
             - github.com/charmbracelet/colorprofile$
             - github.com/charmbracelet/x/ansi$
             - github.com/jacoelho/rvw/internal/reviewapi$
@@ -235,6 +240,7 @@ linters:
             - "!**/*_test.go"
           allow:
             - $gostd
+            - charm.land/lipgloss/v2$
             - github.com/charmbracelet/x/ansi$
             - github.com/jacoelho/rvw/internal/visible$
 
@@ -253,6 +259,7 @@ linters:
             - "!**/*_test.go"
           allow:
             - $gostd
+            - charm.land/lipgloss/v2$
             - github.com/jacoelho/rvw/internal/highlight$
             - github.com/jacoelho/rvw/internal/tui/cells$
 
@@ -269,6 +276,7 @@ linters:
             - github.com/jacoelho/rvw/internal/tui/rows$
             - github.com/jacoelho/rvw/internal/tui/theme$
             - github.com/jacoelho/rvw/internal/worddiff$
+            - charm.land/lipgloss/v2$
 
         tui-diagramview-production:
           list-mode: strict
@@ -277,6 +285,7 @@ linters:
             - "!**/*_test.go"
           allow:
             - $gostd
+            - charm.land/lipgloss/v2$
             - github.com/jacoelho/rvw/internal/reviewapi$
             - github.com/jacoelho/rvw/internal/tui/cells$
             - github.com/jacoelho/rvw/internal/tui/rows$
@@ -289,21 +298,12 @@ linters:
             - "!**/*_test.go"
           allow:
             - $gostd
+            - charm.land/bubbles/v2/key$
+            - charm.land/bubbles/v2/textarea$
             - charm.land/bubbletea/v2$
+            - github.com/charmbracelet/x/ansi$
             - github.com/jacoelho/rvw/internal/tui/cells$
-            - github.com/jacoelho/rvw/internal/tui/rows$
-            - github.com/jacoelho/rvw/internal/tui/textedit$
             - github.com/jacoelho/rvw/internal/tui/theme$
-
-        tui-textedit-production:
-          list-mode: strict
-          files:
-            - "**/internal/tui/textedit/*.go"
-            - "!**/*_test.go"
-          allow:
-            - $gostd
-            - charm.land/bubbletea/v2$
-            - github.com/jacoelho/rvw/internal/tui/cells$
 
         tui-lineedit-production:
           list-mode: strict
@@ -312,9 +312,10 @@ linters:
             - "!**/*_test.go"
           allow:
             - $gostd
+            - charm.land/bubbles/v2/key$
+            - charm.land/bubbles/v2/textinput$
             - charm.land/bubbletea/v2$
             - github.com/jacoelho/rvw/internal/tui/cells$
-            - github.com/jacoelho/rvw/internal/tui/textedit$
             - github.com/jacoelho/rvw/internal/tui/theme$
 
         tui-palette-production:

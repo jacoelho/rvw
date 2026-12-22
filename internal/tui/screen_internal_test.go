@@ -11,7 +11,7 @@ import (
 )
 
 func addedLine(s *screen) color.Color {
-	return s.theme().Line(theme.CursorNone, theme.Added).Background
+	return s.theme().Line(theme.CursorNone, theme.Added).GetBackground()
 }
 
 func TestTerminalWithoutAnswerGetsDarkColours(t *testing.T) {

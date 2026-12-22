@@ -463,10 +463,8 @@ Designed for at least 1,000 changed files of 10,000 lines each and up to 4,096 c
 - **Diagrams.** `diagramview` lays them out itself, in layers from left to right (`layout.go`), and draws the visible
   cells (`draw.go`). An edge that closes a cycle is laid out in reverse. A list of nodes beside the drawing holds the
   selection.
-- **Text fields.** `textedit` holds the text, the cursor and the keys that edit it. `composer` (several lines) and
-  `lineedit` (one line) draw it. The composer turns tabs into four spaces; otherwise an
-  opened text changes only where the human edits it.
-- **Known limits.** The terminal UI takes the mouse, so the terminal's own text selection needs its modifier key.
+- **Known limits.** The terminal UI takes the mouse, so the terminal's own text selection needs its modifier key. A
+  comment whose text the editor would change opens only in the browser.
 
 ## Go review
 
