@@ -87,7 +87,9 @@ func (m *root) wheel(at tea.Mouse) {
 		m.tree.Scroll(down * wheelRows)
 	default:
 		m.diff.Scroll(down * wheelRows)
-		m.diff.Sideways(right * sidewaysStep)
+		if right != 0 {
+			m.diff.Sideways(right * sidewaysStep)
+		}
 	}
 }
 

@@ -72,6 +72,15 @@ func Rank(files []File, order []int, query string, limit int) []Ranked {
 	return out
 }
 
+func isSubsequence(q, s []uint16) bool {
+	for _, c := range s {
+		if len(q) > 0 && c == q[0] {
+			q = q[1:]
+		}
+	}
+	return len(q) == 0
+}
+
 // match returns the best-scoring placement of q as a subsequence of path. A gap's penalty is
 // linear in its length, so the best predecessor across a gap is a running maximum and the search
 // takes len(q) times len(path) steps.
@@ -82,6 +91,9 @@ func match(path string, q []uint16) (positions []int, score float64, ok bool) {
 		return nil, 0, false
 	}
 	lower := lowerUnits(s)
+	if !isSubsequence(q, lower) {
+		return nil, 0, false
+	}
 	base := 0
 	for j, c := range s {
 		if c == '/' {
@@ -137,9 +149,6 @@ func match(path string, q []uint16) (positions []int, score float64, ok bool) {
 		if sc > best[end] {
 			end = j
 		}
-	}
-	if best[end] == unreachable {
-		return nil, 0, false
 	}
 	positions = make([]int, len(q))
 	for k, j := len(q)-1, end; k >= 0; k-- {

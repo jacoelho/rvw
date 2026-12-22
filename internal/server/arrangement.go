@@ -93,7 +93,7 @@ func (s *Server) getFiles(w http.ResponseWriter, r *http.Request, g *generation)
 }
 
 func (s *Server) arrangementFiles(g *generation) []arrangement.File {
-	hide := s.cfg.Session.Draft().HideWhitespace
+	hide := s.cfg.Session.HideWhitespace()
 	generated, whitespace := g.reads.facts.marks()
 	files := make([]arrangement.File, g.snap.FileCount())
 	for i := range files {

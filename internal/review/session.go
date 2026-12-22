@@ -820,6 +820,13 @@ func (s *Session) Draft() Draft {
 	return v
 }
 
+// HideWhitespace reports whether the human hides whitespace changes.
+func (s *Session) HideWhitespace() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.state.hideWhitespace
+}
+
 // Revision rises with every change of the draft. Its values mean nothing to another session.
 func (s *Session) Revision() uint64 {
 	s.mu.Lock()

@@ -268,7 +268,7 @@ func (m *root) chooseFound() tea.Cmd {
 func (m *root) openFound(to palette.Target) tea.Cmd {
 	m.closeDialog()
 	at := diffview.Lines{Start: to.Line, End: to.Line}
-	if to.Old || to.Line > 0 && m.session.Files[to.File].Status == reviewapi.FileDeleted {
+	if to.Old {
 		at.Side = diffview.Old
 	}
 	return m.openAt(to.File, at)

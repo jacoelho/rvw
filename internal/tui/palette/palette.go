@@ -120,7 +120,7 @@ func (m *Model) Update(msg tea.Msg) bool {
 	case kindLine:
 		m.status = "No file is shown"
 		if m.shown >= 0 {
-			m.status = path(m.files[m.shown])
+			m.status = m.files[m.shown].Path()
 		}
 	case kindContent:
 		switch {
@@ -202,7 +202,10 @@ func (m *Model) Choose() (Target, bool) {
 		return Target{}, false
 	}
 	if m.query.kind == kindLine {
-		return Target{File: m.shown, Line: m.query.line}, m.shown >= 0
+		if m.shown < 0 {
+			return Target{}, false
+		}
+		return m.lineOf(m.shown), true
 	}
 	if m.cursor >= len(m.rows) {
 		return Target{}, false
@@ -211,7 +214,12 @@ func (m *Model) Choose() (Target, bool) {
 	if r.match != nil {
 		return Target{File: r.file, Line: r.match.Line, Old: r.match.Side == reviewapi.Old}, true
 	}
-	return Target{File: r.file, Line: m.query.line}, true
+	return m.lineOf(r.file), true
+}
+
+// lineOf returns the line asked for of a file. A deleted file has only lines before the change.
+func (m *Model) lineOf(file int) Target {
+	return Target{File: file, Line: m.query.line, Old: m.query.line > 0 && m.files[file].Status == reviewapi.FileDeleted}
 }
 
 // Move moves the cursor by n results.
@@ -263,9 +271,7 @@ func (m *Model) View(t theme.Theme) string {
 		}
 		out = append(out, m.draw(t, &m.rows[i], cursor))
 	}
-	for len(out) < m.height {
-		out = append(out, strings.Repeat(" ", m.width))
-	}
+	out = rows.Fill(out, m.width, m.height)
 	return strings.Join(out[:min(len(out), max(0, m.height))], "\n")
 }
 
@@ -291,13 +297,6 @@ func (m *Model) asks() string {
 	return "Files"
 }
 
-func path(f reviewapi.File) string {
-	if f.NewPath != "" {
-		return f.NewPath
-	}
-	return f.OldPath
-}
-
 func (m *Model) draw(t theme.Theme, r *row, cursor theme.Cursor) string {
 	quiet, strong := t.Row(cursor, t.Quiet), t.Row(cursor, t.Strong)
 	sign := cells.Run{Text: cursor.Sign() + " ", Style: quiet}
@@ -309,8 +308,8 @@ func (m *Model) draw(t theme.Theme, r *row, cursor theme.Cursor) string {
 		} else {
 			after = r.ranges
 		}
-		name := marked(t, cursor, path(f), after)
-		if long, room := t.Meter.LineWidth(path(f)), m.width-2; f.Status != reviewapi.FileRenamed && room > 1 && long > room {
+		name := marked(t, cursor, f.Path(), after)
+		if long, room := t.Meter.LineWidth(f.Path()), m.width-2; f.Status != reviewapi.FileRenamed && room > 1 && long > room {
 			sign.Text += "…"
 			return t.Meter.Line([]cells.Run{sign}, 0, 3, quiet) + t.Meter.Line(name, long-room+1, room-1, quiet)
 		}
@@ -321,7 +320,7 @@ func (m *Model) draw(t theme.Theme, r *row, cursor theme.Cursor) string {
 		}
 		return t.Meter.Line(line, 0, m.width, quiet)
 	}
-	at := fmt.Sprintf("%s:%d", path(f), r.match.Line)
+	at := fmt.Sprintf("%s:%d", f.Path(), r.match.Line)
 	before := r.match.Before
 	if r.match.CutStart {
 		before = "…" + before

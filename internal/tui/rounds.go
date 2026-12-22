@@ -376,11 +376,7 @@ func (m *root) earlier(c *reviewapi.EarlierComment) diffview.Earlier {
 }
 
 func earlierTitle(c *reviewapi.EarlierComment) string {
-	who := "You"
-	if c.Author == reviewapi.Agent {
-		who = "Agent"
-	}
-	return who + "  " + clock(c.At, time.Now()) + " review"
+	return diffview.AuthorName(c.Author) + "  " + clock(c.At, time.Now()) + " review"
 }
 
 // copied reports whether a comment of this review says again what an earlier one said.
@@ -440,7 +436,7 @@ func (m *root) groupPanel(width int, group reviewapi.ArrangementRow, files []int
 		if m.facts.Viewed[i] {
 			viewed++
 		}
-		longest = max(longest, m.theme.Meter.Width(shownPath(m.session.Files[i])))
+		longest = max(longest, m.theme.Meter.Width(m.session.Files[i].Path()))
 	}
 	var lines []string
 	if note != "" {
@@ -451,7 +447,7 @@ func (m *root) groupPanel(width int, group reviewapi.ArrangementRow, files []int
 		if c, ok := m.facts.Counts[i]; ok {
 			counts = filetree.CountText(c)
 		}
-		lines = append(lines, string(f.Status)+" "+m.theme.Meter.Fit(shownPath(f), min(longest, max(1, width-20)))+"  "+counts)
+		lines = append(lines, string(f.Status)+" "+m.theme.Meter.Fit(f.Path(), min(longest, max(1, width-20)))+"  "+counts)
 	}
 	height := m.body()
 	if len(lines) > height && height > 0 {

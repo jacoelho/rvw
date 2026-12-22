@@ -4,6 +4,7 @@ import (
 	"strings"
 
 	"github.com/jacoelho/rvw/internal/reviewapi"
+	"github.com/jacoelho/rvw/internal/tui/rows"
 	"github.com/jacoelho/rvw/internal/tui/theme"
 )
 
@@ -58,14 +59,7 @@ func (m *Model) List(t theme.Theme, width int, cursor theme.Cursor) string {
 			out = append(out, m.drawRow(t, &m.page.Rows[i], width, at))
 		}
 	}
-	return fill(out, width, m.height)
-}
-
-func fill(lines []string, width, height int) string {
-	for len(lines) < height {
-		lines = append(lines, strings.Repeat(" ", max(0, width)))
-	}
-	return strings.Join(lines, "\n")
+	return strings.Join(rows.Fill(out, width, m.height), "\n")
 }
 
 func (m *Model) drawRow(t theme.Theme, r *reviewapi.ReportRow, width int, cursor theme.Cursor) string {
@@ -148,7 +142,7 @@ func (m *Model) View(t theme.Theme, cursor theme.Cursor) string {
 		}
 		out = append(out, m.drawLine(t, l, at))
 	}
-	return fill(out, m.width, m.height)
+	return strings.Join(rows.Fill(out, m.width, m.height), "\n")
 }
 
 func (m *Model) drawLine(t theme.Theme, l line, cursor theme.Cursor) string {

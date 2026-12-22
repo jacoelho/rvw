@@ -84,7 +84,9 @@ func (m *Model) Show(f reviewapi.File, d reviewapi.FileDiff) {
 // SetComments replaces the comments of the file. Their order is that of the cards below one line. Model
 // keeps list, so the caller must not change it.
 func (m *Model) SetComments(list []reviewapi.Comment) {
-	m.relay(func() { m.comments = list })
+	if len(list) > 0 || len(m.comments) > 0 {
+		m.relay(func() { m.comments = list })
+	}
 }
 
 // SetEarlier replaces the comments of earlier reviews, which stand before the others below one line. Model
@@ -427,9 +429,6 @@ func (m *Model) Split() bool { return m.split }
 func (m *Model) ToggleWrap() {
 	m.relay(func() { m.wrap, m.left = !m.wrap, 0 })
 }
-
-// Wrap reports whether long lines go on in the next row.
-func (m *Model) Wrap() bool { return m.wrap }
 
 // Sideways scrolls the code by n cells, as far as the lines on the screen go. Wrapped lines do not scroll.
 func (m *Model) Sideways(n int) {

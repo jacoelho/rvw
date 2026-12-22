@@ -61,7 +61,7 @@ func (m *Model) setRows(list []reviewapi.ArrangementRow) {
 		at = m.find(func(r reviewapi.ArrangementRow) bool { return r.Key == was.Key })
 	}
 	if at < 0 && hadFile {
-		at = m.find(func(r reviewapi.ArrangementRow) bool { return r.File != nil && *r.File == file })
+		at = m.find(shows(file))
 	}
 	if at < 0 {
 		at = m.find(func(r reviewapi.ArrangementRow) bool { return r.File != nil })
@@ -71,6 +71,10 @@ func (m *Model) setRows(list []reviewapi.ArrangementRow) {
 
 func (m *Model) find(match func(reviewapi.ArrangementRow) bool) int {
 	return slices.IndexFunc(m.shown, func(i int) bool { return match(m.rows[i]) })
+}
+
+func shows(file int) func(reviewapi.ArrangementRow) bool {
+	return func(r reviewapi.ArrangementRow) bool { return r.File != nil && *r.File == file }
 }
 
 func (m *Model) show() {
@@ -110,7 +114,7 @@ func (m *Model) Move(n int) { m.cursor = rows.Clamp(m.cursor+n, len(m.shown)) }
 
 // Select moves the cursor to a file, and does nothing when no shown row has it.
 func (m *Model) Select(file int) {
-	if at := m.find(func(r reviewapi.ArrangementRow) bool { return r.File != nil && *r.File == file }); at >= 0 {
+	if at := m.find(shows(file)); at >= 0 {
 		m.cursor = at
 	}
 }
@@ -118,7 +122,7 @@ func (m *Model) Select(file int) {
 // Reveal moves the cursor to a file and expands the groups around it. It returns false, and stays, when no
 // row has the file.
 func (m *Model) Reveal(file int) bool {
-	at := slices.IndexFunc(m.rows, func(r reviewapi.ArrangementRow) bool { return r.File != nil && *r.File == file })
+	at := slices.IndexFunc(m.rows, shows(file))
 	if at < 0 {
 		return false
 	}
@@ -263,10 +267,7 @@ func (m *Model) View(t theme.Theme, f Facts, width int, cursor theme.Cursor) str
 		}
 		lines = append(lines, m.line(t, f, m.shown[i], width, mark))
 	}
-	for len(lines) < m.window.Height() {
-		lines = append(lines, strings.Repeat(" ", max(0, width)))
-	}
-	return strings.Join(lines, "\n")
+	return strings.Join(rows.Fill(lines, width, m.window.Height()), "\n")
 }
 
 func (m *Model) line(t theme.Theme, f Facts, i, width int, cursor theme.Cursor) string {

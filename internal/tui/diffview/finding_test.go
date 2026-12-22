@@ -151,7 +151,7 @@ func TestLongLinesWrapOrScroll(t *testing.T) {
 	m.ToggleWrap()
 	got := view(&m, 6)
 	_, code, _ := strings.Cut(got, "+ ")
-	if joined := strings.Join(strings.Fields(code), ""); !m.Wrap() || joined != text+"end" {
+	if joined := strings.Join(strings.Fields(code), ""); joined != text+"end" {
 		t.Errorf("wrapped, the line reads %q:\n%s", joined, got)
 	}
 }

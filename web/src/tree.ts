@@ -5,6 +5,7 @@
 import type { Arrangement, GroupKind } from "./api";
 import { agentMark, count as fmt, h, setLabel, setText, setTitle } from "./dom";
 import { fileIcon, folderIcon } from "./fileicon";
+import { fileCount } from "./flowchart";
 import { VirtualList } from "./scroller";
 import type { State } from "./state";
 
@@ -274,16 +275,16 @@ export class FileTree {
         row.append(mark, h("span", "tree-name step-title", r.label));
       } else if (r.kind === "generated") {
         row.classList.add("tree-group");
-        setTitle(row, `generated · ${filesIn(r.count)}`);
+        setTitle(row, `generated · ${fileCount(r.count)}`);
         row.append(twisty, h("span", "tree-name tree-hidden-label", row.title));
       } else if (r.kind === "round") {
         row.classList.add("tree-round");
         setTitle(row, `${r.label} (${r.count})`);
         row.append(twisty, h("span", "tree-name tree-hidden-label", row.title));
       } else {
-        setTitle(row, r.kind === "vendored" ? `${r.path}/ · vendored · ${filesIn(r.count)}` : `${r.path}/`);
+        setTitle(row, r.kind === "vendored" ? `${r.path}/ · vendored · ${fileCount(r.count)}` : `${r.path}/`);
         row.append(twisty, folderIcon(!r.collapsed), h("span", "tree-name", r.label + "/"));
-        if (r.kind === "vendored") row.append(h("span", "tree-meta tree-hidden-label", `vendored · ${filesIn(r.count)}`));
+        if (r.kind === "vendored") row.append(h("span", "tree-meta tree-hidden-label", `vendored · ${fileCount(r.count)}`));
       }
       // A collapsed row shows its hidden files' comments in the file rows' comment column. The
       // slots are always present, so the row's label does not shift when it is toggled.
@@ -326,10 +327,6 @@ export class FileTree {
     row.append(meta);
     return row;
   }
-}
-
-function filesIn(n: number): string {
-  return `${n} ${n === 1 ? "file" : "files"}`;
 }
 
 /** A row's viewed checkbox; one control for file and directory rows, so both read alike. */

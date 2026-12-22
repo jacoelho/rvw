@@ -57,12 +57,12 @@ func (m *root) addComment() {
 		m.flash = noLine
 		return
 	}
-	m.edit(editor{id: "t-" + rand.Text(), path: shownPath(m.session.Files[m.shown]), at: at}, "New comment", "")
+	m.edit(editor{id: "t-" + rand.Text(), path: m.session.Files[m.shown].Path(), at: at}, "New comment", "")
 }
 
 func (m *root) addFileComment() {
 	if m.shown != none {
-		m.edit(editor{id: "t-" + rand.Text(), path: shownPath(m.session.Files[m.shown])}, "New comment", "")
+		m.edit(editor{id: "t-" + rand.Text(), path: m.session.Files[m.shown].Path()}, "New comment", "")
 	}
 }
 
@@ -71,18 +71,10 @@ func (m *root) editComment() {
 	if !ok {
 		return
 	}
-	e := editor{id: c.ID, version: c.Version, path: c.Target.Path, review: c.Target.Kind == reviewapi.TargetReview}
-	if c.Target.Side == reviewapi.Old {
-		e.at.Side = diffview.Old
-	}
-	switch c.Target.Kind {
-	case reviewapi.TargetLine:
-		e.at.Start, e.at.End = c.Target.Line, c.Target.Line
-	case reviewapi.TargetRange:
-		e.at.Start, e.at.End = c.Target.Start, c.Target.End
-	case reviewapi.TargetFile, reviewapi.TargetReview:
-	}
-	m.edit(e, "Edit comment", c.Body)
+	m.edit(editor{
+		id: c.ID, version: c.Version, path: c.Target.Path, at: diffview.LinesOf(&c),
+		review: c.Target.Kind == reviewapi.TargetReview,
+	}, "Edit comment", c.Body)
 }
 
 func (m *root) commentAtCursor() (reviewapi.Comment, bool) {
@@ -143,7 +135,7 @@ func (m *root) save() tea.Cmd {
 		m.closeEditor()
 		return nil
 	}
-	file := slices.IndexFunc(m.session.Files, func(f reviewapi.File) bool { return shownPath(f) == e.path })
+	file := slices.IndexFunc(m.session.Files, func(f reviewapi.File) bool { return f.Path() == e.path })
 	if file < 0 && e.version == 0 && !e.review {
 		e.text.Notify("Not saved: this file is no longer part of the change.")
 		return nil
@@ -328,7 +320,6 @@ func (m *root) setViewed(files []int) {
 	for _, i := range files {
 		m.facts.Viewed[i] = true
 	}
-	m.viewed = len(m.facts.Viewed)
 }
 
 // moveComment goes to the next comment of the change, or to the previous one when step is negative.

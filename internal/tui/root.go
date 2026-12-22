@@ -61,7 +61,6 @@ type root struct { //nolint:govet // fieldalignment: grouped by what the fields 
 	generation  reviewclient.Generation
 	order       reviewapi.Order
 	facts       filetree.Facts
-	viewed      int
 	arrangement uint64                     // the counter of the rows shown, 0 to load them again
 	all         []reviewapi.ArrangementRow // the last rows without a filter
 	draft       uint64                     // the counter of the draft shown, 0 when that is the session's
@@ -293,7 +292,7 @@ func (m *root) showReview(msg reviewLoaded) tea.Cmd {
 	}
 	was := ""
 	if m.loaded && m.wanted != none {
-		was = shownPath(m.session.Files[m.wanted])
+		was = m.session.Files[m.wanted].Path()
 	}
 	first := !m.loaded
 	m.loaded = true
@@ -316,7 +315,7 @@ func (m *root) showReview(msg reviewLoaded) tea.Cmd {
 	m.all = msg.arrangement.Rows
 	m.tree.SetRows(m.all)
 	for i, f := range msg.session.Files {
-		if was != "" && shownPath(f) == was {
+		if was != "" && f.Path() == was {
 			m.tree.Select(i)
 			break
 		}
@@ -353,13 +352,6 @@ func (m *root) keepDialog() tea.Cmd {
 	default:
 	}
 	return nil
-}
-
-func shownPath(f reviewapi.File) string {
-	if f.NewPath != "" {
-		return f.NewPath
-	}
-	return f.OldPath
 }
 
 // follow loads the file at the list's cursor when it is not the one wanted already.
@@ -708,41 +700,54 @@ func (m *root) nextPanel() {
 }
 
 func (m *root) move(n int) tea.Cmd {
-	switch {
-	case m.dialog == dialogKeys, m.dialog == dialogMoved:
+	switch m.dialog {
+	case dialogKeys, dialogMoved:
 		m.keysTop += n
-	case m.dialog == dialogSearch:
+	case dialogSearch:
 		m.search.Move(n)
-	case m.dialog == dialogSymbols:
+	case dialogSymbols:
 		m.symbols.row = rows.Clamp(m.symbols.row+n, len(m.file.Symbols.Entries))
-	case m.dialog == dialogNodeFiles:
+	case dialogNodeFiles:
 		m.diagrams.at = rows.Clamp(m.diagrams.at+n, len(m.diagrams.files))
-	case m.finish != nil:
-		m.finish.view.Move(n)
-	case m.view == viewDiagrams && m.diagrams.focus == panelDiff:
-		m.diagrams.drawing.Move(n)
-	case m.view == viewDiagrams:
-		m.diagrams.nodes.Move(n)
-	case m.view == viewInterface && m.changesFocus == panelDiff:
-		m.changes.Details().Move(n)
-	case m.view == viewInterface:
-		m.changes.Move(n)
-	case m.focus == panelDiff && m.diff.Selecting():
-		m.diff.Extend(n)
-	case m.focus == panelDiff:
-		m.diff.Move(n)
 	default:
-		m.tree.Move(n)
-		return m.follow()
+		switch r := m.region(); {
+		case r == region(&m.diff) && m.diff.Selecting():
+			m.diff.Extend(n)
+		case r == region(&m.tree):
+			m.tree.Move(n)
+			return m.follow()
+		default:
+			r.Move(n)
+		}
 	}
 	return nil
 }
 
 // region is what the movement keys move in.
 type region interface {
+	Move(n int)
 	Page(n int)
 	Home()
 	End()
+}
+
+func (m *root) region() region { //nolint:ireturn // the movement keys need nothing else of the panels
+	inDiff := m.focused() == panelDiff
+	switch {
+	case m.finish != nil:
+		return &m.finish.view
+	case m.view == viewDiagrams && inDiff:
+		return &m.diagrams.drawing
+	case m.view == viewDiagrams:
+		return &m.diagrams.nodes
+	case m.view == viewInterface && inDiff:
+		return m.changes.Details()
+	case m.view == viewInterface:
+		return &m.changes
+	case inDiff:
+		return &m.diff
+	}
+	return &m.tree
 }
 
 func (m *root) jump(a action) tea.Cmd {
@@ -750,21 +755,7 @@ func (m *root) jump(a action) tea.Cmd {
 		const all = 1 << 20
 		return m.move(map[action]int{actPageUp: -m.dialogHeight(), actPageDown: m.dialogHeight(), actHome: -all, actEnd: all}[a])
 	}
-	var r region = &m.tree
-	switch {
-	case m.finish != nil:
-		r = &m.finish.view
-	case m.view == viewDiagrams && m.diagrams.focus == panelDiff:
-		r = &m.diagrams.drawing
-	case m.view == viewDiagrams:
-		r = &m.diagrams.nodes
-	case m.view == viewInterface && m.changesFocus == panelDiff:
-		r = m.changes.Details()
-	case m.view == viewInterface:
-		r = &m.changes
-	case m.focus == panelDiff:
-		r = &m.diff
-	}
+	r := m.region()
 	switch a {
 	case actPageUp:
 		r.Page(-1)

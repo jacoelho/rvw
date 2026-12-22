@@ -64,6 +64,14 @@ type File struct { //nolint:govet // fieldalignment: field order is the JSON mem
 	Round       Round      `json:"round,omitzero"`
 }
 
+// Path returns the path after the change, or the one before it for a deleted file.
+func (f *File) Path() string {
+	if f.NewPath != "" {
+		return f.NewPath
+	}
+	return f.OldPath
+}
+
 // FileStatus is Git's status letter of a changed file.
 type FileStatus string
 

@@ -9,6 +9,7 @@ import (
 	"github.com/jacoelho/rvw/internal/tui/diagramview"
 	"github.com/jacoelho/rvw/internal/tui/diffview"
 	"github.com/jacoelho/rvw/internal/tui/rows"
+	"github.com/jacoelho/rvw/internal/tui/theme"
 )
 
 // view is what the two panels show.
@@ -124,11 +125,11 @@ func (m *root) nodeFilesBox(screen string) string {
 	top := rows.Scroll(0, m.diagrams.at, height, len(files))
 	var lines []string
 	for i := top; i < min(len(files), top+height); i++ {
-		sign := "  "
+		cursor := theme.CursorNone
 		if i == m.diagrams.at {
-			sign = "▸ "
+			cursor = theme.CursorActive
 		}
-		lines = append(lines, sign+m.theme.Meter.CutStart(shownPath(m.session.Files[files[i]]), m.width-6))
+		lines = append(lines, cursor.Sign()+" "+m.theme.Meter.CutStart(m.session.Files[files[i]].Path(), m.width-6))
 	}
 	title := m.theme.Meter.Fit("Files in "+m.diagrams.nodes.Node().Label, min(askWidth, m.width-8))
 	return m.overlay(screen, trimEnd(title), lines)

@@ -249,9 +249,7 @@ func (m *Model) View(t theme.Theme, p Parts) string {
 		out = append(out, m.heading(t))
 		out = append(out, m.list(t, m.height-len(out)-len(bottom))...)
 	}
-	for len(out)+len(bottom) < m.height {
-		out = append(out, strings.Repeat(" ", m.width))
-	}
+	out = rows.Fill(out, m.width, m.height-len(bottom))
 	out = append(out[:max(0, m.height-len(bottom))], bottom...)
 	return strings.Join(out, "\n")
 }

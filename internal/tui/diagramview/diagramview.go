@@ -92,10 +92,7 @@ func (n *Nodes) View(t theme.Theme, width int, cursor theme.Cursor) string {
 		}
 		lines = append(lines, nodeLine(t, n.nodes[i], width, mark))
 	}
-	for len(lines) < n.window.Height() {
-		lines = append(lines, strings.Repeat(" ", max(0, width)))
-	}
-	return strings.Join(lines, "\n")
+	return strings.Join(rows.Fill(lines, width, n.window.Height()), "\n")
 }
 
 // minLabel is the narrowest label worth showing beside the number of files.

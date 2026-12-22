@@ -42,7 +42,9 @@ func (m *root) resize() {
 		m.diagrams.drawing.Describe(m.diagrams.nodes.At())
 		m.diagrams.drawing.Resize(m.theme.Meter, m.diffWidth(), height)
 	}
-	m.changes.Resize(m.theme.Meter, m.diffWidth(), height)
+	if m.view == viewInterface {
+		m.changes.Resize(m.theme.Meter, m.diffWidth(), height)
+	}
 	if m.search != nil {
 		width, lines := m.searchSize()
 		m.search.Resize(m.theme.Meter, width, lines)
@@ -205,7 +207,7 @@ func (m *root) header() string {
 	if !m.loaded {
 		return m.theme.Quiet.Render(m.theme.Meter.Fit(" rvw", m.width))
 	}
-	view, right := m.drawnTabs(), fmt.Sprintf("%d/%d", m.viewed, len(m.session.Files))
+	view, right := m.drawnTabs(), fmt.Sprintf("%d/%d", len(m.facts.Viewed), len(m.session.Files))
 	if m.countsFit() {
 		right += fmt.Sprintf(" viewed  %s", plural(len(m.session.Comments), "comment"))
 	}
@@ -428,9 +430,9 @@ func (m *root) diffPanel(width int) string {
 	if m.facts.Viewed[file] {
 		right = theme.Viewed + " viewed"
 	}
-	left := sign + shownPath(f) + about
+	left := sign + f.Path() + about
 	if room := width - m.theme.Meter.Width(sign+about+right) - 2; room >= minPath {
-		left = sign + m.theme.Meter.CutStart(shownPath(f), room) + about
+		left = sign + m.theme.Meter.CutStart(f.Path(), room) + about
 	}
 	if round := m.roundText(file); round != "" {
 		if with := round + "  " + right; m.theme.Meter.Width(left+with)+2 <= width {

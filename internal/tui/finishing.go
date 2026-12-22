@@ -158,7 +158,8 @@ func (m *root) settle(to goal) tea.Cmd {
 		summary = f.summary.Text()
 	}
 	g, copyText := m.generation, m.copyText
-	cmd, ok := m.writes.add(func(ctx context.Context) tea.Msg {
+	note := map[goal]string{goalClose: "Saving…", goalCopy: "Copying…", goalCopyAndSend: "Sending…", goalSend: "Sending…"}[to]
+	cmd, ok := m.request(note, func(ctx context.Context) tea.Msg {
 		out := finishDone{goal: to}
 		if changed {
 			if err := g.SetSummary(ctx, summary); err != nil {
@@ -188,13 +189,20 @@ func (m *root) settle(to goal) tea.Cmd {
 		}
 		return out
 	})
-	if !ok {
-		f.note = tooBusy
-		return nil
-	}
-	f.busy, f.sending = true, to.sends()
-	f.note = map[goal]string{goalClose: "Saving…", goalCopy: "Copying…", goalCopyAndSend: "Sending…", goalSend: "Sending…"}[to]
+	f.sending = ok && to.sends()
 	return cmd
+}
+
+// request queues what the human asked for on the Finish screen, which shows note until the reply. It returns false
+// when too many changes wait.
+func (m *root) request(note string, change func(context.Context) tea.Msg) (tea.Cmd, bool) {
+	cmd, ok := m.writes.add(change)
+	if !ok {
+		m.finish.note = tooBusy
+		return nil, false
+	}
+	m.finish.busy, m.finish.note = true, note
+	return cmd, true
 }
 
 func (m *root) finishDone(msg finishDone) tea.Cmd {
@@ -204,10 +212,7 @@ func (m *root) finishDone(msg finishDone) tea.Cmd {
 		m.session.Summary = f.summary.Text()
 		f.summary.Saved()
 	}
-	refused := errors.Is(msg.err, reviewclient.ErrSuperseded)
-	if _, ok := errors.AsType[*reviewclient.RefusedError](msg.err); ok {
-		refused = true
-	}
+	_, refused := errors.AsType[*reviewclient.RefusedError](msg.err)
 	switch {
 	case errors.Is(msg.err, reviewclient.ErrEnded):
 		return m.end(msg.err)
@@ -250,12 +255,7 @@ func (m *root) endedTitle() string {
 }
 
 func (m *root) discard() tea.Cmd {
-	cmd, ok := m.writes.add(func(ctx context.Context) tea.Msg { return discarded{m.client.Cancel(ctx)} })
-	if !ok {
-		m.finish.note = tooBusy
-		return nil
-	}
-	m.finish.busy, m.finish.note = true, "Discarding…"
+	cmd, _ := m.request("Discarding…", func(ctx context.Context) tea.Msg { return discarded{m.client.Cancel(ctx)} })
 	return cmd
 }
 
@@ -278,12 +278,7 @@ func (m *root) deleteAll() tea.Cmd {
 	for i, c := range m.deletingAll {
 		list[i] = reviewapi.CommentVersion{ID: c.ID, Version: c.Version}
 	}
-	cmd, ok := m.writes.add(func(ctx context.Context) tea.Msg { return allDeleted{g.DeleteComments(ctx, list)} })
-	if !ok {
-		m.finish.note = tooBusy
-		return nil
-	}
-	m.finish.busy, m.finish.note = true, "Deleting…"
+	cmd, _ := m.request("Deleting…", func(ctx context.Context) tea.Msg { return allDeleted{g.DeleteComments(ctx, list)} })
 	return cmd
 }
 
@@ -371,9 +366,9 @@ func (m *root) finishBox(screen string) string {
 		parts.Editor = m.editor.text.View(m.theme, theme.CursorActive)
 	}
 	if parts.Note == "" {
-		files := len(m.session.Files)
-		parts.Note = fmt.Sprintf("%d of %d files not viewed", files-m.viewed, files)
-		if m.viewed == files {
+		files, viewed := len(m.session.Files), len(m.facts.Viewed)
+		parts.Note = fmt.Sprintf("%d of %d files not viewed", files-viewed, files)
+		if viewed == files {
 			parts.Note = "All files are viewed"
 		}
 	}

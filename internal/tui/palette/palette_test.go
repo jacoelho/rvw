@@ -112,11 +112,11 @@ func TestEarlierFilesStayUntilTheReply(t *testing.T) {
 }
 
 func TestShownLineNeedsAShownFile(t *testing.T) {
-	for shown, want := range map[int]bool{2: true, -1: false} {
+	for shown, want := range map[int]bool{0: true, 2: true, -1: false} {
 		m := opened(shown)
 		typeText(m, ":9")
 		got, ok := m.Choose()
-		if ok != want || ok && got != (palette.Target{File: 2, Line: 9}) {
+		if ok != want || ok && got != (palette.Target{File: shown, Line: 9, Old: files[shown].Status == reviewapi.FileDeleted}) {
 			t.Errorf("with shown file %d: Choose = %v, %v", shown, got, ok)
 		}
 	}

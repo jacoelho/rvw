@@ -3,7 +3,6 @@
 package main
 
 import (
-	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -116,7 +115,7 @@ func copyText(ctx context.Context, text string) error {
 	cmd.Env = append(os.Environ(), "LC_ALL=en_US.UTF-8")
 	cmd.Stdin = strings.NewReader(text)
 	if out, err := cmd.CombinedOutput(); err != nil {
-		return fmt.Errorf("pbcopy: %w: %s", err, bytes.TrimSpace(out))
+		return errWithOutput(fmt.Errorf("pbcopy: %w", err), out)
 	}
 	return nil
 }

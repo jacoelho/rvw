@@ -309,7 +309,7 @@ func (m *Model) Details() Details { return Details{m} }
 func (d Details) Move(n int) {
 	m := d.m
 	at := m.part + n
-	if 0 <= at && at < len(m.parts) && len(m.parts) > 0 {
+	if 0 <= at && at < len(m.parts) {
 		m.part = at
 		m.show()
 		return

@@ -270,7 +270,7 @@ var (
 		modeSymbols: join([]entry{
 			{name: keyEnter, help: "go to the symbol", hint: "go to", bindings: []binding{{keyEnter, actOpenSymbol}}},
 			{name: keyTab, help: "lines before, after the change", hint: "before, after", bindings: []binding{{keyTab, actOtherSide}}},
-			unhinted([]entry{scope})[0], closeKey, quitAlso,
+			scope, closeKey, quitAlso,
 		}, moving),
 		modeMoved: join([]entry{closeKey, choosing, quitAlso}, moving),
 		modeChanges: join([]entry{

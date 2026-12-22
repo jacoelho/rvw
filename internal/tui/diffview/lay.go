@@ -59,8 +59,8 @@ func (l Lines) wholeFile() bool { return l.End == 0 }
 // line returns the line below which a box about l goes.
 func (l Lines) line() Lines { return Lines{Start: l.End, End: l.End, Side: l.Side} }
 
-// linesOf returns what a comment is about.
-func linesOf(c *reviewapi.Comment) Lines {
+// LinesOf returns what a comment is about.
+func LinesOf(c *reviewapi.Comment) Lines {
 	side := New
 	if c.Target.Side == reviewapi.Old {
 		side = Old
@@ -104,8 +104,8 @@ func (m *Model) lay() {
 			open = false
 			continue
 		}
-		at := linesOf(c)
-		l.add(&card{comment: c, id: c.ID, title: authorName(c.Author) + "  " + at.String(), text: c.Body, at: at}, at)
+		at := LinesOf(c)
+		l.add(&card{comment: c, id: c.ID, title: AuthorName(c.Author) + "  " + at.String(), text: c.Body, at: at}, at)
 	}
 	if open {
 		l.add(nil, m.inset.At)
@@ -157,7 +157,8 @@ func (l *layout) draw(b *box) {
 	put(rowCardEnd, "")
 }
 
-func authorName(a reviewapi.Author) string {
+// AuthorName names who wrote a comment.
+func AuthorName(a reviewapi.Author) string {
 	if a == reviewapi.Agent {
 		return "Agent"
 	}
