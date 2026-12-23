@@ -6,6 +6,7 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 
+	"github.com/jacoelho/rvw/internal/reviewapi"
 	"github.com/jacoelho/rvw/internal/tui/diagramview"
 	"github.com/jacoelho/rvw/internal/tui/diffview"
 	"github.com/jacoelho/rvw/internal/tui/rows"
@@ -19,16 +20,39 @@ const (
 	viewFiles view = iota
 	viewDiagrams
 	viewInterface
+	viewPackages
 )
+
+// chartPanels is a list of nodes beside the drawing that they are in.
+type chartPanels struct {
+	nodes   diagramview.Nodes // in panelList
+	drawing diagramview.Drawing
+	focus   panel
+}
+
+// charts returns the panels of the shown view, or nil when the view has no drawing.
+func (m *root) charts() *chartPanels {
+	switch m.view {
+	case viewDiagrams:
+		return &m.diagrams.chartPanels
+	case viewPackages:
+		return &m.packages.chartPanels
+	case viewFiles, viewInterface:
+	}
+	return nil
+}
 
 // diagramsView is the state of the diagrams in the root.
 type diagramsView struct {
-	files   []int             // those that dialogNodeFiles offers, in shown order
-	nodes   diagramview.Nodes // in panelList
-	drawing diagramview.Drawing
-	at      int // the file at the cursor of dialogNodeFiles
-	shown   int
-	focus   panel
+	chartPanels
+	shown int
+}
+
+// fileChoice is what dialogFiles offers.
+type fileChoice struct {
+	of    string // what the files belong to
+	files []int  // in shown order
+	at    int
 }
 
 // sidewaysStep is the cells that one key press scrolls sideways.
@@ -45,7 +69,13 @@ func (m *root) has() content {
 	if len(m.session.Interface) > 0 || m.session.Derives {
 		has |= hasInterface
 	}
-	if has&(hasDiagrams|hasInterface) != 0 {
+	if m.session.Packages {
+		has |= hasPackages
+	}
+	if m.packages.graph != nil {
+		has |= hasPackageGraph
+	}
+	if has&(hasDiagrams|hasInterface|hasPackages) != 0 {
 		has |= hasViews
 	}
 	if m.sinceOffered {
@@ -86,25 +116,26 @@ func (m *root) actInDiagrams(a action) tea.Cmd {
 	case actPreviousDiagram:
 		m.showDiagram(m.diagrams.shown - 1)
 	case actOpenNode:
-		return m.openNode()
-	case actOpenNodeFile:
-		m.dialog = dialogNone
-		return m.openAt(m.diagrams.files[m.diagrams.at], diffview.Lines{})
+		return m.openFiles(m.diagrams.nodes.Node())
 	default:
 	}
 	return nil
 }
 
-// openNode shows the file of the node at the cursor, or asks which of several.
-func (m *root) openNode() tea.Cmd {
-	files := m.diagrams.nodes.Node().Files
-	if len(files) == 1 {
-		return m.openAt(files[0], diffview.Lines{})
+// openFiles shows the file of a node, or asks which of several.
+func (m *root) openFiles(node reviewapi.Node) tea.Cmd {
+	if len(node.Files) == 1 {
+		return m.openAt(node.Files[0], diffview.Lines{})
 	}
-	m.diagrams.files, m.diagrams.at = slices.Clone(files), 0
-	m.tree.Sort(m.diagrams.files)
-	m.dialog = dialogNodeFiles
+	m.choice = fileChoice{of: node.Label, files: slices.Clone(node.Files)}
+	m.tree.Sort(m.choice.files)
+	m.dialog = dialogFiles
 	return nil
+}
+
+func (m *root) openChosenFile() tea.Cmd {
+	m.dialog = dialogNone
+	return m.openAt(m.choice.files[m.choice.at], diffview.Lines{})
 }
 
 func (m *root) nodesPanel(width int) string {
@@ -119,18 +150,22 @@ func (m *root) drawingPanel(width int) string {
 		m.diagrams.drawing.View(m.theme)
 }
 
-// nodeFilesBox draws the question which file of a node to open.
-func (m *root) nodeFilesBox(screen string) string {
-	files, height := m.diagrams.files, m.dialogHeight()
-	top := rows.Scroll(0, m.diagrams.at, height, len(files))
+// filesBox draws the question which of several files to open.
+func (m *root) filesBox(screen string) string {
+	files, height := m.choice.files, m.dialogHeight()
+	top := rows.Scroll(0, m.choice.at, height, len(files))
 	var lines []string
 	for i := top; i < min(len(files), top+height); i++ {
 		cursor := theme.CursorNone
-		if i == m.diagrams.at {
+		if i == m.choice.at {
 			cursor = theme.CursorActive
 		}
 		lines = append(lines, cursor.Sign()+" "+m.theme.Meter.CutStart(m.session.Files[files[i]].Path(), m.width-6))
 	}
-	title := m.theme.Meter.Fit("Files in "+m.diagrams.nodes.Node().Label, min(askWidth, m.width-8))
-	return m.overlay(screen, trimEnd(title), lines)
+	return m.overlay(screen, m.boxTitle("Files in "+m.choice.of), lines)
+}
+
+// boxTitle returns the title of a window, cut to fit it.
+func (m *root) boxTitle(title string) string {
+	return trimEnd(m.theme.Meter.Fit(title, min(askWidth, m.width-8)))
 }

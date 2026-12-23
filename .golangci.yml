@@ -154,6 +154,7 @@ linters:
             - $gostd
             - github.com/jacoelho/rvw/internal/arrangement$
             - github.com/jacoelho/rvw/internal/language/go/declarations$
+            - github.com/jacoelho/rvw/internal/language/go/packages$
             - github.com/jacoelho/rvw/internal/highlight$
             - github.com/jacoelho/rvw/internal/iface$
             - github.com/jacoelho/rvw/internal/language$
@@ -228,6 +229,7 @@ linters:
             - github.com/jacoelho/rvw/internal/tui/diffview$
             - github.com/jacoelho/rvw/internal/tui/filetree$
             - github.com/jacoelho/rvw/internal/tui/ifaceview$
+            - github.com/jacoelho/rvw/internal/tui/importgraph$
             - github.com/jacoelho/rvw/internal/tui/lineedit$
             - github.com/jacoelho/rvw/internal/tui/palette$
             - github.com/jacoelho/rvw/internal/tui/rows$
@@ -290,6 +292,15 @@ linters:
             - github.com/jacoelho/rvw/internal/tui/cells$
             - github.com/jacoelho/rvw/internal/tui/rows$
             - github.com/jacoelho/rvw/internal/tui/theme$
+
+        tui-importgraph-production:
+          list-mode: strict
+          files:
+            - "**/internal/tui/importgraph/*.go"
+            - "!**/*_test.go"
+          allow:
+            - $gostd
+            - github.com/jacoelho/rvw/internal/reviewapi$
 
         tui-composer-production:
           list-mode: strict
@@ -415,6 +426,16 @@ linters:
             - "!**/*_test.go"
           allow:
             - $gostd
+
+        go-packages-production:
+          list-mode: strict
+          files:
+            - "**/internal/language/go/packages/*.go"
+            - "!**/*_test.go"
+          allow:
+            - $gostd
+            - github.com/jacoelho/rvw/internal/source$
+            - golang.org/x/mod/modfile$
 
         # The Go extractor reads trees through iface.Tree and type-checks with the go toolchain.
         go-interfaces-production:

@@ -20,6 +20,7 @@ agent ──runs──▶ cmd/rvw ─── lifecycle, signals, stdout
                   └─ internal/server    loopback HTTP: auth, translation, bounded file work, derivation
                         ├─ internal/language   a path's language
                         ├─ internal/language/go/declarations  requested file outline
+                        ├─ internal/language/go/packages  which package imports which, with the change marked
                         ├─ internal/highlight  syntax spans: one linear scanner per language
                         ├─ internal/arrangement  where the file list shows each file, the order, and the file search
                         ├─ internal/reviewapi  the JSON API's bodies, headers and fixed values
@@ -30,6 +31,7 @@ human ──runs──▶ cmd/rvw attach
                   ├─ internal/review    which reviews of this worktree run
                   └─ internal/tui       the terminal UI: panels, keys, dialogs
                         ├─ internal/tui/{filetree,diffview,ifaceview,diagramview,composer,finish,palette}  one component each
+                        ├─ internal/tui/importgraph  a package and its neighbours as a diagram
                         ├─ internal/tui/{cells,rows,theme}   cell widths, scrolling, styles
                         ├─ internal/visible       how a hidden character shows
                         └─ internal/reviewclient  the JSON API as a Go client ──loopback──▶ internal/server
@@ -55,6 +57,7 @@ Each fact has one owner. Other modules ask the owner; none recomputes its rules.
 | `internal/highlight` | Which languages have a scanner (`Supports`, REQ-HL-001), the scanners and their bounds | A path's language |
 | `internal/language/go/interfaces` | Candidates, side outcomes, module trees, offline worker and toolchain, package identity, typed facts and attribution | Seed placement and UI |
 | `internal/language/go/declarations` | Physical spans and syntax edits for one Git file pair | Git, type analysis and storage |
+| `internal/language/go/packages` | The package graph (REQ-PKG-001): which directories are packages, their import paths, the imports between them, what the change did to each, which packages a client shows first, the limits of one derivation | Drawing, type analysis, the Go toolchain |
 | `internal/server` | Loopback authentication, HTTP translation and validation, file slots, generation replacement, which files had a comment when a generation was made, the arrangement's version counter, background reads and analysis worker lifetime, session shutdown | Domain rules |
 | `internal/arrangement` | Where the file list shows each file and the shown order (review steps, the tree, rvw's groups) as pure functions of the files' facts, the steps and the filter; how well a file's paths match a search | How a fact is found, HTTP, what a client has collapsed |
 | `internal/reviewapi` | The JSON API's request and reply types, header names, fixed values and the span encoding, as data that a Go client can import too | Every rule: which values are valid, what a request means, limits |
@@ -62,6 +65,7 @@ Each fact has one owner. Other modules ask the owner; none recomputes its rules.
 | `internal/tui` | The terminal program: its state, the one key table that gives each key's action and the hints on screen, focus, dialogs, which panels fit, when it polls and loads; the list of running reviews to choose from | Review rules, HTTP, finding a review |
 | `internal/tui/filetree`, `internal/tui/diffview`, `internal/tui/ifaceview` | The file list, the diff and the interface changes: their rows, cursor, scrolling and drawing | Keys, requests, each other |
 | `internal/tui/diagramview`, `internal/tui/composer`, `internal/tui/finish` | A diagram's drawing and its list of nodes; the text editor of a comment; the Finish screen's parts, list and buttons | Keys, requests, saving |
+| `internal/tui/importgraph` | The order of a package's importers and imports and which of them are drawn (REQ-PKG-006) | Drawing, keys, requests |
 | `internal/tui/palette`, `internal/tui/lineedit` | The search window: what its text asks for, its results and its cursor; a one-line text field | Keys other than those that edit text, requests |
 | `internal/tui/cells`, `internal/tui/rows`, `internal/tui/theme` | How many cells text takes, cutting and overlaying lines; a cursor and a window over rows; the styles and markers of each role, for a dark and a light terminal and for one without colour | What is drawn |
 | `internal/visible` | Which characters are hidden and how each is written. The page has its own copy of the rule; both are tested with `internal/visible/testdata/cases.json` | Styles |
@@ -265,6 +269,10 @@ Inside a boundary, values are trusted; there is no re-validation.
   adopts a version only from its own reply or a 412 reload, and never keeps a create for an id `State` holds
   ([Q-41](decisions.md#q-41--a-refused-write-loads-the-stored-comment)). An edit whose text equals the base's text
   sends nothing ([Q-40](decisions.md#q-40--an-unchanged-editor-sends-nothing)).
+- **Package graph.** Each generation with an eligible change derives its graph once, in the background, beside the content
+  facts and under the same context, so a refresh or the session's end stops it. Its Git process is its own
+  (`Snapshot.ReadBlobs`), so a long read does not hold up file views. The generation keeps only the finished reply. A
+  client requests it when the Packages view first shows, and again when the status says that it is no longer running.
 - **Server-side state.** The current generation (snapshot, changed-file list, background facts), the draft. Nothing per file is
   retained after a reply.
 
@@ -303,6 +311,9 @@ Designed for at least 1,000 changed files of 10,000 lines each and up to 4,096 c
 - Content search keeps at most 500 lines, reads at most 16 MiB of `git grep` output through `stream`'s limit, runs
   for at most 2 s, and keeps a 496-byte window per line; its text is 3 characters to 256 bytes. Reaching a bound
   returns the matches found first with a truncation flag.
+- A package graph derivation stops after 30 s, 5,000 packages or 50,000 imports, both trees counted together, and gives no
+  partial graph (REQ-PKG-002). A Go file whose imports do not end within its first 16 MiB fails it too. Reading 1,159 packages with 9,551 imports takes about 0.45 s. The page draws at most 150
+  packages (REQ-PKG-005) and the terminal UI at most 17 boxes (REQ-PKG-006), whatever the size of the graph.
 - Word diff gives up after 256 edits, and runs only on lines up to 1,000 characters.
 - A file over 1 MiB or 20,000 lines is large: no context, no highlighting.
 - Comments, bodies, the summary, seeds, drafts and quotes all have fixed limits, owned by `review`.
@@ -344,6 +355,7 @@ Designed for at least 1,000 changed files of 10,000 lines each and up to 4,096 c
   it serves unplaced, each with its `Cause`, which the server logs. Only a cancelled request fails. Copying an earlier
   comment fails while its own placement cannot be computed, rather than falling back to its file: the copy records
   `copied_from`, so a fallback copy could never be retried onto its lines.
+- A package graph that fails, or reaches a limit, is replaced by its reason in the Packages view; the rest of the review works.
 - A delivery failure, a signal or a server failure keeps the draft, so re-running `rvw` resumes it.
 - Mutations, finish and cancel after the session ended reply 410, and the UI shows that `rvw` has stopped. Reads
   answer until shutdown; requests cancelled by the end reply 503.
@@ -465,7 +477,7 @@ Designed for at least 1,000 changed files of 10,000 lines each and up to 4,096 c
   its colour. Widths are counted in terminal cells by `cells` alone.
 - **Diagrams.** `diagramview` lays them out itself, in layers from left to right (`layout.go`), and draws the visible
   cells (`draw.go`). An edge that closes a cycle is laid out in reverse. A list of nodes beside the drawing holds the
-  selection.
+  selection. The Packages view draws with it too: `importgraph` gives it one package and its neighbours as a diagram.
 - **Known limits.** The terminal UI takes the mouse, so the terminal's own text selection needs its modifier key. A
   comment whose text the editor would change opens only in the browser.
 

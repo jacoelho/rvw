@@ -173,6 +173,7 @@ func (s *Server) getSession(w http.ResponseWriter, r *http.Request, g *generatio
 		out.Interface = append(out.Interface, toInterfaceJSON(c))
 	}
 	out.Derives = g.reads.derived.eligible()
+	out.Packages = g.reads.packages.eligible()
 	s.writeJSON(w, out)
 	s.facts.sessionServed()
 }
@@ -813,6 +814,7 @@ func (s *Server) getStatus(w http.ResponseWriter, r *http.Request) {
 		Generated: v.generated, GeneratedDone: v.genDone, GeneratedError: v.genErr,
 		Whitespace: v.ws, WhitespaceDone: v.wsDone, WhitespaceError: v.wsErr,
 		Derivation:  reviewapi.DerivationState(g.reads.derived.report.Load().State),
+		Packages:    g.reads.packages.state(),
 		Arrangement: s.arranged.Load(), Draft: s.cfg.Session.Revision(),
 	}
 	for k, fc := range v.counts {

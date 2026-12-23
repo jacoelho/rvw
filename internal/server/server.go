@@ -286,6 +286,7 @@ func (s *Server) handler(addr string) http.Handler {
 	api.HandleFunc("GET /api/interface/quotes", s.bound(draftOnly(s.getInterfaceQuotes)))
 	api.HandleFunc("GET /api/interface/derived", s.bound(s.getDerived))
 	api.HandleFunc("GET /api/interface/derived/quotes", s.bound(s.getDerivedQuotes))
+	api.HandleFunc("GET /api/packages", s.bound(s.getPackages))
 	api.HandleFunc("GET /api/search", s.bound(s.getSearch))
 	api.HandleFunc("PUT /api/comments/{id}", s.bound(draftOnly(s.putComment)))
 	api.HandleFunc("DELETE /api/comments/{id}", s.bound(draftOnly(s.deleteComment)))

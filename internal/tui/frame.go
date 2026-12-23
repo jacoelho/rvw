@@ -42,6 +42,7 @@ func (m *root) resize() {
 		m.diagrams.drawing.Describe(m.diagrams.nodes.At())
 		m.diagrams.drawing.Resize(m.theme.Meter, m.diffWidth(), height)
 	}
+	m.resizePackages()
 	if m.view == viewInterface {
 		m.changes.Resize(m.theme.Meter, m.diffWidth(), height)
 	}
@@ -155,8 +156,10 @@ func (m *root) frame() string {
 		return m.ask(screen, "Delete all", "Delete "+plural(len(m.deletingAll), "comment")+"?")
 	case dialogDiscard:
 		return m.ask(screen, "Discard review", "Discard this review?\n\nIts comments and its summary are deleted, and the agent gets no review.")
-	case dialogNodeFiles:
-		return m.nodeFilesBox(screen)
+	case dialogFiles:
+		return m.filesBox(screen)
+	case dialogNeighbours:
+		return m.neighboursBox(screen)
 	case dialogEnded:
 		return m.ask(screen, m.endedTitle(), strings.TrimSpace(m.lastWords.text+"\n\n"+m.lastWords.copied))
 	case dialogKeys, dialogMoved:
@@ -274,6 +277,11 @@ func (m *root) tabs() []tab {
 			out = append(out, tab{"3 Interface", viewInterface})
 		}
 	}
+	if m.packages.graph != nil {
+		add("4 Packages", m.packages.graph.Changed(), viewPackages)
+	} else if m.session.Packages {
+		out = append(out, tab{"4 Packages", viewPackages})
+	}
 	return out
 }
 
@@ -306,6 +314,8 @@ func (m *root) panels() string {
 		list, content = m.nodesPanel, m.drawingPanel
 	case viewInterface:
 		list, content = m.changesPanel, m.detailsPanel
+	case viewPackages:
+		list, content = m.packagesPanel, m.packagePanel
 	case viewFiles:
 	}
 	if m.width < twoPanels {

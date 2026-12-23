@@ -19,6 +19,8 @@ const (
 	helpPanel  = "next panel"
 	helpLayout = "side by side, unified"
 	helpClose  = "close"
+	helpScroll = "scroll"
+	hintSides  = "importers, imports"
 	helpLine   = "new line"
 	hintKeep   = "keep"
 	hintOpen   = "open"
@@ -78,7 +80,12 @@ const (
 	actNextDiagram
 	actPreviousDiagram
 	actOpenNode
-	actOpenNodeFile
+	actOpenFile
+	actShowPackages
+	actOpenPackage
+	actNeighbours
+	actOtherNeighbours
+	actOpenNeighbour
 	actLeft
 	actRight
 	actShowInterface
@@ -118,6 +125,8 @@ const (
 	hasViews // besides the files
 	hasRound // files that changed since the last review
 	hasMoved // comments that a refresh moved, which the human has not dismissed
+	hasPackages
+	hasPackageGraph // rvw has derived it
 )
 
 type binding struct {
@@ -166,7 +175,11 @@ const (
 	modeNode // of a diagram, that names files
 	modeNodeWithoutFiles
 	modeDrawing
-	modeNodeFiles
+	modeFiles
+	modePackage // that has changed files
+	modePackageWithoutFiles
+	modePackageDrawing
+	modeNeighbours // the importers or imports of a package
 	modeFilter
 	modeSearch
 	modeSymbols
@@ -176,51 +189,56 @@ const (
 )
 
 var (
-	moving = []entry{
+	leftRight = []binding{{"left", actLeft}, {"right", actRight}}
+	moving    = []entry{
 		{name: keysUpDown, help: helpMove, bindings: []binding{{keyUp, actUp}, {keyDown, actDown}}},
 		{name: "pgup pgdn", help: "move by a page", bindings: []binding{{"pgup", actPageUp}, {"pgdown", actPageDown}}},
 		{name: "home end", help: "first, last row", bindings: []binding{{"home", actHome}, {"end", actEnd}}},
 	}
-	files        = entry{name: "j k", help: "next, previous file", hint: "file", bindings: []binding{{"j", actNextFile}, {"k", actPreviousFile}}}
-	hunks        = entry{name: "n p", help: "next, previous hunk", hint: "hunk", bindings: []binding{{"n", actNextHunk}, {"p", actPreviousHunk}}}
-	comments     = entry{name: "] [", help: "next, previous comment", hint: "comments", bindings: []binding{{"]", actNextComment}, {"[", actPreviousComment}}}
-	comment      = entry{name: "c", help: "comment on the line", hint: "comment", bindings: []binding{{"c", actComment}}}
-	commentToo   = entry{name: "c", help: "comment on the same lines", hint: "new comment", bindings: []binding{{"c", actComment}}}
-	editCard     = entry{name: keyEnter, help: "on a comment: edit it", hint: "edit", bindings: []binding{{keyEnter, actEditComment}}}
-	deleteCard   = entry{name: "x", help: "delete the comment", hint: hintDelete, bindings: []binding{{"x", actAskDelete}}}
-	selectLines  = entry{name: "V", help: "select lines to comment on", hint: "select", bindings: []binding{{"V", actSelect}}}
-	copyEarlier  = entry{name: keyEnter, help: "on an earlier comment: copy it", hint: "still applies", bindings: []binding{{keyEnter, actCopyEarlier}}}
-	showLines    = entry{name: keyEnter, help: "on lines left out: show them", hint: "show lines", bindings: []binding{{keyEnter, actUnfold}}}
-	scope        = entry{name: "a", help: "since the last review, all changes", needs: hasRound, bindings: []binding{{"a", actScope}}}
-	symbols      = entry{name: "S", help: "changed symbols", bindings: []binding{{"S", actSymbols}}}
-	diffSideways = entry{name: "← →", help: "scroll sideways", bindings: []binding{{"left", actLeft}, {"right", actRight}}}
-	commentFile  = entry{name: "C", help: "comment on the file", bindings: []binding{{"C", actCommentFile}}}
-	split        = entry{name: "s", help: helpLayout, hint: "split", bindings: []binding{{"s", actSplit}}}
-	unified      = entry{name: "s", help: helpLayout, hint: "unified", bindings: []binding{{"s", actSplit}}}
-	switchLayout = entry{name: "s", help: helpLayout, bindings: []binding{{"s", actSplit}}}
-	wrap         = entry{name: "w", help: "wrap long lines", hint: "wrap", bindings: []binding{{"w", actWrap}}}
-	toList       = entry{name: keyTab, help: helpPanel, hint: "list", bindings: []binding{{keyTab, actNextPanel}}}
-	toNewSide    = entry{name: keyTab, help: helpPanel, hint: "new side", bindings: []binding{{keyTab, actNextPanel}}}
-	nextPanel    = entry{name: keyTab, help: helpPanel, bindings: []binding{{keyTab, actNextPanel}}}
-	quit         = entry{name: "q", help: helpQuit, hint: helpQuit, bindings: []binding{{"q", actAskQuit}}}
-	keysEntry    = entry{name: "?", help: "keys", hint: "keys", bindings: []binding{{"?", actKeys}}}
-	quitAlso     = entry{name: keyCtrlC, help: helpQuit, bindings: []binding{{keyCtrlC, actAskQuit}}}
-	finishKey    = entry{name: keyCtrlS, help: "finish the review", hint: "finish", bindings: []binding{{keyCtrlS, actFinish}}}
-	sendKey      = entry{name: keyCtrlS, help: "send the review to the agent", hint: "send", bindings: []binding{{keyCtrlS, actSend}}}
-	backToReview = entry{name: keyEsc, help: "back to the review", hint: "back to review", bindings: []binding{{keyEsc, actCloseFinish}}}
-	stopKey      = entry{name: "q", help: helpClose, hint: helpClose, bindings: []binding{{"q", actQuit}, {keyEsc, actQuit}, {keyEnter, actQuit}, {keyCtrlC, actQuit}}}
-	backToFile   = entry{name: keyEsc, help: "back to the file", hint: "back to file", bindings: []binding{{keyEsc, actShowFiles}}}
-	toDrawing    = entry{name: keyTab, help: helpPanel, hint: "drawing", bindings: []binding{{keyTab, actNextPanel}}}
-	toNodes      = entry{name: keyTab, help: helpPanel, hint: "nodes", bindings: []binding{{keyTab, actNextPanel}}}
-	diagrams     = entry{name: "d D", help: "next, previous diagram", hint: "diagram", needs: hasSeveralDiagrams, bindings: []binding{{"d", actNextDiagram}, {"D", actPreviousDiagram}}}
-	viewed       = entry{name: "v", help: "mark viewed, go to the next file", hint: "viewed, next", bindings: []binding{{"v", actViewed}}}
-	filterFiles  = entry{name: "/", help: "filter the files", hint: "filter", bindings: []binding{{"/", actFilter}}}
-	search       = entry{name: "ctrl+k", help: "search files and their text", hint: "search", bindings: []binding{{"ctrl+k", actSearch}}}
-	order        = entry{name: "t", help: "agent order, tree order", hint: "order", bindings: []binding{{"t", actOrder}}}
-	filterFacts  = entry{name: "f", help: "all, breaking or the agent's", hint: "filter", bindings: []binding{{"f", actNextChanges}}}
-	breaking     = entry{name: "b B", help: "next, previous breaking", hint: "breaking", bindings: []binding{{"b", actNextBreaking}, {"B", actPreviousBreaking}}}
-	choosing     = entry{name: keysUpDown, help: helpMove, hint: helpMove, bindings: []binding{{keyUp, actUp}, {keyDown, actDown}}}
-	closeKey     = entry{name: keyEsc, help: helpClose, hint: helpClose, bindings: []binding{{keyEsc, actClose}}}
+	files           = entry{name: "j k", help: "next, previous file", hint: "file", bindings: []binding{{"j", actNextFile}, {"k", actPreviousFile}}}
+	hunks           = entry{name: "n p", help: "next, previous hunk", hint: "hunk", bindings: []binding{{"n", actNextHunk}, {"p", actPreviousHunk}}}
+	comments        = entry{name: "] [", help: "next, previous comment", hint: "comments", bindings: []binding{{"]", actNextComment}, {"[", actPreviousComment}}}
+	comment         = entry{name: "c", help: "comment on the line", hint: "comment", bindings: []binding{{"c", actComment}}}
+	commentToo      = entry{name: "c", help: "comment on the same lines", hint: "new comment", bindings: []binding{{"c", actComment}}}
+	editCard        = entry{name: keyEnter, help: "on a comment: edit it", hint: "edit", bindings: []binding{{keyEnter, actEditComment}}}
+	deleteCard      = entry{name: "x", help: "delete the comment", hint: hintDelete, bindings: []binding{{"x", actAskDelete}}}
+	selectLines     = entry{name: "V", help: "select lines to comment on", hint: "select", bindings: []binding{{"V", actSelect}}}
+	copyEarlier     = entry{name: keyEnter, help: "on an earlier comment: copy it", hint: "still applies", bindings: []binding{{keyEnter, actCopyEarlier}}}
+	showLines       = entry{name: keyEnter, help: "on lines left out: show them", hint: "show lines", bindings: []binding{{keyEnter, actUnfold}}}
+	scope           = entry{name: "a", help: "since the last review, all changes", needs: hasRound, bindings: []binding{{"a", actScope}}}
+	symbols         = entry{name: "S", help: "changed symbols", bindings: []binding{{"S", actSymbols}}}
+	diffSideways    = entry{name: "← →", help: "scroll sideways", bindings: leftRight}
+	commentFile     = entry{name: "C", help: "comment on the file", bindings: []binding{{"C", actCommentFile}}}
+	split           = entry{name: "s", help: helpLayout, hint: "split", bindings: []binding{{"s", actSplit}}}
+	unified         = entry{name: "s", help: helpLayout, hint: "unified", bindings: []binding{{"s", actSplit}}}
+	switchLayout    = entry{name: "s", help: helpLayout, bindings: []binding{{"s", actSplit}}}
+	wrap            = entry{name: "w", help: "wrap long lines", hint: "wrap", bindings: []binding{{"w", actWrap}}}
+	toList          = entry{name: keyTab, help: helpPanel, hint: "list", bindings: []binding{{keyTab, actNextPanel}}}
+	toNewSide       = entry{name: keyTab, help: helpPanel, hint: "new side", bindings: []binding{{keyTab, actNextPanel}}}
+	nextPanel       = entry{name: keyTab, help: helpPanel, bindings: []binding{{keyTab, actNextPanel}}}
+	quit            = entry{name: "q", help: helpQuit, hint: helpQuit, bindings: []binding{{"q", actAskQuit}}}
+	keysEntry       = entry{name: "?", help: "keys", hint: "keys", bindings: []binding{{"?", actKeys}}}
+	quitAlso        = entry{name: keyCtrlC, help: helpQuit, bindings: []binding{{keyCtrlC, actAskQuit}}}
+	finishKey       = entry{name: keyCtrlS, help: "finish the review", hint: "finish", bindings: []binding{{keyCtrlS, actFinish}}}
+	sendKey         = entry{name: keyCtrlS, help: "send the review to the agent", hint: "send", bindings: []binding{{keyCtrlS, actSend}}}
+	backToReview    = entry{name: keyEsc, help: "back to the review", hint: "back to review", bindings: []binding{{keyEsc, actCloseFinish}}}
+	stopKey         = entry{name: "q", help: helpClose, hint: helpClose, bindings: []binding{{"q", actQuit}, {keyEsc, actQuit}, {keyEnter, actQuit}, {keyCtrlC, actQuit}}}
+	backToFile      = entry{name: keyEsc, help: "back to the file", hint: "back to file", bindings: []binding{{keyEsc, actShowFiles}}}
+	toDrawing       = entry{name: keyTab, help: helpPanel, hint: "drawing", bindings: []binding{{keyTab, actNextPanel}}}
+	toPackage       = entry{name: keyTab, help: helpPanel, hint: "drawing", needs: hasPackageGraph, bindings: []binding{{keyTab, actNextPanel}}}
+	toPackages      = entry{name: keyTab, help: helpPanel, hint: "packages", bindings: []binding{{keyTab, actNextPanel}}}
+	neighbours      = entry{name: "i", help: "list all importers, imports", hint: hintSides, needs: hasPackageGraph, bindings: []binding{{"i", actNeighbours}}}
+	packageSideways = entry{name: "← →", help: "scroll sideways", needs: hasPackageGraph, bindings: leftRight}
+	toNodes         = entry{name: keyTab, help: helpPanel, hint: "nodes", bindings: []binding{{keyTab, actNextPanel}}}
+	diagrams        = entry{name: "d D", help: "next, previous diagram", hint: "diagram", needs: hasSeveralDiagrams, bindings: []binding{{"d", actNextDiagram}, {"D", actPreviousDiagram}}}
+	viewed          = entry{name: "v", help: "mark viewed, go to the next file", hint: "viewed, next", bindings: []binding{{"v", actViewed}}}
+	filterFiles     = entry{name: "/", help: "filter the files", hint: "filter", bindings: []binding{{"/", actFilter}}}
+	search          = entry{name: "ctrl+k", help: "search files and their text", hint: "search", bindings: []binding{{"ctrl+k", actSearch}}}
+	order           = entry{name: "t", help: "agent order, tree order", hint: "order", bindings: []binding{{"t", actOrder}}}
+	filterFacts     = entry{name: "f", help: "all, breaking or the agent's", hint: "filter", bindings: []binding{{"f", actNextChanges}}}
+	breaking        = entry{name: "b B", help: "next, previous breaking", hint: "breaking", bindings: []binding{{"b", actNextBreaking}, {"B", actPreviousBreaking}}}
+	choosing        = entry{name: keysUpDown, help: helpMove, hint: helpMove, bindings: []binding{{keyUp, actUp}, {keyDown, actDown}}}
+	closeKey        = entry{name: keyEsc, help: helpClose, hint: helpClose, bindings: []binding{{keyEsc, actClose}}}
 
 	// everywhere are the keys that hold in each panel. A panel that has its own entry with one of the names keeps that.
 	everywhere = unhinted(join([]entry{files, filterFiles, search, finishKey,
@@ -231,6 +249,7 @@ var (
 		{name: "1", help: "show the files", needs: hasViews, bindings: []binding{{"1", actShowFiles}}},
 		{name: "2", help: "show the diagrams", needs: hasDiagrams, bindings: []binding{{"2", actShowDiagrams}}},
 		{name: "3", help: "show the interface changes", needs: hasInterface, bindings: []binding{{"3", actShowInterface}}},
+		{name: "4", help: "show the packages", needs: hasPackages, bindings: []binding{{"4", actShowPackages}}},
 		{name: "d D", help: "show the diagrams", needs: hasDiagrams, bindings: []binding{{"d", actShowDiagrams}, {"D", actShowDiagrams}}},
 		{name: keyEsc, help: "close the notice, back", bindings: []binding{{keyEsc, actBack}}},
 		quit, quitAlso,
@@ -295,11 +314,26 @@ var (
 		}, everywhere),
 		modeNodeWithoutFiles: join([]entry{toDrawing, backToFile, finishKey, diffSideways, diagrams, quit}, everywhere),
 		modeDrawing: join([]entry{
-			{name: "↑↓←→", help: "scroll", hint: "scroll", bindings: []binding{{"left", actLeft}, {"right", actRight}}},
+			{name: "↑↓←→", help: helpScroll, hint: helpScroll, bindings: leftRight},
 			toNodes, backToFile, finishKey, diagrams, quit,
 		}, everywhere),
-		modeNodeFiles: {
-			{name: keyEnter, help: "open the file", hint: hintOpen, bindings: []binding{{keyEnter, actOpenNodeFile}}},
+		modePackage: join([]entry{
+			{name: keyEnter, help: "open the package's files", hint: "open files", bindings: []binding{{keyEnter, actOpenPackage}}},
+			neighbours, toPackage, backToFile, finishKey, packageSideways, quit,
+		}, everywhere),
+		modePackageWithoutFiles: join([]entry{neighbours, toPackage, backToFile, finishKey, packageSideways, quit}, everywhere),
+		modePackageDrawing: join([]entry{
+			{name: "↑↓←→", help: helpScroll, hint: helpScroll, bindings: leftRight},
+			neighbours, toPackages, backToFile, finishKey, quit,
+		}, everywhere),
+		modeNeighbours: join([]entry{
+			{name: keyEnter, help: "show the package", hint: "show", bindings: []binding{{keyEnter, actOpenNeighbour}}},
+			choosing,
+			{name: keyTab, help: hintSides, hint: hintSides, bindings: []binding{{keyTab, actOtherNeighbours}}},
+			closeKey, quitAlso,
+		}, moving),
+		modeFiles: {
+			{name: keyEnter, help: "open the file", hint: hintOpen, bindings: []binding{{keyEnter, actOpenFile}}},
 			choosing, closeKey, quitAlso,
 		},
 		modeEditor: {
@@ -401,11 +435,11 @@ func unhinted(list []entry) []entry {
 func (m mode) alone() bool {
 	switch m {
 	case modeEditor, modeQuitQuestion, modeDropQuestion, modeDeleteQuestion, modeKeysWindow, modeChooser,
-		modeFinishSummary, modeDeleteAllQuestion, modeDiscardQuestion, modeNotDelivered, modeLastWords, modeNodeFiles,
+		modeFinishSummary, modeDeleteAllQuestion, modeDiscardQuestion, modeNotDelivered, modeLastWords, modeFiles, modeNeighbours,
 		modeFilter, modeSearch, modeSymbols, modeMoved:
 		return true
 	case modeList, modeListGroup, modeDiff, modeOldSide, modeNewSide, modeCard, modeOldCard, modeSelecting, modeFinishComments, modeFinishButtons,
-		modeNode, modeNodeWithoutFiles, modeDrawing, modeEarlier, modeOldEarlier, modeGap, modeOldGap, modeChanges, modeDetails:
+		modeNode, modeNodeWithoutFiles, modeDrawing, modePackage, modePackageWithoutFiles, modePackageDrawing, modeEarlier, modeOldEarlier, modeGap, modeOldGap, modeChanges, modeDetails:
 	}
 	return false
 }
@@ -500,6 +534,10 @@ func sections(shown mode, has content) []section {
 	}
 	if has&hasInterface != 0 {
 		add("Interface changes", modeChanges, modeDetails)
+	}
+	if has&hasPackages != 0 {
+		add("Packages", modePackage, modePackageDrawing)
+		add("Importers and imports", modeNeighbours)
 	}
 	add("Search", modeSearch)
 	add("Changed symbols", modeSymbols)

@@ -74,6 +74,14 @@ func (f ChangedFile) HasSide(side Side) bool {
 	return f.OldPath != ""
 }
 
+// RegularPath returns the file's path on side when it is a regular file there.
+func (f ChangedFile) RegularPath(side Side) (string, bool) {
+	if side == SideNew {
+		return f.NewPath, f.NewPath != "" && f.NewMode.regular()
+	}
+	return f.OldPath, f.OldPath != "" && f.OldMode.regular()
+}
+
 // RenameDetection is how far rename detection ran when the changed-file list was built.
 type RenameDetection uint8
 

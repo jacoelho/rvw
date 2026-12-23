@@ -19,6 +19,8 @@ type Status struct { //nolint:govet // fieldalignment: field order is the JSON m
 	WhitespaceError string `json:"whitespace_error,omitzero"`
 	// Derivation reports API comparison coverage (REQ-NAV-019).
 	Derivation DerivationState `json:"derivation"`
+	// Packages is the state of the package graph.
+	Packages PackagesState `json:"packages"`
 	// Arrangement rises when the arrangement may have changed; see Arrangement.Version.
 	Arrangement uint64 `json:"arrangement"`
 	// Draft rises when a client changes the draft; see Draft.

@@ -13,7 +13,8 @@ import { ReviewStrip } from "./strip";
 import { FileTree } from "./tree";
 import { diagramList, DiagramView, flowIcon } from "./diagram";
 import { type InterfaceKey, InterfaceView } from "./iface";
-import { FILES_ICON, INTERFACE_ICON, pathIcon, Rail, type RailEntry, type SidebarView } from "./rail";
+import { PackagesView } from "./packages";
+import { FILES_ICON, INTERFACE_ICON, PACKAGES_ICON, pathIcon, Rail, type RailEntry, type SidebarView } from "./rail";
 
 const TOKEN_KEY = "rvw.token";
 /** Each rvw session has its own port, so this key's choice lasts one session (REQ-NAV-012). */
@@ -71,6 +72,9 @@ function chosenOrder(): FileOrder {
   return sessionStorage.getItem(ORDER_KEY) === "tree" ? "tree" : "agent";
 }
 
+/** A view that covers the file view while it shows. */
+type Overlay = { readonly el: HTMLElement; hide(): void };
+
 /**
  * The page's lifecycle. live: the review is current. refreshing: this page's refresh is in flight;
  * the human may still review, and its reply decides what comes next. superseded: the review moved
@@ -124,6 +128,8 @@ class Page {
   private markDiagram: (k: number) => void = () => {};
   /** The agent's interface changes over the file view; null when the session has none (REQ-NAV-017). */
   private readonly iface: InterfaceView | null = null;
+  /** The package graph over the file view; null when no Go package changes (REQ-PKG-004). */
+  private readonly packages: PackagesView | null = null;
   /** The sidebar's views; null when the files are the only one. */
   private readonly rail: Rail | null = null;
 
@@ -204,7 +210,7 @@ class Page {
     const filesPanel = h("div", "panel");
     filesPanel.append(sidebarHead);
     const hasIface = state.interfaceChanges.length > 0 || state.derives;
-    const railed = state.diagrams.length > 0 || hasIface;
+    const railed = state.diagrams.length > 0 || hasIface || state.hasPackages;
     // The Files heading carries the order switch, and names the panel beside the other views.
     if (railed || state.steps.length > 0) {
       const filesHead = h("div", "sidebar-group-head");
@@ -234,6 +240,8 @@ class Page {
     const agentOnly = !state.derives;
     const ifacePanel = panel(agentOnly ? [agentMark("Agent's list"), h("span", "", "Interface changes")] : [h("span", "", "Interface changes")]);
     if (hasIface) entries.push({ view: "interface", label: "Interface changes", icon: pathIcon(INTERFACE_ICON), panel: ifacePanel });
+    const packagesPanel = panel([h("span", "", "Packages")]);
+    if (state.hasPackages) entries.push({ view: "packages", label: "Packages", icon: pathIcon(PACKAGES_ICON), panel: packagesPanel });
     entries.push({ view: "files", label: "Files", icon: pathIcon(FILES_ICON), panel: filesPanel });
     if (railed) {
       this.rail = new Rail(entries, (v) => this.chooseView(v));
@@ -258,6 +266,22 @@ class Page {
       );
       content.append(this.iface.el);
       ifacePanel.append(this.iface.index);
+    }
+    if (state.hasPackages) {
+      this.packages = new PackagesView(
+        state,
+        api,
+        {
+          open: (i) => this.run(this.select(i)),
+          order: () => this.tree.fullOrder(),
+          choose: (p) => this.run(this.showPackages(p)),
+          since: () => this.scope === "since" && this.sinceOffered(),
+          failed: (err) => this.failed(err),
+        },
+        (text, name) => this.rail?.count("packages", text, name),
+      );
+      content.append(this.packages.el);
+      packagesPanel.append(this.packages.index);
     }
     const body = h("div", "body");
     body.append(sidebar, content);
@@ -321,6 +345,9 @@ class Page {
           break;
         case "derivation":
           this.iface?.derivationChanged();
+          break;
+        case "packages":
+          this.packages?.derived();
           break;
         case "generated":
           this.renderTotals();
@@ -436,20 +463,36 @@ class Page {
     if (row === undefined && !app.classList.contains("files-open")) this.iface.restore();
   }
 
+  /** Shows the package graph over the file view once the open comment is left, with package p chosen. */
+  private async showPackages(p?: number, fromTab = false): Promise<void> {
+    if (this.inactive || !this.packages || !(await this.fileView.leaveEditor())) return;
+    if (!this.packages.shown) this.closeOverlay();
+    this.packages.show();
+    this.rail?.show("packages");
+    app.classList.add("overlay-open");
+    this.packages.el.focus();
+    this.settleSidebar(fromTab);
+    if (p !== undefined) this.packages.reveal(p);
+  }
+
   /** Folds the sidebar after an item is chosen; after a tab, keeps it and its focus on the tab. */
   private settleSidebar(fromTab: boolean): void {
     if (!fromTab) this.showFiles(false);
     else if (app.classList.contains("files-open")) this.rail?.current?.focus();
   }
 
-  /** Whether a diagram or the interface changes cover the file view. */
+  /** Whether a diagram, the interface changes or the package graph covers the file view. */
   private get overlaid(): boolean {
-    return (this.diagrams?.shown ?? -1) >= 0 || (this.iface?.shown ?? false);
+    return this.overlays.some((o) => !o.el.hidden);
+  }
+
+  private get overlays(): readonly Overlay[] {
+    return [this.diagrams, this.iface, this.packages].filter((o) => o !== null);
   }
 
   private openDiagram(k: number): void {
     if (!this.diagrams) return;
-    this.iface?.hide();
+    for (const o of this.overlays) if (o !== this.diagrams) o.hide();
     this.diagrams.show(k);
     this.markDiagram(k);
     this.rail?.show("diagrams");
@@ -458,9 +501,8 @@ class Page {
   }
 
   private closeOverlay(): void {
-    this.diagrams?.hide();
+    for (const o of this.overlays) o.hide();
     this.markDiagram(-1);
-    this.iface?.hide();
     this.rail?.show("files");
     app.classList.remove("overlay-open");
     // A hidden panel cannot scroll, so the shown file's row is brought into view once it shows.
@@ -471,10 +513,11 @@ class Page {
   private chooseView(v: SidebarView): void {
     if (v === "diagrams") this.run(this.showDiagram(this.diagrams?.last ?? 0, true));
     else if (v === "interface") this.run(this.showInterface(undefined, true));
+    else if (v === "packages") this.run(this.showPackages(undefined, true));
     else if (this.overlaid) this.backToFile(true);
   }
 
-  /** Back from a diagram or the interface changes to the file shown last, or to the first file when none was. */
+  /** Back from a view over the file view to the file shown last, or to the first file when none was. */
   private backToFile(fromTab = false): void {
     const i = this.fileView.file;
     if (i >= 0) {
@@ -581,6 +624,7 @@ class Page {
 
   /** The round strip: the scope and what changed since the last review (REQ-RND-010, REQ-RND-011). */
   private renderRound(): void {
+    this.packages?.scopeChanged();
     const s = this.state;
     const at = s.lastReviewAt;
     this.round.replaceChildren();
@@ -725,7 +769,7 @@ class Page {
       this.cycleDiagram(e.key === "d" ? 1 : -1);
       return;
     }
-    // Over a diagram or the interface changes, only the keys that leave it act; the rest would act on the hidden file.
+    // Over another view, only the keys that leave it act; the rest would act on the hidden file.
     if (this.overlaid && !["j", "k", "/"].includes(e.key)) return;
     switch (e.key) {
       case "j":
@@ -818,8 +862,8 @@ class Page {
     if (run !== this.pollRun || this.inactive) return;
     // A load in flight may predate the change: the next poll then finds its version too low.
     if (this.state.arrangementVersion > this.arrangement.version && !this.arranging) this.run(this.arrange());
-    // While counts or marks stream in, poll faster so the tree fills promptly.
-    const settled = this.state.countsDone && this.state.whitespaceDone;
+    // While counts, marks or the package graph are on their way, poll faster so they show promptly.
+    const settled = this.state.countsDone && this.state.whitespaceDone && this.state.packagesState !== "running";
     this.poll = window.setTimeout(() => void this.pollStatus(run), settled ? this.state.statusIntervalMs : Math.min(1000, this.state.statusIntervalMs));
   }
 
@@ -973,6 +1017,7 @@ class Page {
     this.mode = mode;
     if (mode === "superseded" || mode === "ended") {
       this.iface?.stop();
+      this.packages?.stop();
       this.fileView.stopNavigation();
     }
     const off = mode !== "live";

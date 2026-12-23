@@ -3014,3 +3014,400 @@ kbd {
 .diagram-error {
   color: var(--error-ink);
 }
+
+/* The package graph (REQ-PKG-004, REQ-PKG-005). Its marks take the hues of the diagrams' marks, and a
+   sign says each one without colour. */
+.packages-summary {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 12px;
+}
+
+.packages-rest {
+  color: var(--warning);
+  font-weight: 600;
+}
+
+.packages-tools {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 16px;
+  margin-top: 8px;
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.packages-find {
+  width: 220px;
+  height: var(--control-h);
+  padding: 0 10px;
+  border: 1px solid var(--control);
+  border-radius: var(--radius-control);
+  background: var(--sheet);
+  color: var(--fg);
+  font: 13px var(--sans);
+}
+
+.packages-zooms {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.packages-zooms .btn {
+  min-width: var(--control-h);
+  padding: 0 8px;
+  color: var(--fg);
+  font-size: 13px;
+}
+
+.packages-zoom {
+  width: 44px;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+}
+
+.packages-legend {
+  display: flex;
+  gap: 12px;
+}
+
+.packages-legend-number {
+  padding: 0 4px;
+  border: 1px solid var(--control);
+  border-radius: 4px;
+  color: var(--link);
+  font: 11px / 16px var(--mono);
+}
+
+.packages-legend-item {
+  display: inline-flex;
+  gap: 4px;
+}
+
+.packages-body {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+}
+
+.packages-canvas {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+}
+
+.packages-svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+  cursor: grab;
+  touch-action: none;
+  user-select: none;
+}
+
+.packages-svg.dragging {
+  cursor: grabbing;
+}
+
+.packages-svg:focus {
+  outline: none;
+}
+
+.packages-svg:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+
+.mark-added {
+  --mark: var(--positive);
+  --mark-bg-soft: var(--add-bg);
+}
+
+.mark-removed {
+  --mark: var(--negative);
+  --mark-bg-soft: var(--del-bg);
+}
+
+.mark-changed {
+  --mark: var(--warning);
+  --mark-bg-soft: var(--sheet);
+}
+
+.packages-svg text {
+  font: 12px var(--mono);
+}
+
+.packages-name,
+.packages-number {
+  cursor: pointer;
+}
+
+.packages-name rect {
+  fill: var(--mark-bg-soft, var(--raised));
+  stroke: var(--mark, var(--control));
+}
+
+.packages-box[class*="mark-"] .packages-name rect {
+  stroke-width: 1.8px;
+}
+
+.packages-box.mark-removed .packages-name rect {
+  stroke-dasharray: 4 3;
+}
+
+.packages-name text {
+  fill: var(--mark, var(--fg));
+}
+
+.packages-name:hover rect {
+  fill: var(--sheet-hover);
+}
+
+.packages-box.on .packages-name rect {
+  fill: var(--frame-active);
+  stroke-width: 4px;
+}
+
+.packages-box.on:not([class*="mark-"]) .packages-name rect {
+  stroke: var(--fg);
+}
+
+.packages-name:focus,
+.packages-number:focus {
+  outline: none;
+}
+
+.packages-name:focus-visible rect,
+.packages-number:focus-visible rect {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.packages-number rect {
+  fill: var(--sheet);
+  stroke: var(--control);
+}
+
+.packages-number text {
+  fill: var(--link);
+}
+
+.packages-number[data-flow="importers"] text {
+  text-anchor: end;
+}
+
+.packages-number:hover rect {
+  fill: var(--sheet-hover);
+}
+
+.packages-arrow .line {
+  fill: none;
+  stroke: var(--mark, var(--muted));
+  stroke-width: 1.2px;
+}
+
+.packages-arrow .head {
+  fill: var(--mark, var(--muted));
+}
+
+.packages-arrow:not([class*="mark-"]) {
+  opacity: 0.8;
+}
+
+.dense .packages-arrow:not([class*="mark-"]) {
+  opacity: 0.5;
+}
+
+.packages-arrow[class*="mark-"] .line {
+  stroke-width: 2px;
+}
+
+.packages-arrow.mark-removed .line {
+  stroke-dasharray: 6 4;
+}
+
+.packages-sign circle {
+  fill: var(--sheet);
+  stroke: var(--mark);
+  stroke-width: 1.2px;
+}
+
+.packages-sign text {
+  fill: var(--mark);
+  text-anchor: middle;
+}
+
+.packages-svg .packages-sign text {
+  font: 700 16px var(--mono);
+}
+
+/* A chosen package's own imports stand out from the others. */
+.choosing :is(.packages-arrow, .packages-sign):not(.on) {
+  opacity: 0.15;
+}
+
+.choosing .packages-arrow.on {
+  opacity: 1;
+}
+
+.choosing .packages-arrow.on:not([class*="mark-"]) .line {
+  stroke: var(--fg);
+  stroke-width: 1.6px;
+}
+
+.choosing .packages-arrow.on:not([class*="mark-"]) .head {
+  fill: var(--fg);
+}
+
+.choosing .packages-box:not(.on, .near) {
+  opacity: 0.4;
+}
+
+.packages-pane {
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  width: clamp(240px, 30%, 380px);
+  border-left: 1px solid var(--rule);
+}
+
+.packages-pane-head {
+  padding: 10px 12px 8px;
+}
+
+.packages-pane-title {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.packages-pane-title h3 {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0 6px;
+  min-width: 0;
+  margin: 0;
+  font-size: 13px;
+  font-weight: 600;
+  line-height: var(--control-h);
+  overflow-wrap: anywhere;
+}
+
+.packages-word {
+  color: var(--mark);
+  font-weight: 400;
+}
+
+.packages-path,
+.packages-none {
+  color: var(--muted);
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+
+.packages-pane-list {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+}
+
+.packages-index {
+  flex: 1;
+  overflow: auto;
+}
+
+.packages-heading {
+  left: 0;
+  right: 0;
+  padding: 0 12px;
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 26px;
+}
+
+.packages-index .packages-heading {
+  padding: 0 16px;
+  line-height: 28px;
+}
+
+.packages-row {
+  left: 4px;
+  right: 4px;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  height: 26px;
+  padding: 0 8px;
+  border: none;
+  border-radius: var(--radius-control);
+  background: none;
+  color: var(--fg);
+  font: 12px var(--mono);
+  text-align: left;
+  white-space: nowrap;
+  overflow: hidden;
+  cursor: pointer;
+}
+
+.packages-index .packages-row {
+  left: 8px;
+  height: 28px;
+}
+
+.packages-index .packages-row[aria-current],
+.packages-index .packages-row[aria-current]:hover {
+  background: var(--frame-active);
+}
+
+.packages-row:hover {
+  background: var(--sheet-hover);
+}
+
+.packages-index .packages-row:hover {
+  background: var(--frame-hover);
+}
+
+.packages-file,
+.packages-add {
+  color: var(--link);
+}
+
+.packages-add {
+  font-family: var(--sans);
+}
+
+.packages-row-sign {
+  flex: none;
+  width: 12px;
+  color: var(--mark);
+  font: 700 13px var(--mono);
+}
+
+.packages-index .packages-import {
+  padding-left: 24px;
+}
+
+.packages-row-name {
+  display: flex;
+  min-width: 0;
+}
+
+.packages-row-dir,
+.packages-row-last {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.packages-row-last {
+  flex: none;
+  max-width: 100%;
+}
+
+.packages-row-arrow {
+  color: var(--muted);
+}

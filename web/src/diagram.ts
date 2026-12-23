@@ -5,13 +5,11 @@ import { register, render } from "pele/core";
 import flowchart from "pele/diagrams/flowchart";
 
 import type { Diagram, DiagramEdge, DiagramNode } from "./api";
-import { agentMark, h, setLabel, setText, setTitle } from "./dom";
+import { agentMark, h, inShownOrder, onPress, setLabel, setText, setTitle, SVG_NS } from "./dom";
 import { edgeEnds, fileCount, flowchartText, MAX_FLOWCHART_CHARS, nodeIndex } from "./flowchart";
 import type { State } from "./state";
 
 register(flowchart);
-
-const SVG_NS = "http://www.w3.org/2000/svg";
 
 /**
  * The smallest scale a wide diagram is drawn at to fit the sheet, which keeps its 13px labels at
@@ -154,12 +152,7 @@ export class DiagramView {
     g.classList.add("diagram-link");
     const activate = (): void => this.activate(node);
     g.addEventListener("click", activate);
-    g.addEventListener("keydown", (e) => {
-      if (e.key !== "Enter" && e.key !== " ") return;
-      e.preventDefault();
-      e.stopPropagation();
-      activate();
-    });
+    onPress(g, activate);
   }
 
   /** One file opens; several are listed in shown order, each opening its file (REQ-NAV-016). */
@@ -169,8 +162,7 @@ export class DiagramView {
       this.host.open(only);
       return;
     }
-    const rank = new Map(this.host.order().map((i, n) => [i, n]));
-    const files = [...node.files].sort((a, b) => (rank.get(a) ?? Infinity) - (rank.get(b) ?? Infinity) || a - b);
+    const files = inShownOrder(node.files, this.host.order());
     const list = h("ul", "diagram-file-list");
     for (const i of files) {
       const b = h("button", "diagram-file", this.state.files[i]!.path);

@@ -46,7 +46,7 @@ export function count(n: number): string {
   return n.toLocaleString("en-US");
 }
 
-const SVG_NS = "http://www.w3.org/2000/svg";
+export const SVG_NS = "http://www.w3.org/2000/svg";
 
 /**
  * The agent's mark: a sparkle on the agent's identity tint. It labels what the agent authored, such
@@ -74,4 +74,27 @@ export function agentMark(label?: string): SVGSVGElement {
   star.setAttribute("d", "M8 3.5C8.5 6.2 9.8 7.5 12.5 8 9.8 8.5 8.5 9.8 8 12.5 7.5 9.8 6.2 8.5 3.5 8 6.2 7.5 7.5 6.2 8 3.5Z");
   svg.append(box, star);
   return svg;
+}
+
+/** A button that runs an action. */
+export function action(label: string, run: () => void, cls = "btn"): HTMLButtonElement {
+  const button = h("button", cls, label);
+  button.addEventListener("click", run);
+  return button;
+}
+
+/** Makes Enter and Space run what a click on el runs. */
+export function onPress(el: SVGElement, run: () => void): void {
+  el.addEventListener("keydown", (e) => {
+    if (e.key !== "Enter" && e.key !== " ") return;
+    e.preventDefault();
+    e.stopPropagation();
+    run();
+  });
+}
+
+/** Files in the order the file list shows them; those it leaves out come last. */
+export function inShownOrder(files: readonly number[], order: readonly number[]): number[] {
+  const rank = new Map(order.map((i, n) => [i, n]));
+  return [...files].sort((a, b) => (rank.get(a) ?? Infinity) - (rank.get(b) ?? Infinity) || a - b);
 }

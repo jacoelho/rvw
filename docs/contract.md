@@ -143,6 +143,12 @@ moves the terminal UI from the Excluded list to the Included one. **It changes R
 browser opens only when REQ-SES-020 chooses it. REQ-SES-012, which remains proposed with revision 2, also counts a
 terminal UI as a review page (REQ-SES-023).
 
+Contract revision: 24, 2026-12-23, against workspace `main` at 0f1340c. Accepted by the repository owner on 2026-12-23: it adds a package graph that rvw
+derives from Go imports and shows with the change marked on it (Q-73). New: REQ-PKG-001 to REQ-PKG-007, AC-PKG-001, AC-PKG-002
+and the Package graph, Go package and Package import definitions. **It changes the Excluded list and REQ-NAV-020, REQ-NAV-022
+and REQ-PERF-003 as the amendments below them state**: Q-63's exclusion of derived diagrams is narrowed, the sidebar gains a
+Packages view, and derivation reads the Go files of both trees after the review UI is served.
+
 ## Intent and boundary
 
 A coding agent finishes a change and needs a human decision before it continues. The agent runs one `rvw` command.
@@ -177,7 +183,8 @@ Excluded:
 - an MCP server (Q-05);
 - symbol search; regular-expression, fuzzy or Unicode case-folding content search; searching removed lines (Q-47);
 - diagrams that rvw derives from the change, diagram markup languages such as Mermaid, agent-supplied graphics or
-  coordinates, and comments on a diagram (Q-63);
+  coordinates, and comments on a diagram (Q-63); revision 24 permits the package graph of REQ-PKG-001 and no
+  other derived diagram (Q-73);
 - running extractor commands configured in the repository, and reading another tool's extraction or comparison documents
   (Q-64); deriving or classifying interface changes of languages other than Go (Q-65).
 
@@ -265,6 +272,15 @@ two and INV-PLAT-005 clears the environment.
 - **Interface change**: a name, an optional note and impact, and a line range on the old side, the new side or both,
   covering lines the change removes or adds, from the seed (REQ-CMT-018). Its status is Added when it has a new range
   alone, Removed when it has an old range alone, and Modified when it has both.
+- **Go package**: a directory that directly holds a regular file whose name ends in `.go` and not
+  `_test.go`, outside every directory named `vendor` or `testdata`, in the base tree or the head tree. Its module is that of
+  the nearest `go.mod` at or above it, and its import path is the module path followed by its path below that `go.mod`.
+  Without such a `go.mod` its directory stands in for its import path.
+- **Package import**: an ordered pair of two different Go packages of one tree, where a non-test Go file
+  of the first imports the second's import path. Build constraints are not evaluated, so every build variant counts.
+- **Package graph**: the Go packages and package imports of both trees of the snapshot. A package or
+  import is added when only the head tree has it and removed when only the base tree has it. A package that both trees have
+  is changed when a non-test Go file directly in its directory is a changed file, by its old or its new path.
 - **Derived interface change** (proposed revision 21): a compatibility finding attributed uniquely to
   an affected Go declaration, with import path, symbol, status, verdict, reasons and declaration
   ranges. A package diagnostic has reasons and a verdict but no uniquely established declaration.
@@ -1018,6 +1034,9 @@ Status: accepted
 Statement: While the session has diagrams or interface changes, the review UI shall show in the sidebar a column of tabs, one per view in the order Diagrams, Interface changes and Files, each with its icon and count and named on hover and to assistive technology, beside the chosen view's panel alone; the chosen view is the one listing what the place of the file view shows: Diagrams for a diagram, Interface changes for that view, Files for a file; choosing Diagrams shows the diagram shown last, Interface changes its view, and Files the file shown last, or the first file when none was; the Files panel holds the file filter, the order choice (REQ-NAV-012) and the file list; and the human shall reach each tab from the keyboard as well as the pointer.
 Basis: Accepted (Q-67). Above the file list, the diagrams and the Interface changes entry did not read as places the human could go, and they pushed the files down. One view per panel gives each list the sidebar's height, and a tab that follows what the sheet shows keeps the two from disagreeing. Without diagrams or interface changes the sidebar holds the files alone, as before.
 
+**Revision 24 amendment.** Packages (REQ-PKG-004) is a fourth view, between Interface changes and Files, and the
+sidebar also shows its tabs while that view is offered. The view the session opens on does not change.
+
 #### REQ-NAV-019 — Derived rows in the Interface changes view
 
 Status: accepted
@@ -1041,6 +1060,8 @@ on return. Discard stale deliveries. Offer manual retry of a failed read.
 Status: accepted
 Statement: The terminal UI shall offer what the review UI offers for files, diffs, comments, viewed marks, search, diagrams, interface changes, review rounds, refresh and finishing, by the keys in [the README](../README.md#in-the-terminal); show each comment saved in another client within 5 seconds; and tell every state apart without colour.
 Basis: Repository owner, 2026-12-22 (Q-72).
+
+**Revision 24 amendment.** The terminal UI also offers the Packages view (REQ-PKG-004, REQ-PKG-006).
 
 #### REQ-NAV-021 — Changed symbols
 
@@ -1166,6 +1187,50 @@ text. Distinguish directories, package import paths and truncation notices in un
 Keep independent successes. On cancellation discard provisional findings. On timeout discard all unpublished findings and
 report the candidate directories as unchecked. Never infer deletion from failure.
 
+### Package graph
+
+#### REQ-PKG-001 — Package graph derivation
+
+Status: accepted
+Statement: After the review UI is served, if the snapshot has a changed Go package, an added one or a removed one, then the rvw command shall derive the package graph from both trees by reading Go files and `go.mod` files through `git`, without running the Go toolchain and without writing files.
+Basis: Accepted (Q-73). The imports are text in the snapshot, so they need no type-checking, module cache or build. On five repositories of 30 to 1,160 packages, reading the imports took 0.06 s to 1.3 s.
+
+#### REQ-PKG-002 — Bounds of package graph derivation
+
+Status: accepted
+Statement: The rvw command shall run one package graph derivation at a time, stop it and its child processes 30 seconds after it starts, keep at most 5,000 packages and 50,000 package imports, and, if a limit is reached or a read fails, show no graph and report the limit or the error in the Packages view.
+Basis: Accepted (Q-73). A partial graph would show an import as added or removed only because the other side was cut. The largest measured repository has 1,160 packages and 9,618 imports.
+
+#### REQ-PKG-003 — Package graph across a refresh
+
+Status: accepted
+Statement: When a refresh serves a new snapshot, the rvw command shall stop a running package graph derivation, discard the earlier graph and derive it again.
+Basis: Accepted (Q-73). The graph is a projection of the snapshot, as derived interface changes are (REQ-SES-019).
+
+#### REQ-PKG-004 — Packages view
+
+Status: accepted
+Statement: While the snapshot meets the condition of REQ-PKG-001, the review UI and the terminal UI shall offer a Packages view that says while derivation runs that it is running, lists the changed, added and removed packages and the added and removed imports, labels the graph as derived by rvw, marks each listed or drawn package and import as added, removed or changed by a sign besides its colour, and describes the whole snapshot also while Since last review is shown.
+Basis: Accepted (Q-73). The label separates a fact that rvw derived from an agent diagram, which is a claim (REQ-NAV-018). Imports of one round alone would need a third tree.
+
+#### REQ-PKG-005 — Change graph in the browser
+
+Status: accepted
+Statement: The review UI shall draw the change graph with arrows from importer to imported package: at first the changed, added and removed packages, both ends of each added or removed import, and every package import between them; at most 150 packages at a time, those with an added or removed import first, saying how many are not drawn; on each package the number of its importers and of its imports that are not drawn, where activating a number of at most 20 adds those packages and a larger number lists them to choose from; and shall let the human zoom, move, fit and reset the graph, find any package of the graph by name and add it, and select a package to see its importers and imports, from the keyboard as well as the pointer.
+Basis: Accepted (Q-73). The owner chose this form on 2026-12-23 over a graph of all packages and a graph of folders. Starting from the change keeps the first picture small: 7 of 1,158 packages for a cockroach commit. One cockroach package has 274 imports outside that picture, so adding all of them at once would hide the change.
+
+#### REQ-PKG-006 — One package in the terminal
+
+Status: accepted
+Statement: The terminal UI shall list the packages REQ-PKG-005 draws at first, open on a package that has an added or removed import when there is one, and draw the selected package with its importers on the left and its imports on the right, at most 7 on each side, those with an added or removed import first, then changed packages, then the others by path; name the number of the others on that side; and let the human list all importers and imports of the selected package and select any of them.
+Basis: Accepted (Q-73). The owner chose this form on 2026-12-23. A layered graph of 12 packages was already wider than a terminal of 197 columns, while this one stays the same size in a repository of any size.
+
+#### REQ-PKG-007 — From a package to its files
+
+Status: accepted
+Statement: When the human opens a changed, added or removed package, the review UI and the terminal UI shall show its changed file, or list its changed files, tests included, by full displayed path in shown order when it has several; a package without changed files opens nothing.
+Basis: Accepted (Q-73). It is the rule of REQ-NAV-016, with the files taken from the snapshot instead of the seed.
+
 ### Performance
 
 #### REQ-PERF-001 — Viewport-bounded rendering
@@ -1193,6 +1258,9 @@ truncation. Check cancellation between sides and discard syntax before replying.
 Status: proposed
 Statement: The rvw command shall read a changed file's patch and contents only when the review UI requests that file, or when a content search (REQ-NAV-007) reads the changed files' contents through `git grep`, and discard them after the response is sent.
 Basis: Proposed. Server memory stays proportional to one request, not to the snapshot. Revision 2 adds the content-search clause to this requirement, which revision 1 accepted (Q-47); that change is proposed. Revision 18 adds a third reader, accepted: derivation of interface changes (REQ-API-002) reads the module trees of changed Go packages once per side, after the review UI is served, writes them to a private directory it removes, and keeps only its rows (Q-65).
+
+**Revision 24 amendment.** Package graph derivation is a further reader: it reads the Go files and `go.mod`
+files of both trees, unchanged ones included, after the review UI is served, and keeps only the package graph (REQ-PKG-001).
 
 #### REQ-PERF-004 — Startup proportional to change
 
@@ -1584,6 +1652,18 @@ Expected: With a change that adds a parameter to an exported function, removes a
 Verification: Go tests of the Go extractor over fixture modules, one with a `toolchain` line, a `go.work` and cgo files; a browser test in `cmd/rvw` that also checks the repository's state and the temporary directory after the session.
 
 **Proposed revision 21 amendment.** Replace additive derived labels with compatible by apidiff and disagreement and omission labels with the range and impact descriptions in REQ-NAV-019. A malformed sole source is unchecked, deletion is a removal and missing Go is unavailable. A test-only change schedules nothing. The main and test body edits remain navigable through Files. Finish with an edited comment also works on failure.
+
+### AC-PKG-001 — Package graph derivation
+
+Covers: REQ-PKG-001, REQ-PKG-002, REQ-PKG-003
+Expected: For a change that adds a package, removes one, moves an import from one package to another, edits a function body in a third, and edits a `_test.go` file in a fourth, the graph has the added and removed packages, one added and one removed import for the move, the third package as changed and the fourth without a mark. An import in a test file, of the standard library, of another module's package outside the snapshot, or inside a comment adds nothing. In a repository with two modules, an import across them joins the right packages. Two packages that import each other under different build constraints give two imports. With `go` absent from `PATH` the graph is the same. A read that fails and a graph over a limit each show their reason and no graph. After a refresh that restores the moved import, both import marks are gone. The repository's index, worktree, configuration and refs are unchanged.
+Verification: Go tests over fixture repositories (`internal/language/go/packages`, `internal/server/packages_test.go`).
+
+### AC-PKG-002 — Packages view
+
+Covers: REQ-PKG-004 to REQ-PKG-007, REQ-NAV-020, REQ-NAV-022
+Expected: A change with an added and a removed import opens in the Packages view with exactly the changed packages and the ends of those imports drawn, each mark readable without colour. Activating a number of 20 adds 20 packages; a number of 21 lists 21 to choose from. A change of 151 packages draws 150 and says that 1 is not drawn. Find adds an unchanged package. Zooming and moving keep the selection. In the terminal, a package with 8 importers draws 7 and names 1 more, one with an added import is drawn among the 7, and selecting an importer shows that package. Opening a package with two changed files lists both, and one with a single changed file shows it. A change without non-test Go files offers no Packages view.
+Verification: browser tests (`cmd/rvw/packages_browser_test.go`) and tests of the terminal UI's screen (`internal/tui/packages_internal_test.go`).
 
 ### AC-HL-001 — Highlighting
 

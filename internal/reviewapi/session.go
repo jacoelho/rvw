@@ -30,6 +30,8 @@ type Session struct { //nolint:govet // fieldalignment: field order is the JSON 
 	Interface []InterfaceChange `json:"interface,omitzero"`
 	// Derives reports that rvw derives interface changes of this generation (REQ-NAV-019).
 	Derives bool `json:"derives,omitzero"`
+	// Packages reports that rvw derives the package graph of this generation (REQ-PKG-001).
+	Packages bool `json:"packages,omitzero"`
 }
 
 // Draft is the reply of GET /api/draft: the part of a Session that the clients of a review change.

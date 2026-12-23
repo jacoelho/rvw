@@ -284,21 +284,35 @@ func (f *factRuns) end() {
 }
 
 // reads is what the server reads from a generation's snapshot once it is served: the content
-// facts and the derived interface changes. A refresh that keeps the files keeps them, whole.
+// facts, the derived interface changes and the package graph. A refresh that keeps the files keeps them, whole.
 type reads struct {
-	facts   *contentFacts
-	derived *derivation
-	stop    func()
+	facts    *contentFacts
+	derived  *derivation
+	packages *packageGraph
+	stop     func()
 }
 
 func (s *Server) newReads(snap *source.Snapshot) *reads {
-	return &reads{facts: newContentFacts(snap, &s.arranged), derived: newDerivation(snap, s.cfg.Extractor, s.cfg.Session.InterfaceChanges())}
+	return &reads{
+		facts: newContentFacts(snap, &s.arranged), packages: newPackageGraph(snap),
+		derived: newDerivation(snap, s.cfg.Extractor, s.cfg.Session.InterfaceChanges()),
+	}
 }
 
 func (s *Server) startReads(g *generation) {
+	d, p := g.reads.derived, g.reads.packages
 	var run func(context.Context)
-	if d := g.reads.derived; d.eligible() {
-		run = func(ctx context.Context) { d.run(ctx, s.cfg.Extractor, g.snap) }
+	if d.eligible() || p.eligible() {
+		run = func(ctx context.Context) {
+			var wg sync.WaitGroup
+			if p.eligible() {
+				wg.Go(func() { p.run(ctx, g.snap, s.log) })
+			}
+			if d.eligible() {
+				d.run(ctx, s.cfg.Extractor, g.snap)
+			}
+			wg.Wait()
+		}
 	}
 	s.facts.replace(run)
 	g.reads.stop = s.facts.start(func(ctx context.Context) { g.reads.facts.run(ctx, g.snap) })

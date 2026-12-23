@@ -5,6 +5,7 @@ import (
 
 	"github.com/jacoelho/rvw/internal/arrangement"
 	"github.com/jacoelho/rvw/internal/iface"
+	"github.com/jacoelho/rvw/internal/language/go/packages"
 	"github.com/jacoelho/rvw/internal/review"
 	"github.com/jacoelho/rvw/internal/reviewapi"
 )
@@ -50,6 +51,9 @@ func TestDomainValuesHaveTheirWireValue(t *testing.T) {
 		{string(iface.RowMatch), string(reviewapi.RowMatch)},
 		{string(iface.RowUnchecked), string(reviewapi.RowUnchecked)},
 		{string(iface.RowExcluded), string(reviewapi.RowExcluded)},
+		{string(packages.Added), string(reviewapi.PackageAdded)},
+		{string(packages.Removed), string(reviewapi.PackageRemoved)},
+		{string(packages.Changed), string(reviewapi.PackageChanged)},
 		{string(arrangement.KindStep), string(reviewapi.ArrangementStep)},
 		{string(arrangement.KindOther), string(reviewapi.ArrangementOther)},
 		{string(arrangement.KindDir), string(reviewapi.ArrangementDir)},

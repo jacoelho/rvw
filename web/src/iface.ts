@@ -1,5 +1,5 @@
 import { Superseded, type Api, type Association, type Derivation, type DetailQuery, type DerivedChange, type Impact, type InterfaceQuote, type InterfaceRange, type InterfaceRow, type InterfaceStatus, type PageQuery, type ReportFilter, type ScopeFilter, type Side } from "./api";
-import { agentMark, codeLine, count, h, setLabel, setTitle } from "./dom";
+import { action, agentMark, codeLine, count, h, setLabel, setTitle } from "./dom";
 import type { Step } from "./fileview";
 import { VirtualList } from "./scroller";
 import type { State } from "./state";
@@ -23,12 +23,6 @@ type Jump = "first" | "last";
 const STATUSES: readonly InterfaceStatus[] = ["added", "removed", "modified"];
 const IMPACTS: readonly Impact[] = ["breaking", "additive", "compatible"];
 const PAGE_SIZE = 40;
-
-function action(label: string, run: () => void, cls = "btn"): HTMLButtonElement {
-  const button = h("button", cls, label);
-  button.addEventListener("click", run);
-  return button;
-}
 
 function rowKey(r: InterfaceRow): InterfaceKey {
   return `${r.kind}:${r.index}`;

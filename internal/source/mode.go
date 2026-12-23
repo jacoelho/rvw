@@ -14,6 +14,9 @@ const (
 	modeSubmodule  FileMode = "160000"
 )
 
+// kindBlob is Git's name for the type of an object that holds a file's content.
+const kindBlob = "blob"
+
 func (m FileMode) regular() bool { return m == modeRegular || m == modeExecutable }
 
 func (m FileMode) blob() bool { return m.regular() || m == modeSymlink }
@@ -21,7 +24,7 @@ func (m FileMode) blob() bool { return m.regular() || m == modeSymlink }
 func treeMode(text, kind string) (FileMode, error) {
 	mode := FileMode(text)
 	switch {
-	case mode.blob() && kind == "blob", mode == modeTree && kind == "tree", mode == modeSubmodule && kind == "commit":
+	case mode.blob() && kind == kindBlob, mode == modeTree && kind == "tree", mode == modeSubmodule && kind == "commit":
 		return mode, nil
 	default:
 		return "", fmt.Errorf("ls-tree: invalid mode and object type %.16q %.16q", text, kind)

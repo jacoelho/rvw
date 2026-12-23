@@ -1,4 +1,4 @@
-// Package diagramview is a diagram of the agent in the terminal UI: the list of its nodes, which holds the
+// Package diagramview is a diagram in the terminal UI: the list of its nodes, which holds the
 // selection, and beside it the drawing, which scrolls. It knows no keys and asks for nothing.
 package diagramview
 
@@ -11,11 +11,12 @@ import (
 	"github.com/jacoelho/rvw/internal/tui/theme"
 )
 
-// The changes that the agent marks parts of a diagram with.
+// The changes that parts of a diagram are marked with. The agent writes modified, and rvw's package graph changed.
 const (
 	added    = "added"
 	removed  = "removed"
 	modified = "modified"
+	changed  = "changed"
 )
 
 // sign returns the mark of a change, and "" for none.
@@ -25,7 +26,7 @@ func sign(change string) string {
 		return "+"
 	case removed:
 		return "-"
-	case modified:
+	case modified, changed:
 		return "~"
 	}
 	return ""
@@ -33,28 +34,44 @@ func sign(change string) string {
 
 // Nodes is the list of a diagram's nodes. The zero value is empty.
 type Nodes struct {
-	nodes  []reviewapi.Node
-	cursor int
+	list   []PathNode
 	window rows.Window
+	cursor int
+	paths  bool
 }
 
-// Show replaces the nodes and moves the cursor to the first. Nodes keeps list, so the caller must not
-// change it.
-func (n *Nodes) Show(list []reviewapi.Node) { *n = Nodes{nodes: list} }
+// PathNode is a node whose label is a path.
+type PathNode struct {
+	Lead string // stands before the label and is never cut
+	reviewapi.Node
+}
+
+// Show replaces the nodes and moves the cursor to the first.
+func (n *Nodes) Show(nodes []reviewapi.Node) {
+	list := make([]PathNode, len(nodes))
+	for i, node := range nodes {
+		list[i].Node = node
+	}
+	*n = Nodes{list: list}
+}
+
+// ShowPaths is Show for nodes whose labels lose their start instead of their end when there is no room for all
+// of them. Nodes keeps list, so the caller must not change it.
+func (n *Nodes) ShowPaths(list []PathNode) { *n = Nodes{list: list, paths: true} }
 
 // Node returns the node at the cursor, and the zero Node when there is none.
 func (n *Nodes) Node() reviewapi.Node {
-	if len(n.nodes) == 0 {
+	if len(n.list) == 0 {
 		return reviewapi.Node{}
 	}
-	return n.nodes[n.cursor]
+	return n.list[n.cursor].Node
 }
 
 // At returns the place of the cursor in the list.
 func (n *Nodes) At() int { return n.cursor }
 
 // Move moves the cursor by i nodes.
-func (n *Nodes) Move(i int) { n.cursor = rows.Clamp(n.cursor+i, len(n.nodes)) }
+func (n *Nodes) Move(i int) { n.cursor = rows.Clamp(n.cursor+i, len(n.list)) }
 
 // Page moves the cursor by i windows.
 func (n *Nodes) Page(i int) { n.Move(i * max(1, n.window.Height()-1)) }
@@ -63,11 +80,11 @@ func (n *Nodes) Page(i int) { n.Move(i * max(1, n.window.Height()-1)) }
 func (n *Nodes) Home() { n.cursor = 0 }
 
 // End moves the cursor to the last node.
-func (n *Nodes) End() { n.Move(len(n.nodes)) }
+func (n *Nodes) End() { n.Move(len(n.list)) }
 
 // Resize sets the number of lines that View draws and keeps the cursor among them, unless Scroll moved the
 // list away from it.
-func (n *Nodes) Resize(height int) { n.window.Follow(n.cursor, height, len(n.nodes)) }
+func (n *Nodes) Resize(height int) { n.window.Follow(n.cursor, height, len(n.list)) }
 
 // Scroll moves the drawn part of the list by i nodes, until the cursor moves.
 func (n *Nodes) Scroll(i int) { n.window.Scroll(i) }
@@ -90,7 +107,7 @@ func (n *Nodes) View(t theme.Theme, width int, cursor theme.Cursor) string {
 		if i == n.cursor {
 			mark = cursor
 		}
-		lines = append(lines, nodeLine(t, n.nodes[i], width, mark))
+		lines = append(lines, n.line(t, n.list[i], width, mark))
 	}
 	return strings.Join(rows.Fill(lines, width, n.window.Height()), "\n")
 }
@@ -98,7 +115,16 @@ func (n *Nodes) View(t theme.Theme, width int, cursor theme.Cursor) string {
 // minLabel is the narrowest label worth showing beside the number of files.
 const minLabel = 12
 
-func nodeLine(t theme.Theme, node reviewapi.Node, width int, cursor theme.Cursor) string {
+// cutPath cuts a path at its start, between two of its names where it can.
+func cutPath(m cells.Meter, path string, width int) string {
+	cut := m.CutStart(path, width)
+	if at := strings.IndexByte(cut, '/'); cut != path && at > 0 {
+		return "…" + cut[at:]
+	}
+	return cut
+}
+
+func (n *Nodes) line(t theme.Theme, node PathNode, width int, cursor theme.Cursor) string {
 	change, text := sign(node.Change), t.Row(cursor, t.Text)
 	files := ""
 	if len(node.Files) > 0 {
@@ -108,14 +134,19 @@ func nodeLine(t theme.Theme, node reviewapi.Node, width int, cursor theme.Cursor
 	if room < minLabel {
 		files, room = "", width-4
 	}
+	label := node.Label
+	if n.paths {
+		label = node.Lead + cutPath(t.Meter, label, room-t.Meter.Width(node.Lead))
+	}
 	return text.Render(cursor.Sign()+" ") + t.Row(cursor, signStyle(t, change)).Render(t.Meter.Fit(change, 2)) +
-		text.Render(t.Meter.Fit(node.Label, room)) + t.Row(cursor, t.Quiet).Render(files)
+		text.Render(t.Meter.Fit(label, room)) + t.Row(cursor, t.Quiet).Render(files)
 }
 
 // Drawing is the picture of a diagram with the notes around it. Show comes before its other methods.
 type Drawing struct { //nolint:govet // fieldalignment: grouped by what the fields are about; there is one
 	diagram  reviewapi.Diagram
 	selected int      // the place of the node described below the drawing
+	beside   int      // the place of a node to show with it, or -1
 	chart    *chart   // nil before the first Resize
 	intro    []string // the note in lines
 	about    []string // a rule and the description of the selected node, in lines
@@ -130,7 +161,7 @@ type Drawing struct { //nolint:govet // fieldalignment: grouped by what the fiel
 
 // Show draws another diagram, from its top left until Describe selects a node. Drawing keeps d, so the caller must not change it.
 func (d *Drawing) Show(diagram reviewapi.Diagram) {
-	*d = Drawing{diagram: diagram, selected: -1}
+	*d = Drawing{diagram: diagram, selected: -1, beside: -1}
 }
 
 // Describe selects the node at a place in the diagram, whose note is shown below the drawing. When it was not
@@ -139,6 +170,10 @@ func (d *Drawing) Describe(node int) {
 	d.follow = d.follow || d.selected != node
 	d.selected = node
 }
+
+// Beside makes Resize show a node's box as far as it fits on the screen with the box of the selected node, or no
+// other box for -1.
+func (d *Drawing) Beside(node int) { d.beside = node }
 
 // Resize sets the cells and lines that View draws, and what measures them.
 func (d *Drawing) Resize(meter cells.Meter, width, height int) {
@@ -160,18 +195,19 @@ func (d *Drawing) Resize(meter cells.Meter, width, height int) {
 	}
 	d.height = max(0, height-1-len(d.about))
 	if d.follow {
-		d.reveal()
+		d.reveal(d.beside)
+		d.reveal(d.selected)
 		d.follow = false
 	}
 	d.scroll(0, 0)
 }
 
-// reveal scrolls no further than it must to show the selected node.
-func (d *Drawing) reveal() {
-	if d.selected < 0 {
+// reveal scrolls no further than it must to show a node, if there is one.
+func (d *Drawing) reveal(node int) {
+	if node < 0 {
 		return
 	}
-	box := d.chart.items[d.selected]
+	box := d.chart.items[node]
 	x, y := d.chart.layers[box.layer].x, len(d.intro)+box.y
 	d.x = into(d.x, d.width, x-1, x+box.width+1)
 	d.y = into(d.y, d.height, y, y+box.height)
@@ -266,7 +302,7 @@ func (d *Drawing) legend(t theme.Theme) string {
 			room -= n
 		}
 	}
-	for _, change := range []string{added, removed, modified} {
+	for _, change := range []string{added, removed, modified, changed} {
 		if used[change] {
 			put(" "+sign(change), false)
 			put(" "+change+" ", true)
