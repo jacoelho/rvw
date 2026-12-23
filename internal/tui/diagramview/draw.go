@@ -206,6 +206,11 @@ func (c *chart) drawGap(t theme.Theme, l layer, y int) []cells.Run {
 
 func marked(change, label string) string { return strings.TrimSpace(sign(change) + " " + label) }
 
+// Mark returns the sign of a change in its colour, in two cells.
+func Mark(t theme.Theme, change string) string {
+	return signStyle(t, sign(change)).Render(t.Meter.Fit(sign(change), 2))
+}
+
 func signStyle(t theme.Theme, sign string) lipgloss.Style {
 	switch sign {
 	case "+":

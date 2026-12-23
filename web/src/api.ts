@@ -158,6 +158,41 @@ export interface Session extends DraftFields {
   readonly interfaceChanges: readonly InterfaceChange[];
   /** rvw derives this change's interface changes (REQ-NAV-019). */
   readonly derives: boolean;
+  /** rvw derives this change's package graph (REQ-PKG-001). */
+  readonly packages: boolean;
+}
+
+/** How far the derivation of the package graph got; "none" means that no Go package changes. */
+export type PackagesState = "none" | "running" | "complete" | "failed";
+/** How a package differs between the snapshot's trees. */
+export type PackageChange = "added" | "removed" | "changed";
+/** How an import differs between the snapshot's trees. */
+export type ImportChange = "added" | "removed";
+
+/** A directory with Go files; files are its changed Go files, tests included, by index. */
+export interface GoPackage {
+  readonly path: string;
+  /** "." is the repository's root. */
+  readonly dir: string;
+  readonly change: PackageChange | null;
+  readonly files: readonly number[];
+}
+
+/** Package from imports package to, both by index in PackageGraph.packages. */
+export interface PackageImport {
+  readonly from: number;
+  readonly to: number;
+  readonly change: ImportChange | null;
+}
+
+export interface PackageGraph {
+  readonly state: PackagesState;
+  /** Why a failed graph has no packages. */
+  readonly error: string;
+  readonly packages: readonly GoPackage[];
+  readonly imports: readonly PackageImport[];
+  /** The packages to draw at first, those at a changed import first (REQ-PKG-005). */
+  readonly start: readonly number[];
 }
 
 /** How the agent says a diagram node changed (REQ-CMT-017). */
@@ -403,6 +438,7 @@ export interface StatusReply {
   readonly whitespace: readonly number[] | null;
   readonly whitespaceError: string;
   readonly derivation: DeriveState;
+  readonly packages: PackagesState;
   /** Rises when the arrangement may have changed. */
   readonly arrangement: number;
   /** Rises when a client changes the draft. */
@@ -730,6 +766,11 @@ export class Api {
     return toDerivation(await this.json("GET", `/api/interface/derived?${params}`, undefined, signal), query, files, agent);
   }
 
+  /** The package graph; files is how many changed files the session has. */
+  async packages(files: number, signal: AbortSignal): Promise<PackageGraph> {
+    return toPackageGraph(await this.json("GET", "/api/packages", undefined, signal), files);
+  }
+
   /** The quotes of the derived changes at indexes, in that order, at most QuoteLimits.maxIds of them. */
   async derivedQuotes(indexes: readonly number[], signal: AbortSignal): Promise<InterfaceQuote[]> {
     const query = indexes.map((i) => `d=${i}`).join("&");
@@ -1001,6 +1042,44 @@ function toSession(v: unknown): Session {
     diagrams: o["diagrams"] === undefined ? [] : arr(o["diagrams"], "diagrams").map((d) => toDiagram(d, files.length)),
     interfaceChanges: o["interface"] === undefined ? [] : arr(o["interface"], "interface").map((c) => toInterfaceChange(c, files.length)),
     derives: o["derives"] === undefined ? false : bool(o["derives"], "derives"),
+    packages: o["packages"] === undefined ? false : bool(o["packages"], "packages"),
+  };
+}
+
+const PACKAGES_STATES: readonly PackagesState[] = ["none", "running", "complete", "failed"];
+const PACKAGE_CHANGES: readonly PackageChange[] = ["added", "removed", "changed"];
+const IMPORT_CHANGES: readonly ImportChange[] = ["added", "removed"];
+
+function index(v: unknown, what: string, length: number): number {
+  const i = num(v, what);
+  if (!Number.isInteger(i) || i < 0 || i >= length) throw new BadReply(`${what} ${i}`);
+  return i;
+}
+
+function toPackageGraph(v: unknown, files: number): PackageGraph {
+  const o = obj(v, "package graph");
+  const packages = arr(o["packages"], "packages").map((p): GoPackage => {
+    const po = obj(p, "package");
+    return {
+      path: str(po["path"], "package path"),
+      dir: str(po["dir"], "package directory"),
+      change: po["change"] === undefined ? null : oneOf(po["change"], PACKAGE_CHANGES, "package change"),
+      files: po["files"] === undefined ? [] : arr(po["files"], "package files").map((i) => index(i, "package file", files)),
+    };
+  });
+  return {
+    state: oneOf(o["state"], PACKAGES_STATES, "package graph state"),
+    error: optStr(o["error"], "package graph error") ?? "",
+    packages,
+    imports: arr(o["imports"], "imports").map((im): PackageImport => {
+      const io = obj(im, "import");
+      return {
+        from: index(io["from"], "importer", packages.length),
+        to: index(io["to"], "imported package", packages.length),
+        change: io["change"] === undefined ? null : oneOf(io["change"], IMPORT_CHANGES, "import change"),
+      };
+    }),
+    start: arr(o["start"], "start").map((i) => index(i, "start package", packages.length)),
   };
 }
 
@@ -1021,8 +1100,7 @@ function toInterfaceRange(r: unknown, what: string, files: number, derived: bool
   if (!Number.isInteger(start) || start < 1 || end < start) throw new BadReply(`${what} ${start}-${end}`);
   const path = str(ro["path"], `${what} path`);
   if (derived && ro["file"] === undefined) return { file: null, path, start, end, changed: [] };
-  const file = num(ro["file"], `${what} file`);
-  if (!Number.isInteger(file) || file < 0 || file >= files) throw new BadReply(`${what} file ${file}`);
+  const file = index(ro["file"], `${what} file`, files);
   const changed = arr(ro["changed"], `${what} changed`).map((c) => bool(c, `${what} changed line`));
   const lines = end - start + 1;
   if (derived ? changed.length > lines : changed.length !== lines) throw new BadReply(`${what} ${start}-${end} marks ${changed.length} lines`);
@@ -1159,11 +1237,7 @@ function toDiagram(v: unknown, files: number): Diagram {
   const o = obj(v, "diagram");
   const nodes = arr(o["nodes"], "diagram nodes").map((n): DiagramNode => {
     const no = obj(n, "diagram node");
-    const nodeFiles = arr(no["files"], "node files").map((i) => {
-      const f = num(i, "node file");
-      if (!Number.isInteger(f) || f < 0 || f >= files) throw new BadReply(`node file ${f}`);
-      return f;
-    });
+    const nodeFiles = arr(no["files"], "node files").map((i) => index(i, "node file", files));
     return {
       id: str(no["id"], "node id"),
       label: str(no["label"], "node label"),
@@ -1173,16 +1247,11 @@ function toDiagram(v: unknown, files: number): Diagram {
     };
   });
   if (nodes.length === 0) throw new BadReply("diagram without nodes");
-  const index = (i: unknown, what: string): number => {
-    const k = num(i, what);
-    if (!Number.isInteger(k) || k < 0 || k >= nodes.length) throw new BadReply(`${what} ${k}`);
-    return k;
-  };
   const edges = arr(o["edges"], "diagram edges").map((e): DiagramEdge => {
     const eo = obj(e, "diagram edge");
     return {
-      from: index(eo["from"], "edge from"),
-      to: index(eo["to"], "edge to"),
+      from: index(eo["from"], "edge from", nodes.length),
+      to: index(eo["to"], "edge to", nodes.length),
       label: optStr(eo["label"], "edge label") ?? "",
       change: eo["change"] === undefined ? null : oneOf(eo["change"], EDGE_CHANGES, "edge change"),
     };
@@ -1196,8 +1265,8 @@ function toSteps(v: unknown, files: number): ReviewStep[] {
   return arr(v, "steps").map((s) => {
     const o = obj(s, "step");
     const stepFiles = arr(o["files"], "step files").map((i) => {
-      const n = num(i, "step file");
-      if (!Number.isInteger(n) || n < 0 || n >= files || seen.has(n)) throw new BadReply(`step file ${n}`);
+      const n = index(i, "step file", files);
+      if (seen.has(n)) throw new BadReply(`step file ${n}`);
       seen.add(n);
       return n;
     });
@@ -1206,15 +1275,9 @@ function toSteps(v: unknown, files: number): ReviewStep[] {
   });
 }
 
-function toFileIndex(v: unknown, files: number): number {
-  const n = num(v, "file index");
-  if (!Number.isInteger(n) || n < 0 || n >= files) throw new BadReply(`file index ${n}`);
-  return n;
-}
-
 function toRankedFile(v: unknown, files: readonly ChangedFile[]): RankedFile {
   const o = obj(v, "ranked file");
-  const file = toFileIndex(o["file"], files.length);
+  const file = index(o["file"], "file index", files.length);
   const old = o["old"] !== undefined && bool(o["old"], "ranked old path");
   const path = old ? files[file]!.renamedFrom : files[file]!.path;
   if (path === undefined) throw new BadReply(`file ${file} has no old path`);
@@ -1232,7 +1295,7 @@ function toRankedFile(v: unknown, files: readonly ChangedFile[]): RankedFile {
 
 function toArrangement(v: unknown, files: number): Arrangement {
   const o = obj(v, "arrangement");
-  const file = (f: unknown): number => toFileIndex(f, files);
+  const file = (f: unknown): number => index(f, "file index", files);
   return {
     version: num(o["version"], "arrangement version"),
     order: arr(o["order"], "arrangement order").map(file),
@@ -1324,6 +1387,7 @@ function toStatus(v: unknown): StatusReply {
     whitespace: whitespaceDone ? whitespace : null,
     whitespaceError: optStr(o["whitespace_error"], "whitespace_error") ?? "",
     derivation: oneOf(o["derivation"], DERIVE_STATES, "derivation"),
+    packages: oneOf(o["packages"], PACKAGES_STATES, "packages"),
     arrangement: num(o["arrangement"], "arrangement counter"),
     draft: num(o["draft"], "draft counter"),
   };

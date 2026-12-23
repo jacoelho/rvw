@@ -71,7 +71,8 @@ below that. `tab` moves between them. The bottom row names the most useful keys,
 | `s`, `w`, `h` | side by side or unified; wrap long lines; hide whitespace changes |
 | `t`, `a` | the agent's order or the tree; the changes since your last review or all changes |
 | `S` | the changed declarations of a Go file |
-| `1` `2` `3` | the files, the agent's diagrams, the interface changes |
+| `1` `2` `3` `4` | the files, the agent's diagrams, the interface changes, the Go packages |
+| `i` | in the packages: list all importers and imports of the package, and go to one |
 | `r` | refresh to a new snapshot |
 | `o` | open the review in the browser |
 | `ctrl+s` | save a comment; open Finish, and there send the review |
@@ -100,7 +101,7 @@ The mouse works too: click files, lines and buttons, drag across line numbers to
   and one whose file left the change becomes a review comment, with its text kept; the page lists
   the moved comments. Other open tabs reload.
 - When the seed has diagrams or interface changes, or the change touches Go packages, a column of tabs beside the sidebar switches it
-  between Diagrams, Interface changes and Files, each tab showing its count. The tab follows what
+  between Diagrams, Interface changes, Packages and Files, each tab showing its count. The tab follows what
   the page shows: opening a file chooses Files.
 - When the agent's seed has diagrams, the page opens on the first one, drawn with the bundled
   [pele](https://github.com/obsidianmd/pele) renderer, and the Diagrams tab lists them; clicking a
@@ -115,6 +116,10 @@ The mouse works too: click files, lines and buttons, drag across line numbers to
   compatible findings, unlocated diagnostics and unchecked work separately. Tests, commands,
   vendored code and manifest-only changes do not select libraries. Missing Go or missing
   dependencies can leave libraries unchecked. Files, comments and Finish remain available.
+- **Packages** shows which Go packages import which, with the change marked: green `+` for an added package or import, red
+  `−` for a removed one, orange `~` for a package with changed files. It starts from the change. Click the number on a
+  package to add its importers or imports, or search for any package. Drag or scroll to move, scroll with `⌘` to zoom, and choose a package to
+  open its changed files. `rvw` reads the imports from Git, so this works without Go. Imports made by test files are not shown.
 - In **Files**, open **Changed symbols** for Go header, body and documentation edits, including
   commands and tests. This reads the displayed file pair and works without Go. Formatting
   counts. Build selection, test coverage and compatibility are separate questions. In Since,
@@ -146,7 +151,7 @@ Keys:
 | `d` / `D` | show the agent's diagram shown last, then the next / previous one |
 | `⌘K` | search: files, `path:line`, `:line`, `#text` |
 | `⌘↵` | save the comment; in the Finish dialog, send; elsewhere, open Finish |
-| `Esc` | close the editor, else the dialog, else return from a diagram or the interface changes to the file |
+| `Esc` | close the editor, else the dialog, else return from a diagram, the interface changes or the packages to the file |
 
 In the search palette, plain text finds changed files by fuzzy path; `path:12` opens the best match at line 12;
 `:12` goes to line 12 of the shown file; `#text` searches the changed files' contents (at least 3 characters, a fixed

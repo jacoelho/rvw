@@ -65,7 +65,7 @@ func (m *root) wheel(at tea.Mouse) {
 	default:
 		return
 	}
-	list := m.over(at.X) == panelList
+	list, charts := m.over(at.X) == panelList, m.charts()
 	switch {
 	case m.dialog == dialogKeys, m.dialog == dialogMoved:
 		m.keysTop += down * wheelRows
@@ -73,11 +73,12 @@ func (m *root) wheel(at tea.Mouse) {
 		m.move(down)
 	case m.finish != nil:
 		m.finish.view.Move(down)
-	case m.view == viewDiagrams && list:
-		m.diagrams.nodes.Scroll(down * wheelRows)
-	case m.view == viewDiagrams:
-		m.diagrams.drawing.Move(down * wheelRows)
-		m.diagrams.drawing.Sideways(right * sidewaysStep)
+	case m.view == viewPackages && m.packages.graph == nil:
+	case charts != nil && list:
+		charts.nodes.Scroll(down * wheelRows)
+	case charts != nil:
+		charts.drawing.Move(down * wheelRows)
+		charts.drawing.Sideways(right * sidewaysStep)
 	case m.view == viewInterface && list:
 		m.changes.Scroll(down * wheelRows)
 	case m.view == viewInterface:
@@ -121,10 +122,13 @@ func (m *root) click(at tea.Mouse) tea.Cmd {
 		}
 		return nil
 	}
-	if m.view == viewDiagrams {
-		m.diagrams.focus = p
-		if p == panelList && m.diagrams.nodes.Click(line) && len(m.diagrams.nodes.Node().Files) > 0 {
-			return m.openNode()
+	if m.view == viewPackages && m.packages.graph == nil {
+		return nil
+	}
+	if charts := m.charts(); charts != nil {
+		charts.focus = p
+		if p == panelList && charts.nodes.Click(line) && len(charts.nodes.Node().Files) > 0 {
+			return m.openFiles(charts.nodes.Node())
 		}
 		return nil
 	}

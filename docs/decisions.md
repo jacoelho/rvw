@@ -1964,3 +1964,37 @@ Rejected:
   libraries of the Bubble Tea authors. rvw refuses to open a comment in the terminal that Bubbles would change.
 - **Terminal copies of the arrangement and ranking code.** Two copies of a rule drift apart.
 - **Enter as the answer to a question that deletes or ends something.** It is pressed by habit; `y` is not.
+
+## Q-73 — Package graph derived from imports
+
+Accepted with contract revision 24 on 2026-12-23. It narrows Q-63's rejection of diagrams that rvw derives from the
+change. The owner asked on 2026-12-22 for a view of which package imports which, with the change marked on it, and on
+2026-12-23 chose its two forms from mocks drawn over real commits of rvw and cockroach.
+
+Decision: rvw reads the imports of the Go files in both trees through `git`, compares them, and marks packages and imports
+as added, removed or changed. The browser draws the change graph: the changed packages, the ends of the changed imports, and
+neighbours the human adds. The terminal draws one package with its importers and imports. Both read one graph from the
+server.
+
+Q-63 gave two reasons against a derived graph. The first, that it needs parsing for each language, holds, so the graph
+covers Go alone, as Q-65 did for interface changes. The second, that a graph of every dependency is not an explanation, also
+holds: neither form starts with every dependency. Agent diagrams stay, because an agent can explain concepts that are not packages.
+
+A package that existed before the change is marked changed, not added, however many files the change adds to it.
+
+Known limits: imports of every build variant are merged, so the graph can hold cycles that no build has; the browser and
+the terminal must draw them. Imports made by test files are not shown. A changed `replace` directive is not shown.
+Without a `go.mod`, an import joins a directory only when the first element of its path has a dot, such as
+`github.com/x/y`; other paths name the standard library. So a repository without a `go.mod` shows no imports between its
+packages when their import paths are not their directories, because the snapshot does not hold those paths.
+
+Rejected:
+
+- **A graph of all packages.** At 1,158 packages and 9,606 imports the names are unreadable until the human searches.
+- **A graph of folders that open.** It shows the shape of a project, but it hides changes inside a closed folder, and the lines
+  of 48 folders still overlap.
+- **The change graph in the terminal.** 12 packages already need scrolling sideways and their lines are hard to follow.
+- **The agent supplying the graph in the seed.** Imports are facts in the snapshot; an agent could miss one, and the seed's
+  limit of 60 nodes and 150 edges for a diagram is too small to explore from.
+- **`go list`.** It needs the toolchain and files on disk for both sides, and it reports one build variant.
+- **Importers and imports outside the repository.** They multiply the packages, and `go.mod` already shows a new dependency.

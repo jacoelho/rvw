@@ -118,6 +118,23 @@ func validTreePath(p string) bool {
 		!strings.Contains(p, "\x00")
 }
 
+// TreeFile is a regular file of a tree. Blob names its content for Snapshot.ReadBlobs.
+type TreeFile struct {
+	Path, Blob string
+}
+
+// RegularFiles returns the regular files of the whole tree whose path keep accepts, in Git's order.
+func (t Tree) RegularFiles(ctx context.Context, keep func(path string) bool) ([]TreeFile, error) {
+	var files []TreeFile
+	err := t.list(ctx, nil, listBelowUnsized, func(e treeEntry) error {
+		if e.mode.regular() && keep(e.path) {
+			files = append(files, TreeFile{Path: e.path, Blob: e.id})
+		}
+		return nil
+	})
+	return files, err
+}
+
 type treeEntry struct {
 	mode     FileMode
 	id, path string
@@ -128,15 +145,19 @@ type treeEntry struct {
 type listDepth uint8
 
 const (
-	listNamed listDepth = iota // the entry itself
-	listBelow                  // every file below it
+	listNamed        listDepth = iota // the entry itself
+	listBelow                         // every file below it
+	listBelowUnsized                  // the same without sizes, which git reads from each object
 )
 
-// list runs ls-tree -l over pathspecs from the tree's root.
+// list runs ls-tree over pathspecs from the tree's root.
 func (t Tree) list(ctx context.Context, pathspecs []string, depth listDepth, fn func(treeEntry) error) error {
-	args := []string{"ls-tree", "-z", "-l", "--full-tree"}
-	if depth == listBelow {
+	args, columns := []string{"ls-tree", "-z", "--full-tree"}, 3
+	if depth != listNamed {
 		args = append(args, "-r")
+	}
+	if depth != listBelowUnsized {
+		args, columns = append(args, "-l"), 4
 	}
 	args = append(append(args, t.id, "--"), pathspecs...)
 	out, err := t.repo.run.output(ctx, maxTreeListing, nil, args...)
@@ -144,7 +165,7 @@ func (t Tree) list(ctx context.Context, pathspecs []string, depth listDepth, fn 
 		return err
 	}
 	// -z -l records: "<mode> SP <type> SP <object> SP+ <size> TAB <path> NUL"; size is "-" for a
-	// tree or submodule.
+	// tree or submodule. Without -l there is no size.
 	for rest := out; len(rest) > 0; {
 		rec, after, ok := bytes.Cut(rest, []byte{0})
 		if !ok {
@@ -153,7 +174,7 @@ func (t Tree) list(ctx context.Context, pathspecs []string, depth listDepth, fn 
 		rest = after
 		meta, p, ok := bytes.Cut(rec, []byte{'\t'})
 		fields := strings.Fields(string(meta))
-		if !ok || len(fields) != 4 {
+		if !ok || len(fields) != columns {
 			return fmt.Errorf("ls-tree: malformed record %q", truncate(rec, 40))
 		}
 		mode, modeErr := treeMode(fields[0], fields[1])
@@ -161,9 +182,9 @@ func (t Tree) list(ctx context.Context, pathspecs []string, depth listDepth, fn 
 			return modeErr
 		}
 		e := treeEntry{mode: mode, id: fields[2], path: string(p)}
-		if fields[3] != "-" {
-			if e.size, err = strconv.ParseInt(fields[3], 10, 64); err != nil || e.size < 0 {
-				return fmt.Errorf("ls-tree: bad size in %q", truncate(rec, 40))
+		if columns == 4 {
+			if e.size, err = listedSize(fields[3]); err != nil {
+				return fmt.Errorf("%s: %w", truncate(p, 200), err)
 			}
 		}
 		if err := fn(e); err != nil {
@@ -171,4 +192,19 @@ func (t Tree) list(ctx context.Context, pathspecs []string, depth listDepth, fn 
 		}
 	}
 	return nil
+}
+
+// listedSize parses the size column of ls-tree -l.
+func listedSize(column string) (int64, error) {
+	switch column {
+	case "-":
+		return 0, nil
+	case "BAD": // git could not read the object
+		return 0, ErrMissing
+	}
+	size, err := strconv.ParseInt(column, 10, 64)
+	if err != nil || size < 0 {
+		return 0, fmt.Errorf("ls-tree: bad size %q", column)
+	}
+	return size, nil
 }

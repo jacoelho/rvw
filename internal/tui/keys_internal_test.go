@@ -8,7 +8,7 @@ import (
 var allModes = []mode{modeList, modeListGroup, modeDiff, modeOldSide, modeNewSide, modeCard, modeOldCard, modeSelecting,
 	modeEditor, modeFinishSummary, modeFinishComments, modeFinishButtons, modeDeleteAllQuestion, modeDiscardQuestion,
 	modeNotDelivered, modeLastWords, modeQuitQuestion, modeDropQuestion, modeDeleteQuestion, modeKeysWindow, modeChooser,
-	modeNode, modeNodeWithoutFiles, modeDrawing, modeNodeFiles, modeEarlier, modeOldEarlier, modeGap, modeOldGap, modeFilter,
+	modeNode, modeNodeWithoutFiles, modeDrawing, modeFiles, modePackage, modePackageWithoutFiles, modePackageDrawing, modeNeighbours, modeEarlier, modeOldEarlier, modeGap, modeOldGap, modeFilter,
 	modeSearch, modeSymbols, modeMoved, modeChanges, modeDetails}
 
 const everything = ^content(0)
@@ -78,7 +78,7 @@ func TestKeysWindowListsEveryKeyOnceForAPanel(t *testing.T) {
 		for _, m := range allModes {
 			for _, e := range available(m, everything) {
 				question := e.name == "y" || e.name == "n"
-				if !question && m != modeNotDelivered && m != modeMoved && m != modeNodeFiles && m != modeKeysWindow && !listed[e.name] {
+				if !question && m != modeNotDelivered && m != modeMoved && m != modeFiles && m != modeKeysWindow && !listed[e.name] {
 					t.Errorf("mode %d: the keys window leaves out %q of mode %d", shown, e.name, m)
 				}
 			}

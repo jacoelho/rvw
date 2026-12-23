@@ -3,8 +3,8 @@
 
 import { h, setLabel, setText, setTitle } from "./dom";
 
-/** A sidebar view: the agent's diagrams, the interface changes, or the changed files. */
-export type SidebarView = "diagrams" | "interface" | "files";
+/** A sidebar view: the agent's diagrams, the interface changes, the package graph, or the changed files. */
+export type SidebarView = "diagrams" | "interface" | "packages" | "files";
 
 export interface RailEntry {
   readonly view: SidebarView;
@@ -90,5 +90,7 @@ export function pathIcon(d: string): SVGSVGElement {
 
 /** Braces: what callers of the code see. */
 export const INTERFACE_ICON = "M5.5 2.5C4 2.5 4 3.5 4 5s-.5 2.5-1.5 3c1 .5 1.5 1.5 1.5 3s0 2.5 1.5 2.5M10.5 2.5c1.5 0 1.5 1 1.5 2.5s.5 2.5 1.5 3c-1 .5-1.5 1.5-1.5 3s0 2.5-1.5 2.5";
+/** Two packages that a third one imports. */
+export const PACKAGES_ICON = "M1.5 6h4.5v4h-4.5zM10 2h4.5v4H10zM10 10h4.5v4H10zM6 8c2.5 0 1.5-4 4-4M6 8c2.5 0 1.5 4 4 4";
 /** A page with a folded corner. */
 export const FILES_ICON = "M3.5 1.5h6l3 3v10h-9zM9.5 1.5v3h3M5.5 8h5M5.5 10.5h5";

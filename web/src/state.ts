@@ -1,7 +1,7 @@
 // The page's copy of the review. The server is authoritative: State is the one writer of every
 // fact here, and applies a change only after the server has saved it.
 
-import { type Api, type ChangedFile, type Comment, type CommentSite, type DeriveState, compareOrder, type Diagram, type DraftFields, type EarlierComment, type InterfaceChange, type EarlierPlacement, type EarlierStatus, HttpError, type LineCount, type MovedComment, type Placement, type QuoteLimits, type RenameDetection, type ReviewStep, type SearchLimits, type Session, type Side } from "./api";
+import { type Api, type ChangedFile, type Comment, type CommentSite, type DeriveState, compareOrder, type Diagram, type DraftFields, type EarlierComment, type InterfaceChange, type PackagesState, type EarlierPlacement, type EarlierStatus, HttpError, type LineCount, type MovedComment, type Placement, type QuoteLimits, type RenameDetection, type ReviewStep, type SearchLimits, type Session, type Side } from "./api";
 
 /**
  * What changed, for listeners to refresh only what shows it:
@@ -13,9 +13,10 @@ import { type Api, type ChangedFile, type Comment, type CommentSite, type Derive
  * - superseded: the review moved to another generation; the page must reload;
  * - whitespace: the whitespace-only marks arrived;
  * - hide: the Hide whitespace setting changed;
- * - derivation: rvw's interface derivation ended (REQ-NAV-019).
+ * - derivation: rvw's interface derivation ended (REQ-NAV-019);
+ * - packages: rvw's package graph derivation ended (REQ-PKG-004).
  */
-export type Change = "draft" | "summary" | "counts" | "generated" | "changed" | "superseded" | "whitespace" | "hide" | "derivation";
+export type Change = "draft" | "summary" | "counts" | "generated" | "changed" | "superseded" | "whitespace" | "hide" | "derivation" | "packages";
 
 /** The server calls State makes. */
 export type ReviewApi = Pick<Api, "draft" | "createComment" | "editComment" | "deleteComment" | "deleteComments" | "setViewed" | "setSummary" | "status" | "setHideWhitespace" | "copyEarlier">;
@@ -51,6 +52,8 @@ export class State {
   readonly interfaceChanges: readonly InterfaceChange[];
   /** rvw derives this change's interface changes (REQ-NAV-019). */
   readonly derives: boolean;
+  /** rvw derives this change's package graph (REQ-PKG-001). */
+  readonly hasPackages: boolean;
   private readonly commentById = new Map<string, Comment>();
   private readonly viewedFiles: Set<number>;
   private readonly countByFile = new Map<number, LineCount>();
@@ -67,6 +70,7 @@ export class State {
   private whitespaceFailure = "";
   private hideWs: boolean;
   private deriveState: DeriveState;
+  private packagesValue: PackagesState;
   private arrangementCounter = 0;
   /** The revision of the draft last loaded; 0 is none. */
   private draftRevision = 0;
@@ -96,6 +100,8 @@ export class State {
     this.interfaceChanges = s.interfaceChanges;
     this.derives = s.derives;
     this.deriveState = s.derives ? "running" : "none";
+    this.hasPackages = s.packages;
+    this.packagesValue = s.packages ? "running" : "none";
     for (const c of s.comments) this.commentById.set(c.id, c);
   }
 
@@ -323,6 +329,10 @@ export class State {
       this.deriveState = s.derivation;
       this.notify("derivation");
     }
+    if (this.packagesValue === "running" && s.packages !== "running") {
+      this.packagesValue = s.packages;
+      this.notify("packages");
+    }
     if (!this.countsComplete) {
       for (const [i, c] of s.counts) this.countByFile.set(i, c);
       this.countsNext = s.next;
@@ -335,6 +345,11 @@ export class State {
   /** How far rvw's interface derivation is. */
   get derivation(): DeriveState {
     return this.deriveState;
+  }
+
+  /** How far rvw's package graph derivation is. */
+  get packagesState(): PackagesState {
+    return this.packagesValue;
   }
 
   /** Comments in result order. */

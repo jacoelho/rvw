@@ -295,6 +295,13 @@ func (g Generation) quote(ctx context.Context, path, parameter string, change in
 	return quotes[0], nil
 }
 
+// Packages returns which Go packages of the repository import which.
+func (g Generation) Packages(ctx context.Context) (reviewapi.PackageGraph, error) {
+	var graph reviewapi.PackageGraph
+	err := g.get(ctx, "/api/packages", nil, &graph)
+	return graph, err
+}
+
 // Draft returns the comments and the other parts of the review that its clients change.
 func (g Generation) Draft(ctx context.Context) (reviewapi.Draft, error) {
 	var d reviewapi.Draft
