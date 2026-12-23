@@ -149,6 +149,10 @@ and the Package graph, Go package and Package import definitions. **It changes t
 and REQ-PERF-003 as the amendments below them state**: Q-63's exclusion of derived diagrams is narrowed, the sidebar gains a
 Packages view, and derivation reads the Go files of both trees after the review UI is served.
 
+Contract revision: 25, 2026-12-23, against workspace `main` at 59d9ce9. Accepted by the repository owner on 2026-12-23: **it changes the
+Go package definition, which revision 24 accepted**. Without a `go.mod`, a directory stands in for its import path only when its first
+element has a dot, because other import paths name the standard library (Q-73, AC-PKG-001).
+
 ## Intent and boundary
 
 A coding agent finishes a change and needs a human decision before it continues. The agent runs one `rvw` command.
@@ -275,7 +279,8 @@ two and INV-PLAT-005 clears the environment.
 - **Go package**: a directory that directly holds a regular file whose name ends in `.go` and not
   `_test.go`, outside every directory named `vendor` or `testdata`, in the base tree or the head tree. Its module is that of
   the nearest `go.mod` at or above it, and its import path is the module path followed by its path below that `go.mod`.
-  Without such a `go.mod` its directory stands in for its import path.
+  Without such a `go.mod` its directory stands in for its import path, if the first element of that directory has a dot;
+  otherwise it has no import path and no package import leads to it.
 - **Package import**: an ordered pair of two different Go packages of one tree, where a non-test Go file
   of the first imports the second's import path. Build constraints are not evaluated, so every build variant counts.
 - **Package graph**: the Go packages and package imports of both trees of the snapshot. A package or

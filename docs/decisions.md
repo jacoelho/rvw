@@ -1985,8 +1985,9 @@ A package that existed before the change is marked changed, not added, however m
 Known limits: imports of every build variant are merged, so the graph can hold cycles that no build has; the browser and
 the terminal must draw them. Imports made by test files are not shown. A changed `replace` directive is not shown.
 Without a `go.mod`, an import joins a directory only when the first element of its path has a dot, such as
-`github.com/x/y`; other paths name the standard library. So a repository without a `go.mod` shows no imports between its
-packages when their import paths are not their directories, because the snapshot does not hold those paths.
+`github.com/x/y`; other paths name the standard library (contract revision 25). So a
+repository without a `go.mod` shows no imports between its packages when their import paths are not their directories,
+because the snapshot does not hold those paths.
 
 Rejected:
 
