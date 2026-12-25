@@ -3,6 +3,7 @@
 package diagramview
 
 import (
+	"cmp"
 	"strings"
 
 	"github.com/jacoelho/rvw/internal/reviewapi"
@@ -147,7 +148,10 @@ type Drawing struct { //nolint:govet // fieldalignment: grouped by what the fiel
 	diagram  reviewapi.Diagram
 	selected int      // the place of the node described below the drawing
 	beside   int      // the place of a node to show with it, or -1
-	chart    *chart   // nil before the first Resize
+	chart    *Chart   // nil until Place gives the first one
+	failed   string   // why there is no chart
+	before   *Drawing // what View draws until there is a chart
+	wanted   bool     // the size of the last Resize needs a layout that nobody asked for
 	intro    []string // the note in lines
 	about    []string // a rule and the description of the selected node, in lines
 	x, y     int      // the first cell and line shown; the lines count from the intro
@@ -156,18 +160,29 @@ type Drawing struct { //nolint:govet // fieldalignment: grouped by what the fiel
 	meter    cells.Meter
 	outer    int // the height of the last Resize
 	measured bool
-	follow   bool // the described node or the size is another one, so Resize shows the node's box
+	follow   bool // the human did not scroll since the described node or the size changed, so Resize shows the node's box
 }
 
-// Show draws another diagram, from its top left until Describe selects a node. Drawing keeps d, so the caller must not change it.
+// Show draws another diagram, from its top left until Describe selects a node. View draws the one before until Place
+// or Late. Drawing keeps diagram, so the caller must not change it.
 func (d *Drawing) Show(diagram reviewapi.Diagram) {
-	*d = Drawing{diagram: diagram, selected: -1, beside: -1}
+	before := d.before
+	if d.chart != nil {
+		drawn := *d
+		before = &drawn
+	}
+	*d = Drawing{diagram: diagram, selected: -1, beside: -1, before: before}
 }
+
+// Late makes View say that the diagram is not laid out yet, instead of drawing the one before.
+func (d *Drawing) Late() { d.before = nil }
 
 // Describe selects the node at a place in the diagram, whose note is shown below the drawing. When it was not
 // selected before, the next Resize scrolls to its box.
 func (d *Drawing) Describe(node int) {
-	d.follow = d.follow || d.selected != node
+	if d.selected != node {
+		d.follow = true
+	}
 	d.selected = node
 }
 
@@ -177,13 +192,14 @@ func (d *Drawing) Beside(node int) { d.beside = node }
 
 // Resize sets the cells and lines that View draws, and what measures them.
 func (d *Drawing) Resize(meter cells.Meter, width, height int) {
+	if d.before != nil {
+		d.before.Resize(meter, width, height)
+	}
 	d.follow = d.follow || d.measured && (width != d.width || height != d.outer)
 	d.outer = height
-	if d.chart == nil || meter != d.meter {
-		d.chart = newChart(d.diagram, meter)
-	}
 	if !d.measured || meter != d.meter || width != d.width {
-		d.meter, d.width, d.measured = meter, width, true
+		d.meter, d.width, d.measured, d.wanted = meter, width, true, true
+		d.failed = ""
 		d.intro = d.wrapped(d.diagram.Note)
 	}
 	d.about = nil
@@ -194,12 +210,38 @@ func (d *Drawing) Resize(meter cells.Meter, width, height int) {
 		}
 	}
 	d.height = max(0, height-1-len(d.about))
-	if d.follow {
+	if d.chart != nil && d.follow {
 		d.reveal(d.beside)
 		d.reveal(d.selected)
-		d.follow = false
 	}
 	d.scroll(0, 0)
+}
+
+// Wanted returns what Arrange needs for the size of the last Resize. It returns false when it returned that before.
+func (d *Drawing) Wanted() (Plan, bool) {
+	if !d.wanted {
+		return Plan{}, false
+	}
+	d.wanted = false
+	return Plan{diagram: d.diagram, meter: d.meter, width: d.width}, true
+}
+
+// Place shows what Arrange returned for the plan that Wanted gave last. The next Resize scrolls to the selected node,
+// unless the human scrolled the drawing of the same diagram in the meantime.
+func (d *Drawing) Place(chart Chart, err error) {
+	d.before = nil
+	if err != nil {
+		d.chart, d.failed = nil, "The diagram could not be drawn: "+err.Error()
+		return
+	}
+	d.chart, d.failed = &chart, ""
+}
+
+func (d *Drawing) chartSize() (width, height int) {
+	if d.chart == nil {
+		return 0, 1
+	}
+	return d.chart.width, len(d.chart.rows)
 }
 
 // reveal scrolls no further than it must to show a node, if there is one.
@@ -207,10 +249,10 @@ func (d *Drawing) reveal(node int) {
 	if node < 0 {
 		return
 	}
-	box := d.chart.items[node]
-	x, y := d.chart.layers[box.layer].x, len(d.intro)+box.y
-	d.x = into(d.x, d.width, x-1, x+box.width+1)
-	d.y = into(d.y, d.height, y, y+box.height)
+	box := d.chart.boxes[node]
+	y := len(d.intro) + box.Y
+	d.x = into(d.x, d.width, box.X-1, box.X+box.Width+1)
+	d.y = into(d.y, d.height, y, y+box.Height)
 }
 
 // into returns the start of a window of some size that shows from..to, or its start when that is larger.
@@ -238,39 +280,55 @@ func (d *Drawing) wrapped(text string) []string {
 
 // scroll moves the window by cells and lines, but not past the ends of the drawing.
 func (d *Drawing) scroll(right, down int) {
-	d.x = max(0, min(d.x+right, d.chart.width-d.width))
-	d.y = max(0, min(d.y+down, len(d.intro)+d.chart.height-d.height))
+	width, height := d.chartSize()
+	d.x = max(0, min(d.x+right, width-d.width))
+	d.y = max(0, min(d.y+down, len(d.intro)+height-d.height))
 }
 
 // Move scrolls down by n lines.
-func (d *Drawing) Move(n int) { d.scroll(0, n) }
+func (d *Drawing) Move(n int) { d.byHand(0, n) }
 
 // Sideways scrolls right by n cells.
-func (d *Drawing) Sideways(n int) { d.scroll(n, 0) }
+func (d *Drawing) Sideways(n int) { d.byHand(n, 0) }
 
 // Page scrolls down by n windows.
-func (d *Drawing) Page(n int) { d.scroll(0, n*max(1, d.height-1)) }
+func (d *Drawing) Page(n int) { d.byHand(0, n*max(1, d.height-1)) }
 
 // Home scrolls to the top left.
-func (d *Drawing) Home() { d.x, d.y = 0, 0 }
+func (d *Drawing) Home() { d.byHand(-d.x, -d.y) }
 
 // End scrolls to the last line.
-func (d *Drawing) End() { d.scroll(0, len(d.intro)+d.chart.height) }
+func (d *Drawing) End() {
+	_, height := d.chartSize()
+	d.byHand(0, len(d.intro)+height)
+}
+
+func (d *Drawing) byHand(right, down int) {
+	d.follow = d.follow && d.chart == nil
+	d.scroll(right, down)
+}
 
 // View draws the diagram in the size of the last Resize. Its last line has the key to the marks and says
 // where the drawing goes on.
 func (d *Drawing) View(t theme.Theme) string {
+	if d.before != nil {
+		return d.before.View(t)
+	}
 	lines := make([]string, 0, d.height+len(d.about)+1)
+	_, height := d.chartSize()
 	for i := d.y; len(lines) < d.height; i++ {
 		switch at := i - len(d.intro); {
 		case at < 0:
 			lines = append(lines, t.Quiet.Render(t.Meter.Fit(d.intro[i], d.width)))
-		case at < d.chart.height:
-			runs, start := d.chart.draw(t, at, d.x, d.x+d.width, d.selected)
+		case d.chart != nil && at < height:
+			runs, start := d.chart.row(t, at, d.x, d.x+d.width, d.selected)
 			lines = append(lines, t.Meter.Line(runs, d.x-start, d.width, t.Text))
 		default:
 			lines = append(lines, strings.Repeat(" ", max(0, d.width)))
 		}
+	}
+	if d.chart == nil && len(lines) > 0 {
+		lines[min(len(d.intro)-d.y, len(lines)-1)] = t.Quiet.Render(t.Meter.Fit(" "+cmp.Or(d.failed, "Drawing…"), d.width))
 	}
 	for i, line := range d.about {
 		style := t.Text
@@ -319,14 +377,15 @@ func (d *Drawing) legend(t theme.Theme) string {
 // more names the sides where the drawing goes on.
 func (d *Drawing) more() string {
 	var out strings.Builder
+	width, height := d.chartSize()
 	for _, side := range []struct {
 		name string
 		more bool
 	}{
 		{"←", d.x > 0},
-		{"→", d.x+d.width < d.chart.width},
+		{"→", d.x+d.width < width},
 		{"↑", d.y > 0},
-		{"↓", d.y+d.height < len(d.intro)+d.chart.height},
+		{"↓", d.y+d.height < len(d.intro)+height},
 	} {
 		if side.more {
 			out.WriteString(side.name + " ")

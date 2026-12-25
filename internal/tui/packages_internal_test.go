@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	tea "charm.land/bubbletea/v2"
+	"github.com/charmbracelet/x/ansi"
 
 	"github.com/jacoelho/rvw/internal/reviewapi"
 )
@@ -61,7 +62,7 @@ func TestPackagesViewDrawsOnePackageWithItsNeighbours(t *testing.T) {
 	t.Parallel()
 	m := showingPackages(t, 140, 50)
 	wantText(t, m, "[4 Packages (2)]", "2 changed", "derived by rvw", "hub  imported by 8 (+1), imports 0 (-1)",
-		"▸ ~ hub", "│ user7 │", "│ user5 │", "│ 1 more importer │", "│ ~ two │", " + added", " - removed", " ~ changed")
+		"▸ ~ hub", "│ user7 ├", "│ user5 ├", "│ 1 more importer │", "│ ~ two │", " + added", " - removed", " ~ changed")
 	if got := shownText(m); strings.Contains(got, "user6") {
 		t.Errorf("an eighth importer is drawn:\n%s", got)
 	}
@@ -231,6 +232,33 @@ func TestListOfNeighboursSaysWhichPartItShows(t *testing.T) {
 	wantText(t, m, "8 importers of hub, 1 to 6")
 	press(m, tea.KeyEnd)
 	wantText(t, m, "8 importers of hub, 3 to 8", "▸   user6")
+}
+
+func TestPackageBeforeStaysDrawnUntilTheNextIsLaidOut(t *testing.T) {
+	t.Parallel()
+	m := showingPackages(t, 140, 50)
+	wantText(t, m, "│ user5 ├")
+	press(m, tea.KeyDown, tea.KeyDown)
+	if got := ansi.Strip(m.frame()); !strings.Contains(got, "│ user5 ├") {
+		t.Errorf("the drawing of hub is gone before the one of user7 is laid out:\n%s", got)
+	}
+	m.Update(drawingLate{of: viewPackages, request: m.drawingReads[viewPackages].number})
+	if got := ansi.Strip(m.frame()); !strings.Contains(got, "Drawing…") || strings.Contains(got, "│ user5 ├") {
+		t.Errorf("a late layout is not announced:\n%s", got)
+	}
+	late := drawingArranged{of: viewPackages, request: m.drawingReads[viewPackages].number - 1}
+	m.Update(late)
+	if got := ansi.Strip(m.frame()); !strings.Contains(got, "Drawing…") {
+		t.Errorf("a replaced layout is shown:\n%s", got)
+	}
+	wantText(t, m, "┃ user7 ┠")
+}
+
+func TestDrawingSaysWhyItFailed(t *testing.T) {
+	t.Parallel()
+	m := showingPackages(t, 140, 50)
+	m.Update(drawingArranged{err: errors.New("no room"), of: viewPackages, request: m.drawingReads[viewPackages].number})
+	wantText(t, m, "The diagram could not be drawn: no room")
 }
 
 func TestNarrowDrawingShowsTheChangedImport(t *testing.T) {

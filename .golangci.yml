@@ -114,6 +114,9 @@ linters:
             - github.com/charmbracelet/colorprofile$
             - github.com/charmbracelet/ultraviolet$
             - github.com/charmbracelet/x/ansi$
+            - github.com/jacoelho/lines/diagram$
+            - github.com/jacoelho/lines/diagram/flowchart$
+            - github.com/jacoelho/lines/render/terminal$
             - github.com/jacoelho/rvw
             - golang.org/x/mod/modfile$
             - golang.org/x/mod/module$
@@ -288,6 +291,9 @@ linters:
           allow:
             - $gostd
             - charm.land/lipgloss/v2$
+            - github.com/jacoelho/lines/diagram$
+            - github.com/jacoelho/lines/diagram/flowchart$
+            - github.com/jacoelho/lines/render/terminal$
             - github.com/jacoelho/rvw/internal/reviewapi$
             - github.com/jacoelho/rvw/internal/tui/cells$
             - github.com/jacoelho/rvw/internal/tui/rows$

@@ -7,6 +7,8 @@ import (
 	tea "charm.land/bubbletea/v2"
 
 	"github.com/jacoelho/rvw/internal/reviewapi"
+
+	"github.com/charmbracelet/x/ansi"
 )
 
 func startedWithDiagrams(t *testing.T, width int) *root {
@@ -93,5 +95,16 @@ func TestRefreshWithoutDiagramsShowsTheFiles(t *testing.T) {
 	m.Update(review(2, "a.txt"))
 	if got := shownText(m); !strings.Contains(got, "[1 Files (1)]") || strings.Contains(got, "Diagrams") {
 		t.Errorf("the screen after the diagrams went is\n%s", got)
+	}
+}
+
+func TestSteppingPastTheLastDiagramKeepsItsDrawing(t *testing.T) {
+	t.Parallel()
+	m := startedWithDiagrams(t, 120)
+	press(m, 'd', 'd', 'd', 'd')
+	drawn := shownText(m)
+	press(m, 'd')
+	if got := ansi.Strip(m.frame()); m.drawingReads[viewDiagrams].waiting || got != drawn {
+		t.Errorf("the drawing is laid out again:\n%s", got)
 	}
 }

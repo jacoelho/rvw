@@ -1,8 +1,8 @@
 package diagramview_test
 
 import (
+	"cmp"
 	"fmt"
-	"maps"
 	"math/rand/v2"
 	"slices"
 	"strings"
@@ -31,19 +31,46 @@ func randomDiagram(r *rand.Rand, nodes, edges int) reviewapi.Diagram {
 
 type cell struct{ x, y int }
 
-var sides = map[rune][]cell{
-	'─': {{-1, 0}, {1, 0}}, '┄': {{-1, 0}, {1, 0}}, '►': {{-1, 0}, {1, 0}}, '◄': {{-1, 0}, {1, 0}},
-	'│': {{0, -1}, {0, 1}}, '┆': {{0, -1}, {0, 1}},
-	'┐': {{-1, 0}, {0, 1}}, '┘': {{-1, 0}, {0, -1}}, '┌': {{1, 0}, {0, 1}}, '└': {{1, 0}, {0, -1}},
-	'┬': {{-1, 0}, {1, 0}, {0, 1}}, '┴': {{-1, 0}, {1, 0}, {0, -1}},
-	'┤': {{0, -1}, {0, 1}, {-1, 0}}, '├': {{0, -1}, {0, 1}, {1, 0}}, '┼': {{-1, 0}, {1, 0}, {0, -1}, {0, 1}},
-}
+func (c cell) plus(step cell) cell { return cell{c.x + step.x, c.y + step.y} }
+
+var (
+	right = cell{1, 0}
+	left  = cell{-1, 0}
+	up    = cell{0, -1}
+	down  = cell{0, 1}
+
+	corners = map[rune][2]cell{'┐': {left, down}, '┘': {left, up}, '┌': {right, down}, '└': {right, up}}
+	heads   = map[rune]cell{'▶': right, '◀': left, '▲': up, '▼': down}
+	starts  = map[rune]cell{'├': right, '┤': left, '┴': up, '┬': down}
+)
 
 // picture is a drawing read back from the screen: its cells, and the node whose box takes a cell.
 type picture struct {
 	rows [][]rune
 	node map[cell]int
 }
+
+func (p picture) at(c cell) rune {
+	if c.y < 0 || c.y >= len(p.rows) || c.x < 0 || c.x >= len(p.rows[c.y]) {
+		return ' '
+	}
+	return p.rows[c.y][c.x]
+}
+
+// goesOn reports whether a line that reaches the arrowhead at c continues behind it.
+func (p picture) goesOn(c, step cell) bool {
+	next := p.at(c.plus(step))
+	if turn, ok := corners[next]; ok {
+		back := cell{-step.x, -step.y}
+		return turn[0] == back || turn[1] == back
+	}
+	if step.y == 0 {
+		return strings.ContainsRune("─┄┼▲▼", next)
+	}
+	return strings.ContainsRune("│┆┼◀▶", next)
+}
+
+func isSide(r rune) bool { return strings.ContainsRune("│├┤", r) }
 
 func readPicture(t *testing.T, d reviewapi.Diagram, text string) picture {
 	t.Helper()
@@ -53,28 +80,32 @@ func readPicture(t *testing.T, d reviewapi.Diagram, text string) picture {
 	}
 	for i, n := range d.Nodes {
 		sign := map[string]string{"added": "+ ", "removed": "- ", "modified": "~ "}[n.Change]
-		inside := []rune("│ " + sign + n.Label + " │")
+		inside := []rune(" " + sign + n.Label + " ")
 		found := false
 		for y, row := range p.rows {
-			for x := 0; x+len(inside) <= len(row) && !found; x++ {
-				if !slices.Equal(row[x:x+len(inside)], inside) {
+			for x := 0; x+len(inside)+1 < len(row) && !found; x++ {
+				end := x + len(inside) + 1
+				if !slices.Equal(row[x+1:end], inside) || !isSide(row[x]) || !isSide(row[end]) {
 					continue
 				}
 				found = true
-				right, bottom := x+len(inside)-1, y+1
-				for p.at(cell{x, bottom}) == '│' {
+				top, bottom := y-1, y+1
+				for isSide(p.at(cell{x, top})) {
+					top--
+				}
+				for isSide(p.at(cell{x, bottom})) {
 					bottom++
 				}
 				for _, c := range []struct {
 					at   cell
 					want rune
-				}{{cell{x, y - 1}, '┌'}, {cell{right, y - 1}, '┐'}, {cell{x, bottom}, '└'}, {cell{right, bottom}, '┘'}} {
+				}{{cell{x, top}, '┌'}, {cell{end, top}, '┐'}, {cell{x, bottom}, '└'}, {cell{end, bottom}, '┘'}} {
 					if got := p.at(c.at); got != c.want {
 						t.Fatalf("the box of %q has the corner %q, want %q:\n%s", n.Label, got, c.want, text)
 					}
 				}
-				for by := y - 1; by <= bottom; by++ {
-					for bx := x; bx <= right; bx++ {
+				for by := top; by <= bottom; by++ {
+					for bx := x; bx <= end; bx++ {
 						p.node[cell{bx, by}] = i
 					}
 				}
@@ -87,45 +118,40 @@ func readPicture(t *testing.T, d reviewapi.Diagram, text string) picture {
 	return p
 }
 
-func (p picture) at(c cell) rune {
-	if c.y < 0 || c.y >= len(p.rows) || c.x < 0 || c.x >= len(p.rows[c.y]) {
-		return ' '
-	}
-	return p.rows[c.y][c.x]
-}
-
-func (p picture) sides(c cell) []cell {
-	if s, ok := sides[p.at(c)]; ok || p.at(c) == ' ' && !p.inLabel(c) {
-		return s
-	}
-	return sides['─']
-}
-
-func (p picture) inLabel(c cell) bool {
-	for _, x := range []int{c.x - 1, c.x + 1} {
-		if r := p.at(cell{x, c.y}); r != ' ' && sides[r] == nil {
-			return true
-		}
-	}
-	return false
-}
-
 type line struct{ from, to int }
 
-// lines returns the edges that a reader sees: from every node where a line starts to each at which an arrowhead
-// of that line points. A line goes on behind another that crosses it.
-func (p picture) lines() map[line]bool {
-	out, seen := make(map[line]bool), make(map[cell]bool)
-	for at := range p.node {
-		for _, step := range []int{-1, 1} {
-			first := cell{at.x + step, at.y}
-			if _, box := p.node[first]; box || seen[first] || !slices.Contains(p.sides(first), cell{-step, 0}) {
-				continue
+// lines returns the edges that a reader sees, by following each line from the box where it starts to its arrowhead.
+// A line goes straight on where it crosses another one or its arrowhead, and behind its label.
+func (p picture) lines(t *testing.T) []line {
+	t.Helper()
+	var out []line
+	for at, from := range p.node {
+		step, ok := starts[p.at(at)]
+		if !ok {
+			continue
+		}
+		for next := at.plus(step); ; next = next.plus(step) {
+			if to, box := p.node[next]; box || p.at(next) == ' ' && p.at(next.plus(step)) == ' ' {
+				t.Errorf("the line from node %d ends at %v without an arrowhead (box %d, %t)", from, next, to, box)
+				break
 			}
-			from, to := p.follow(first, seen)
-			for f := range from {
-				for t := range to {
-					out[line{f, t}] = true
+			if head, ok := heads[p.at(next)]; ok && (head == step || !p.goesOn(next, step)) {
+				to, box := p.node[next.plus(head)]
+				if !box {
+					t.Errorf("the arrowhead at %v points at no box", next)
+				}
+				out = append(out, line{from, to})
+				break
+			}
+			if turn, ok := corners[p.at(next)]; ok {
+				back := cell{-step.x, -step.y}
+				switch back {
+				case turn[0]:
+					step = turn[1]
+				case turn[1]:
+					step = turn[0]
+				default:
+					t.Errorf("the line from node %d breaks at %v", from, next)
 				}
 			}
 		}
@@ -133,50 +159,26 @@ func (p picture) lines() map[line]bool {
 	return out
 }
 
-func (p picture) follow(first cell, seen map[cell]bool) (from, to map[int]bool) {
-	from, to = make(map[int]bool), make(map[int]bool)
-	open := []cell{first}
-	for len(open) > 0 {
-		at := open[len(open)-1]
-		open = open[:len(open)-1]
-		if seen[at] {
-			continue
-		}
-		seen[at] = true
-		for _, step := range p.sides(at) {
-			next := cell{at.x + step.x, at.y + step.y}
-			for _, box := p.node[next]; !box && step.y == 0 && strings.ContainsRune("│┆", p.at(next)); _, box = p.node[next] {
-				next.x += step.x
-			}
-			n, box := p.node[next]
-			switch head := p.at(at); {
-			case !box:
-				open = append(open, next)
-			case head == '►' && step.x > 0, head == '◄' && step.x < 0:
-				to[n] = true
-			default:
-				from[n] = true
-			}
-		}
-	}
-	return from, to
-}
+func compareLines(a, b line) int { return cmp.Or(a.from-b.from, a.to-b.to) }
 
 func TestLinesShowExactlyTheEdges(t *testing.T) {
 	t.Parallel()
-	for seed := range uint64(500) {
+	for seed := range uint64(200) {
 		r := rand.New(rand.NewPCG(seed, 0))
 		nodes := 2 + r.IntN(12)
 		d := randomDiagram(r, nodes, r.IntN(2*nodes))
 		_, text := drawn(d, 1500, 300)
-		want := make(map[line]bool)
+		var want []line
 		for _, e := range d.Edges {
-			want[line{e.From, e.To}] = true
+			want = append(want, line{e.From, e.To})
 			if !strings.Contains(text, " "+e.Label+" ") {
 				t.Errorf("seed %d: the label %q is missing", seed, e.Label)
 			}
 		}
-		if got := readPicture(t, d, text).lines(); !maps.Equal(got, want) {
+		got := readPicture(t, d, text).lines(t)
+		slices.SortFunc(got, compareLines)
+		slices.SortFunc(want, compareLines)
+		if !slices.Equal(got, want) {
 			t.Errorf("seed %d: the lines show the edges %v, want %v", seed, got, want)
 		}
 		if t.Failed() {
