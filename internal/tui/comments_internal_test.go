@@ -31,7 +31,24 @@ func reading(t *testing.T, paths ...string) *root {
 	return m
 }
 
-func shownText(m *root) string { return ansi.Strip(m.frame()) }
+// shownText returns the screen once the drawing on it is laid out.
+func shownText(m *root) string {
+	arrange(m)
+	return ansi.Strip(m.frame())
+}
+
+// arrange answers the open request for a layout of the shown drawing.
+func arrange(m *root) {
+	charts := m.charts()
+	if charts == nil || !m.drawingReads[m.view].waiting {
+		return
+	}
+	charts.drawing.Resize(m.theme.Meter, 1, 1)
+	m.resize()
+	if cmds, ok := m.arrangeDrawing()().(tea.BatchMsg); ok {
+		m.Update(cmds[0]())
+	}
+}
 
 func send(m *root, keys ...tea.KeyPressMsg) {
 	for _, k := range keys {

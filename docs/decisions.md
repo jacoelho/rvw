@@ -1952,6 +1952,10 @@ It changes four earlier decisions:
 - **Q-61** arranged the file list in the page, because generated and whitespace-only marks arrive later and regroup it.
   The server arranges it now, and a version counter in the status tells clients when to read it again.
 
+On 2026-12-25 the owner asked for `github.com/jacoelho/lines` 0.0.3 to lay out the diagrams of the terminal UI. It makes
+the binary 0.4 MB larger, and each edge keeps its own line. It takes seconds for a diagram at the seed's limits, so rvw
+lays diagrams out beside the program.
+
 Rejected:
 
 - **The terminal UI calling `review` and `source` directly.** A pane is another process, and the draft has one writer.
@@ -1960,6 +1964,7 @@ Rejected:
 - **Go and TypeScript types generated from one schema.** It adds a tool and a third description of the shapes.
 - **A library for the diagrams (sketch).** rvw uses one layout of it, while the library and its modules made the binary
   about 5 MB larger.
+- **rvw's own layout of diagrams.** Most drawings were wider than the panel, and edges shared their lines.
 - **rvw's own text fields and styles instead of Bubbles and Lip Gloss.** The owner chose on 2026-12-22 to keep the
   libraries of the Bubble Tea authors. rvw refuses to open a comment in the terminal that Bubbles would change.
 - **Terminal copies of the arrangement and ranking code.** Two copies of a rule drift apart.

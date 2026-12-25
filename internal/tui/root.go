@@ -80,10 +80,11 @@ type root struct { //nolint:govet // fieldalignment: grouped by what the fields 
 	pageRead     read
 	quoteRead    read
 	packagesRead read
-	wanted       int                // file of the last request
-	shown        int                // file in the diff view, or none
-	file         reviewapi.FileDiff // of shown
-	placeholder  string             // in the place of the file while there is none
+	drawingReads [viewPackages + 1]read // by the view of the drawing
+	wanted       int                    // file of the last request
+	shown        int                    // file in the diff view, or none
+	file         reviewapi.FileDiff     // of shown
+	placeholder  string                 // in the place of the file while there is none
 	seek         seek
 
 	filter    string          // what the list is filtered by
@@ -149,7 +150,7 @@ func (m *root) Init() tea.Cmd { return tea.Batch(tea.RequestBackgroundColor, m.h
 func (m *root) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	cmd := m.update(msg)
 	m.resize()
-	return m, tea.Batch(cmd, m.loadChanges(), m.loadPackages())
+	return m, tea.Batch(cmd, m.loadChanges(), m.loadPackages(), m.arrangeDrawing())
 }
 
 func (m *root) update(msg tea.Msg) tea.Cmd {
@@ -191,7 +192,7 @@ func (m *root) update(msg tea.Msg) tea.Cmd {
 	case fileLoaded:
 		return m.showFile(msg)
 	case loadingShown:
-		if m.fileRead.waiting && msg.request == m.fileRead.number {
+		if m.fileRead.awaits(msg.request) {
 			m.showNoFile(loadingText)
 		}
 	case contextLoaded:
@@ -206,6 +207,8 @@ func (m *root) update(msg tea.Msg) tea.Cmd {
 		return m.quoteLoaded(msg)
 	case packagesLoaded:
 		return m.packagesLoaded(msg)
+	case drawingArranged, drawingLate:
+		m.followDrawing(msg)
 	case viewedSaved:
 		return m.viewedSaved(msg)
 	case whitespaceSaved:
@@ -313,6 +316,9 @@ func (m *root) showReview(msg reviewLoaded) tea.Cmd {
 	m.whitespace, m.whitespaceDone = nil, false
 	for _, r := range []*read{&m.fileRead, &m.contextRead, &m.rowsRead, &m.searchRead, &m.pageRead, &m.quoteRead, &m.packagesRead} {
 		r.stop()
+	}
+	for i := range m.drawingReads {
+		m.drawingReads[i].stop()
 	}
 	m.packages = newPackagesView()
 	m.changes.Reset(msg.session.Interface)

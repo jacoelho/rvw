@@ -52,6 +52,9 @@ func (r *read) stop() {
 	r.number++
 }
 
+// awaits reports whether the reply with a number is still to come.
+func (r *read) awaits(number int) bool { return r.waiting && number == r.number }
+
 // ends takes the reply with a number. It returns false when that is late.
 func (r *read) ends(number int) bool {
 	if number != r.number {

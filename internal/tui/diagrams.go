@@ -3,6 +3,7 @@ package tui
 import (
 	"fmt"
 	"slices"
+	"time"
 
 	tea "charm.land/bubbletea/v2"
 
@@ -31,8 +32,10 @@ type chartPanels struct {
 }
 
 // charts returns the panels of the shown view, or nil when the view has no drawing.
-func (m *root) charts() *chartPanels {
-	switch m.view {
+func (m *root) charts() *chartPanels { return m.chartsOf(m.view) }
+
+func (m *root) chartsOf(v view) *chartPanels {
+	switch v {
 	case viewDiagrams:
 		return &m.diagrams.chartPanels
 	case viewPackages:
@@ -40,6 +43,52 @@ func (m *root) charts() *chartPanels {
 	case viewFiles, viewInterface:
 	}
 	return nil
+}
+
+type (
+	drawingArranged struct {
+		err     error
+		chart   diagramview.Chart
+		of      view
+		request int
+	}
+	drawingLate struct {
+		of      view
+		request int
+	}
+)
+
+// arrangeDrawing lays out the drawing of the shown view when it lacks a layout for its size. It runs beside the
+// program, because a large diagram takes seconds.
+func (m *root) arrangeDrawing() tea.Cmd {
+	charts := m.charts()
+	if charts == nil {
+		return nil
+	}
+	plan, ok := charts.drawing.Wanted()
+	if !ok {
+		return nil
+	}
+	of := m.view
+	ctx, request := m.drawingReads[of].begin(m.reads)
+	return tea.Batch(func() tea.Msg {
+		chart, err := diagramview.Arrange(ctx, plan)
+		return drawingArranged{err: err, chart: chart, of: of, request: request}
+	}, tea.Tick(loadingDelay, func(time.Time) tea.Msg { return drawingLate{of: of, request: request} }))
+}
+
+// followDrawing takes the messages of arrangeDrawing.
+func (m *root) followDrawing(msg tea.Msg) {
+	switch msg := msg.(type) {
+	case drawingArranged:
+		if m.drawingReads[msg.of].ends(msg.request) {
+			m.chartsOf(msg.of).drawing.Place(msg.chart, msg.err)
+		}
+	case drawingLate:
+		if m.drawingReads[msg.of].awaits(msg.request) {
+			m.chartsOf(msg.of).drawing.Late()
+		}
+	}
 }
 
 // diagramsView is the state of the diagrams in the root.
@@ -105,6 +154,12 @@ func (m *root) showDiagram(i int) {
 	m.diagrams.drawing.Show(d)
 }
 
+func (m *root) stepDiagram(by int) {
+	if to := rows.Clamp(m.diagrams.shown+by, len(m.session.Diagrams)); to != m.diagrams.shown {
+		m.showDiagram(to)
+	}
+}
+
 func (m *root) actInDiagrams(a action) tea.Cmd {
 	switch a {
 	case actShowFiles:
@@ -112,9 +167,9 @@ func (m *root) actInDiagrams(a action) tea.Cmd {
 	case actShowDiagrams:
 		m.view = viewDiagrams
 	case actNextDiagram:
-		m.showDiagram(m.diagrams.shown + 1)
+		m.stepDiagram(1)
 	case actPreviousDiagram:
-		m.showDiagram(m.diagrams.shown - 1)
+		m.stepDiagram(-1)
 	case actOpenNode:
 		return m.openFiles(m.diagrams.nodes.Node())
 	default:

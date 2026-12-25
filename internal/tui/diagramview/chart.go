@@ -1,0 +1,212 @@
+package diagramview
+
+import (
+	"context"
+	"fmt"
+	"strconv"
+	"strings"
+
+	"github.com/jacoelho/lines/diagram"
+	"github.com/jacoelho/lines/diagram/flowchart"
+	"github.com/jacoelho/lines/render/terminal"
+
+	"github.com/jacoelho/rvw/internal/reviewapi"
+	"github.com/jacoelho/rvw/internal/tui/cells"
+)
+
+// Plan is a diagram and the space to lay it out for.
+type Plan struct {
+	diagram reviewapi.Diagram
+	meter   cells.Meter
+	width   int
+}
+
+// Chart is a diagram laid out from left to right.
+type Chart struct {
+	rows  [][]piece
+	boxes []diagram.Rect // by node
+	width int
+}
+
+// piece is a stretch of a row that belongs to one part of the diagram.
+type piece struct {
+	text string
+	part part
+	x    int
+}
+
+// part is what a cell shows: a node's box, or with outside a line, its label or nothing.
+type part struct {
+	change string
+	node   int
+	border bool
+}
+
+const outside = -1
+
+// longest is the number of cells after which a piece ends, so that a frame of a wide chart measures only a little
+// more than it shows.
+const longest = 64
+
+// Arrange lays a diagram out from left to right, within the width of the plan when it finds such a drawing.
+// It takes seconds for the largest diagrams and ends early when ctx does.
+func Arrange(ctx context.Context, p Plan) (Chart, error) {
+	held := glyphs{meter: p.meter}
+	f := flow{chart: p.flowchart(&held)}
+	drawn, err := terminal.Render(ctx, &f, terminal.Options{Width: p.width, TextWidth: held.width})
+	if err != nil {
+		return Chart{}, fmt.Errorf("lay out the diagram: %w", err)
+	}
+	return p.chart(drawn, f.scene, held), nil
+}
+
+func (p Plan) flowchart(held *glyphs) flowchart.Diagram {
+	out := flowchart.Diagram{Direction: diagram.Right}
+	for i, n := range p.diagram.Nodes {
+		out.Nodes = append(out.Nodes, flowchart.Node{ID: nodeID(i), Label: held.label(marked(n.Change, n.Label))})
+	}
+	for i, e := range p.diagram.Edges {
+		line := flowchart.Solid
+		if e.Change == removed {
+			line = flowchart.Dotted
+		}
+		out.Edges = append(out.Edges, flowchart.Edge{
+			ID: edgeID(i), From: nodeID(e.From), To: nodeID(e.To), Label: held.label(marked(e.Change, e.Label)), Line: line,
+		})
+	}
+	return out
+}
+
+func nodeID(i int) string { return "n" + strconv.Itoa(i) }
+func edgeID(i int) string { return "e" + strconv.Itoa(i) }
+
+// flow keeps the scene that a flowchart is drawn from, because the drawing does not say where its edges are.
+type flow struct {
+	chart flowchart.Diagram
+	scene diagram.Scene
+}
+
+// Arrange places the flowchart for a medium, wider than its limit when only a downward one fits. It keeps a
+// space between each line of an edge's label and the edge.
+func (f *flow) Arrange(ctx context.Context, m diagram.Medium, o diagram.Options) (diagram.Scene, error) {
+	measure := m.Measure
+	m.Measure = func(text string, role diagram.TextRole) diagram.Size {
+		size := measure(text, role)
+		if role == diagram.EdgeText {
+			size.Width += 2
+		}
+		return size
+	}
+	scene, err := f.chart.Arrange(ctx, m, o)
+	if err == nil && turned(scene, f.chart.Edges) {
+		m.MaxWidth = 0
+		scene, err = f.chart.Arrange(ctx, m, o)
+	}
+	if err != nil {
+		return diagram.Scene{}, fmt.Errorf("arrange the flowchart: %w", err)
+	}
+	for _, t := range scene.Texts {
+		if t.Role != diagram.EdgeText {
+			continue
+		}
+		for i, line := range t.Lines {
+			t.Lines[i] = " " + line + " "
+		}
+	}
+	f.scene = scene
+	return scene, nil
+}
+
+// turned reports whether a scene runs downward, which lines tries when nothing else fits the width. From left
+// to right, no edge joins two boxes that stand above each other.
+func turned(scene diagram.Scene, edges []flowchart.Edge) bool {
+	boxes := make(map[string]diagram.Rect, len(scene.Boxes))
+	for _, b := range scene.Boxes {
+		boxes[b.ID] = b.Rect
+	}
+	for _, e := range edges {
+		from, to := boxes[e.From], boxes[e.To]
+		if from.X < to.X+to.Width && to.X < from.X+from.Width {
+			return true
+		}
+	}
+	return false
+}
+
+// chart cuts the rows of a drawing where another part of the diagram starts.
+func (p Plan) chart(drawn terminal.Drawing, scene diagram.Scene, held glyphs) Chart {
+	c := Chart{width: scene.Size.Width, boxes: make([]diagram.Rect, len(p.diagram.Nodes)), rows: make([][]piece, len(drawn.Lines))}
+	for i := range c.boxes {
+		c.boxes[i] = drawn.Nodes[nodeID(i)]
+	}
+	parts := p.parts(scene, c.boxes)
+	for y, line := range drawn.Lines {
+		x := 0
+		for cluster := range p.meter.Clusters(line) {
+			at := parts[y][min(x, c.width-1)]
+			if n := len(c.rows[y]); n > 0 && c.rows[y][n-1].part == at && x-c.rows[y][n-1].x < longest {
+				c.rows[y][n-1].text += held.shown(cluster)
+			} else {
+				c.rows[y] = append(c.rows[y], piece{text: held.shown(cluster), part: at, x: x})
+			}
+			x += held.width(cluster)
+		}
+	}
+	return c
+}
+
+// parts returns the part that each cell of a scene shows. A cell where lines with different changes cross has none
+// of them.
+func (p Plan) parts(scene diagram.Scene, boxes []diagram.Rect) [][]part {
+	parts, used := make([][]part, scene.Size.Height), make([][]bool, scene.Size.Height)
+	for y := range parts {
+		parts[y], used[y] = make([]part, scene.Size.Width), make([]bool, scene.Size.Width)
+		for x := range parts[y] {
+			parts[y][x].node = outside
+		}
+	}
+	changes := make(map[string]string, len(p.diagram.Edges))
+	for i, e := range p.diagram.Edges {
+		changes[edgeID(i)] = e.Change
+	}
+	for _, l := range scene.Lines {
+		change := changes[l.ID]
+		for i := range len(l.Points) - 1 {
+			fill(between(l.Points[i], l.Points[i+1]), func(x, y int) {
+				if !used[y][x] {
+					parts[y][x].change, used[y][x] = change, true
+				} else if parts[y][x].change != change {
+					parts[y][x].change = ""
+				}
+			})
+		}
+	}
+	for _, t := range scene.Texts {
+		if change, ok := changes[t.Owner]; ok {
+			fill(t.Rect, func(x, y int) { parts[y][x].change = change })
+		}
+	}
+	for i, box := range boxes {
+		fill(box, func(x, y int) {
+			border := x == box.X || x == box.X+box.Width-1 || y == box.Y || y == box.Y+box.Height-1
+			parts[y][x] = part{change: p.diagram.Nodes[i].Change, node: i, border: border}
+		})
+	}
+	return parts
+}
+
+// between returns the cells of a straight line, with both its ends.
+func between(a, b diagram.Point) diagram.Rect {
+	x, y := min(a.X, b.X), min(a.Y, b.Y)
+	return diagram.Rect{X: x, Y: y, Width: max(a.X, b.X) - x + 1, Height: max(a.Y, b.Y) - y + 1}
+}
+
+func fill(r diagram.Rect, set func(x, y int)) {
+	for y := r.Y; y < r.Y+r.Height; y++ {
+		for x := r.X; x < r.X+r.Width; x++ {
+			set(x, y)
+		}
+	}
+}
+
+func marked(change, label string) string { return strings.TrimSpace(sign(change) + " " + label) }

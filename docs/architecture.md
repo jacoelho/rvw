@@ -475,9 +475,15 @@ Designed for at least 1,000 changed files of 10,000 lines each and up to 4,096 c
   wait until the terminal UI has closed.
 - **Drawing.** Only visible rows are built, and one file is kept in memory. Every state has a marker or a word besides
   its colour. Widths are counted in terminal cells by `cells` alone.
-- **Diagrams.** `diagramview` lays them out itself, in layers from left to right (`layout.go`), and draws the visible
-  cells (`draw.go`). An edge that closes a cycle is laid out in reverse. A list of nodes beside the drawing holds the
-  selection. The Packages view draws with it too: `importgraph` gives it one package and its neighbours as a diagram.
+- **Diagrams.** The `github.com/jacoelho/lines` module lays them out from left to right for the width of the panel.
+  `diagramview` keeps which node or edge each cell shows (`chart.go`) and draws the visible cells (`draw.go`). `lines`
+  turns a diagram downward when nothing fits the width; `diagramview` then asks again without a width, and the drawing
+  scrolls. A layout takes milliseconds for most diagrams, seconds at the seed's limits, and over a
+  minute there when labels consist of hidden characters, so it runs beside the program,
+  in one slot for each view that a new layout cancels. After another diagram is chosen, the
+  drawing before it stays until the layout is there, or until 200 ms pass without another choice. After a change of
+  width, the drawing stays until the layout is there. A list of nodes beside the drawing holds the selection. The Packages view draws with it too: `importgraph` gives it one package and its
+  neighbours as a diagram.
 - **Known limits.** The terminal UI takes the mouse, so the terminal's own text selection needs its modifier key. A
   comment whose text the editor would change opens only in the browser.
 

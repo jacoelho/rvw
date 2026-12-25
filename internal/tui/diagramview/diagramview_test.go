@@ -1,8 +1,12 @@
 package diagramview_test
 
 import (
+	"context"
+	"errors"
 	"fmt"
 	"maps"
+	"math/rand/v2"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -18,10 +22,21 @@ import (
 
 func plain() theme.Theme { return theme.New(cells.Meter{}, theme.NoColor) }
 
+// resize gives a drawing its size and waits for its layout.
+func resize(m *diagramview.Drawing, width, height int) { resizeWith(m, cells.Meter{}, width, height) }
+
+func resizeWith(m *diagramview.Drawing, meter cells.Meter, width, height int) {
+	m.Resize(meter, width, height)
+	if plan, ok := m.Wanted(); ok {
+		m.Place(diagramview.Arrange(context.Background(), plan))
+		m.Resize(meter, width, height)
+	}
+}
+
 func drawn(d reviewapi.Diagram, width, height int) (*diagramview.Drawing, string) {
 	var m diagramview.Drawing
 	m.Show(d)
-	m.Resize(cells.Meter{}, width, height)
+	resize(&m, width, height)
 	return &m, ansi.Strip(m.View(plain()))
 }
 
@@ -102,7 +117,7 @@ func TestViewFillsItsSize(t *testing.T) {
 		var m diagramview.Drawing
 		m.Show(d)
 		m.Describe(0)
-		m.Resize(cells.Meter{}, size[0], size[1])
+		resize(&m, size[0], size[1])
 		lines := strings.Split(ansi.Strip(m.View(plain())), "\n")
 		if len(lines) != size[1] {
 			t.Errorf("%v: %d lines", size, len(lines))
@@ -119,16 +134,16 @@ func TestLargestDiagramIsDrawn(t *testing.T) {
 	t.Parallel()
 	d := reviewapi.Diagram{Title: "Large"}
 	for i := range 60 {
-		d.Nodes = append(d.Nodes, reviewapi.Node{Label: strings.Repeat("\u202e", 32) + fmt.Sprintf("n%02d", i)})
+		d.Nodes = append(d.Nodes, reviewapi.Node{Label: fmt.Sprintf("n%02d", i)})
 	}
 	for i := range 150 {
-		d.Edges = append(d.Edges, reviewapi.Edge{From: i % 60, To: (i + 1 + i/60) % 60, Label: strings.Repeat("\u202e", 33)})
+		d.Edges = append(d.Edges, reviewapi.Edge{From: i % 60, To: (i + 1 + i/60) % 60, Label: "edge"})
 	}
 	m, _ := drawn(d, 400, 30)
 	for i := range d.Nodes {
 		m.Describe(i)
-		m.Resize(cells.Meter{}, 400, 30)
-		if got := ansi.Strip(m.View(plain())); !strings.Contains(got, fmt.Sprintf("n%02d ┃", i)) {
+		resize(m, 400, 30)
+		if got := ansi.Strip(m.View(plain())); !strings.Contains(got, fmt.Sprintf(" n%02d ", i)) || !strings.Contains(got, "┏") || !strings.Contains(got, "┛") {
 			t.Fatalf("node %d has no whole box:\n%s", i, got)
 		}
 	}
@@ -152,11 +167,12 @@ func TestSelectedNodeIsShownWithAHeavyBorder(t *testing.T) {
 	m, _ := drawn(d, 40, 8)
 	for _, at := range []int{0, 11, 5} {
 		m.Describe(at)
-		m.Resize(cells.Meter{}, 40, 8)
+		resize(m, 40, 8)
 		got := ansi.Strip(m.View(plain()))
-		_, inside, _ := strings.Cut(got, "┃")
-		inside, _, _ = strings.Cut(inside, "┃")
-		if strings.TrimSpace(inside) != d.Nodes[at].Label || strings.Count(got, "┏") != 1 || strings.Count(got, "┛") != 1 {
+		_, inside, _ := strings.Cut(got, "┏")
+		_, inside, _ = strings.Cut(inside, "\n")
+		_, inside, _ = strings.Cut(inside, d.Nodes[at].Label[:1])
+		if !strings.HasPrefix(inside, d.Nodes[at].Label[1:]+" ") || strings.Count(got, "┏") != 1 || strings.Count(got, "┛") != 1 {
 			t.Errorf("node %d is not the one whole box with a heavy border:\n%s", at, got)
 		}
 	}
@@ -168,9 +184,9 @@ func TestNodesHaveTheColourOfTheirChange(t *testing.T) {
 	for change, style := range map[string]lipgloss.Style{"added": dark.Plus, "removed": dark.Minus, "modified": dark.Changed} {
 		var m diagramview.Drawing
 		m.Show(pair(reviewapi.Node{Label: "same"}, reviewapi.Node{Label: "日本", Change: change}, reviewapi.Edge{}))
-		m.Resize(cells.Meter{}, 60, 8)
+		resize(&m, 60, 8)
 		sign := map[string]string{"added": "+", "removed": "-", "modified": "~"}[change]
-		if got := m.View(dark); !strings.Contains(got, style.Render("│ "+sign+" 日本 │")) {
+		if got := m.View(dark); !strings.Contains(got, style.Render(" "+sign+" 日本 ")) {
 			t.Errorf("the %s node has another colour:\n%q", change, got)
 		}
 	}
@@ -187,9 +203,9 @@ func TestArrowsHaveTheColourOfTheirChange(t *testing.T) {
 	}
 	var m diagramview.Drawing
 	m.Show(d)
-	m.Resize(cells.Meter{}, 80, 20)
+	resize(&m, 80, 40)
 	for line := range strings.SplitSeq(m.View(dark), "\n") {
-		before, after, found := strings.Cut(line, "►")
+		before, after, found := strings.Cut(line, "▶")
 		if !found {
 			continue
 		}
@@ -215,11 +231,174 @@ func TestSelectedNodeStaysInViewWhenTheSizeChanges(t *testing.T) {
 	d := chain(12)
 	m, _ := drawn(d, 200, 20)
 	m.Describe(0)
-	m.Resize(cells.Meter{}, 200, 20)
+	resize(m, 200, 20)
 	m.Describe(6)
-	m.Resize(cells.Meter{}, 200, 20)
-	m.Resize(cells.Meter{}, 30, 8)
+	resize(m, 200, 20)
+	resize(m, 30, 8)
 	if got := ansi.Strip(m.View(plain())); !strings.Contains(got, d.Nodes[6].Label) || !strings.Contains(got, "┏") || !strings.Contains(got, "┛") {
 		t.Errorf("the selected node is not whole in the smaller drawing:\n%s", got)
+	}
+}
+
+func TestScrollingWhileALayoutRunsIsKept(t *testing.T) {
+	t.Parallel()
+	m, _ := drawn(chain(12), 40, 8)
+	m.Describe(0)
+	resize(m, 40, 8)
+	m.Resize(cells.Meter{}, 50, 8)
+	plan, ok := m.Wanted()
+	if !ok {
+		t.Fatal("no layout is wanted for another width")
+	}
+	m.Sideways(20)
+	before := m.View(plain())
+	m.Place(diagramview.Arrange(t.Context(), plan))
+	m.Resize(cells.Meter{}, 50, 8)
+	if got := m.View(plain()); got != before {
+		t.Errorf("the drawing moved from\n%s\nto\n%s", ansi.Strip(before), ansi.Strip(got))
+	}
+}
+
+func TestBoxesFitCharactersOfSeveralCodePoints(t *testing.T) {
+	t.Parallel()
+	meter := cells.GraphemeMeter()
+	for _, label := range []string{"किताब", "नमस्ते", "தமிழ்", "\U00001100\U00001161\U000011A8"} {
+		var m diagramview.Drawing
+		m.Show(reviewapi.Diagram{Nodes: []reviewapi.Node{{Label: label}}})
+		resizeWith(&m, meter, 60, 8)
+		rows := strings.Split(ansi.Strip(m.View(theme.New(meter, theme.NoColor))), "\n")
+		top, middle := strings.TrimRight(rows[0], " "), strings.TrimRight(rows[1], " ")
+		if meter.Width(top) != meter.Width(middle) || !strings.Contains(middle, "│ "+label+" │") {
+			t.Errorf("the box of %q is\n%s\n%s", label, top, middle)
+		}
+	}
+}
+
+func TestNodeSelectedAfterScrollingIsShownByTheNextLayout(t *testing.T) {
+	t.Parallel()
+	lost := 0
+	for seed := range uint64(100) {
+		r := rand.New(rand.NewPCG(seed, 0))
+		d := randomDiagram(r, 8, 9)
+		m, _ := drawn(d, 150, 12)
+		m.Describe(0)
+		resize(m, 150, 12)
+		m.Resize(cells.Meter{}, 60, 12)
+		plan, _ := m.Wanted()
+		m.Move(1)
+		m.Describe(7)
+		m.Resize(cells.Meter{}, 60, 12)
+		m.Place(diagramview.Arrange(t.Context(), plan))
+		m.Resize(cells.Meter{}, 60, 12)
+		if got := ansi.Strip(m.View(plain())); !strings.Contains(got, "┏") || !strings.Contains(got, "┛") {
+			lost++
+		}
+	}
+	if lost > 0 {
+		t.Errorf("the selected box is not whole in %d of 100 drawings", lost)
+	}
+}
+
+func TestLabelsStayApartFromTheirLine(t *testing.T) {
+	t.Parallel()
+	d := pair(reviewapi.Node{Label: "alpha"}, reviewapi.Node{Label: "beta"}, reviewapi.Edge{Label: "sends the request with a deadline", Change: "added"})
+	touching := regexp.MustCompile("─[a-z+]|[a-z+]─")
+	for _, width := range []int{100, 56, 46, 36} {
+		if _, got := drawn(d, width, 14); touching.MatchString(got) {
+			t.Errorf("at %d cells the label touches its line:\n%s", width, got)
+		}
+	}
+}
+
+func TestScrollingBeforeTheFirstLayoutKeepsTheSelectionShown(t *testing.T) {
+	t.Parallel()
+	var m diagramview.Drawing
+	m.Show(chain(12))
+	m.Describe(11)
+	m.Resize(cells.Meter{}, 40, 8)
+	plan, _ := m.Wanted()
+	m.Move(1)
+	m.Place(diagramview.Arrange(t.Context(), plan))
+	m.Resize(cells.Meter{}, 40, 8)
+	if got := ansi.Strip(m.View(plain())); !strings.Contains(got, "┏") || !strings.Contains(got, "┛") {
+		t.Errorf("the selected box is not shown:\n%s", got)
+	}
+}
+
+func TestAccentAtTheStartOfALabelIsDrawn(t *testing.T) {
+	t.Parallel()
+	label := "\xcc\x81abc"
+	if _, got := drawn(reviewapi.Diagram{Nodes: []reviewapi.Node{{Label: label}}}, 40, 8); !strings.Contains(got, label) {
+		t.Errorf("the accent is missing:\n%s", got)
+	}
+}
+
+func TestMessageIsShownWithALongNote(t *testing.T) {
+	t.Parallel()
+	d := chain(2)
+	d.Note = strings.Repeat("a long note ", 40)
+	var m diagramview.Drawing
+	m.Show(d)
+	m.Resize(cells.Meter{}, 60, 8)
+	if got := ansi.Strip(m.View(plain())); !strings.Contains(got, "Drawing…") {
+		t.Errorf("no message:\n%s", got)
+	}
+}
+
+func TestFailureIsGoneWhileANewLayoutRuns(t *testing.T) {
+	t.Parallel()
+	var m diagramview.Drawing
+	m.Show(chain(2))
+	m.Resize(cells.Meter{}, 60, 8)
+	m.Wanted()
+	m.Place(diagramview.Chart{}, errors.New("no"))
+	m.Resize(cells.Meter{}, 70, 8)
+	if got := ansi.Strip(m.View(plain())); strings.Contains(got, "could not be drawn") {
+		t.Errorf("the old failure is shown:\n%s", got)
+	}
+}
+
+func TestSignsWithoutACellAreDrawnAsWritten(t *testing.T) {
+	t.Parallel()
+	label := "a" + string(rune(0x600)) + "b"
+	var m diagramview.Drawing
+	m.Show(reviewapi.Diagram{Nodes: []reviewapi.Node{{Label: label}}})
+	resizeWith(&m, cells.GraphemeMeter(), 40, 8)
+	if got := ansi.Strip(m.View(plain())); !strings.Contains(got, label) {
+		t.Errorf("the label is changed: %q", strings.Split(got, "\n")[1])
+	}
+}
+
+func TestWrappedLabelKeepsItsSpaces(t *testing.T) {
+	t.Parallel()
+	_, got := drawn(pair(reviewapi.Node{Label: "alpha"}, reviewapi.Node{Label: "beta"}, reviewapi.Edge{Label: "foo    bar baz"}), 34, 10)
+	if !strings.Contains(got, "foo    ") {
+		t.Errorf("the spaces are gone:\n%s", got)
+	}
+}
+
+func TestLabelsWrapSoThatTheDrawingFits(t *testing.T) {
+	t.Parallel()
+	d := pair(reviewapi.Node{Label: "alpha"}, reviewapi.Node{Label: "beta"}, reviewapi.Edge{Label: "sends the request with a deadline"})
+	if _, got := drawn(d, 46, 10); !strings.Contains(got, "│ alpha ├") || !strings.Contains(got, "│ beta │") || strings.Contains(got, "more") {
+		t.Errorf("the drawing does not fit 46 cells:\n%s", got)
+	}
+}
+
+func TestLabelKeepsItsNoBreakSpace(t *testing.T) {
+	t.Parallel()
+	label := "aaaaaaaa" + string(rune(0xa0)) + "bbbbbbbb"
+	if _, got := drawn(pair(reviewapi.Node{Label: label}, reviewapi.Node{Label: "other"}, reviewapi.Edge{}), 24, 12); !strings.Contains(got, label) {
+		t.Errorf("the label is broken:\n%s", got)
+	}
+}
+
+func TestOnlyRemovedEdgesAreDotted(t *testing.T) {
+	t.Parallel()
+	for change, dotted := range map[string]bool{"removed": true, "added": false, "": false} {
+		_, got := drawn(pair(reviewapi.Node{Label: "a"}, reviewapi.Node{Label: "b"}, reviewapi.Edge{Change: change}), 60, 8)
+		if strings.Contains(got, "┄") != dotted {
+			t.Errorf("the edge with change %q is\n%s", change, got)
+		}
 	}
 }

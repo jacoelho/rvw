@@ -3,6 +3,7 @@
 package cells
 
 import (
+	"iter"
 	"math"
 	"strings"
 	"unicode/utf8"
@@ -37,6 +38,19 @@ func (m Meter) Label(text string) string { return oneLine(text) }
 
 // Width returns the cells that Label(text) takes.
 func (m Meter) Width(text string) int { return m.method.StringWidth(oneLine(text)) }
+
+// Clusters returns the characters of text, each with its accents or as a whole emoji, and the cells it takes.
+func (m Meter) Clusters(text string) iter.Seq2[string, int] {
+	return func(yield func(string, int) bool) {
+		for text != "" {
+			cluster, width := ansi.FirstGraphemeCluster(text, m.method)
+			if !yield(cluster, width) {
+				return
+			}
+			text = text[len(cluster):]
+		}
+	}
+}
 
 // Fit returns text in exactly width cells: padded, or cut to end in an ellipsis.
 func (m Meter) Fit(text string, width int) string {
@@ -191,10 +205,8 @@ func (p *painter) paint(line string, at, end int, style lipgloss.Style) {
 
 // mark puts text that holds marks such as <U+202E>, which take more cells than what they replace.
 func (p *painter) mark(shown string) {
-	for shown != "" {
-		cluster, width := ansi.FirstGraphemeCluster(shown, p.meter.method)
+	for cluster, width := range p.meter.Clusters(shown) {
 		p.put(cluster, width)
-		shown = shown[len(cluster):]
 	}
 }
 
