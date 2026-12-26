@@ -478,8 +478,7 @@ Designed for at least 1,000 changed files of 10,000 lines each and up to 4,096 c
 - **Diagrams.** The `github.com/jacoelho/lines` module lays them out from left to right for the width of the panel.
   `diagramview` keeps which node or edge each cell shows (`chart.go`) and draws the visible cells (`draw.go`). `lines`
   turns a diagram downward when nothing fits the width; `diagramview` then asks again without a width, and the drawing
-  scrolls. A layout takes milliseconds for most diagrams, seconds at the seed's limits, and over a
-  minute there when labels consist of hidden characters, so it runs beside the program,
+  scrolls. A layout takes milliseconds for most diagrams and seconds at the seed's limits, so it runs beside the program,
   in one slot for each view that a new layout cancels. After another diagram is chosen, the
   drawing before it stays until the layout is there, or until 200 ms pass without another choice. After a change of
   width, the drawing stays until the layout is there. A list of nodes beside the drawing holds the selection. The Packages view draws with it too: `importgraph` gives it one package and its
