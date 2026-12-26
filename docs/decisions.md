@@ -2109,8 +2109,8 @@ a terminal that shows pictures with the Kitty graphics protocol, the terminal UI
 background colour that the terminal reports. Boxes and lines are easier to read than line-drawing characters.
 
 The diagram is text in every other terminal, when a label has a character that no built-in font has, such as Chinese, and when
-the picture would be larger than 32 Mi pixels. It is also text inside herdr, which accepts Kitty pictures even when the terminal
-around it shows none. A terminal draws pictures over the text, so none shows while a dialog is open.
+the picture would be larger than 32 Mi pixels. It is also text inside herdr: version 0.9.5
+accepts Kitty pictures even when the terminal around it shows none. A terminal draws pictures over the text, so none shows while a dialog is open.
 
 The largest diagrams take a few seconds, longer than as text. A diagram that turns out to need text is laid out twice.
 
