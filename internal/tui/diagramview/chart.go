@@ -1,6 +1,7 @@
 package diagramview
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"strconv"
@@ -11,21 +12,22 @@ import (
 	"github.com/jacoelho/lines/render/terminal"
 
 	"github.com/jacoelho/rvw/internal/reviewapi"
-	"github.com/jacoelho/rvw/internal/tui/cells"
 )
 
 // Plan is a diagram and the space to lay it out for.
 type Plan struct {
 	diagram reviewapi.Diagram
-	meter   cells.Meter
+	on      Surface
 	width   int
 }
 
 // Chart is a diagram laid out from left to right.
 type Chart struct {
-	rows  [][]piece
-	boxes []diagram.Rect // by node
-	width int
+	rows    [][]piece      // nil when there is a picture
+	picture *picture       // nil when the chart is text
+	boxes   []diagram.Rect // by node
+	width   int
+	height  int
 }
 
 // piece is a stretch of a row that belongs to one part of the diagram.
@@ -49,10 +51,21 @@ const outside = -1
 const longest = 64
 
 // Arrange lays a diagram out from left to right, within the width of the plan when it finds such a drawing.
-// It takes seconds for the largest diagrams and ends early when ctx does.
+// It takes seconds for the largest diagrams and ends early when ctx does. The chart is text on a surface that shows
+// no pictures, and also when the picture is too large or no font has a character of a label.
 func Arrange(ctx context.Context, p Plan) (Chart, error) {
-	held := glyphs{meter: p.meter}
-	f := flow{chart: p.flowchart(&held)}
+	if p.on.pictures() {
+		chart, err := p.paint(ctx)
+		if !unpaintable(err) {
+			return chart, err
+		}
+	}
+	return p.write(ctx)
+}
+
+func (p Plan) write(ctx context.Context) (Chart, error) {
+	held := glyphs{meter: p.on.Meter}
+	f := flow{chart: p.flowchart(held.label), finish: spaced, gap: 2}
 	drawn, err := terminal.Render(ctx, &f, terminal.Options{Width: p.width, TextWidth: held.width})
 	if err != nil {
 		return Chart{}, fmt.Errorf("lay out the diagram: %w", err)
@@ -60,10 +73,10 @@ func Arrange(ctx context.Context, p Plan) (Chart, error) {
 	return p.chart(drawn, f.scene, held), nil
 }
 
-func (p Plan) flowchart(held *glyphs) flowchart.Diagram {
+func (p Plan) flowchart(label func(string) string) flowchart.Diagram {
 	out := flowchart.Diagram{Direction: diagram.Right}
 	for i, n := range p.diagram.Nodes {
-		out.Nodes = append(out.Nodes, flowchart.Node{ID: nodeID(i), Label: held.label(marked(n.Change, n.Label))})
+		out.Nodes = append(out.Nodes, flowchart.Node{ID: nodeID(i), Label: label(marked(n.Change, n.Label))})
 	}
 	for i, e := range p.diagram.Edges {
 		line := flowchart.Solid
@@ -71,7 +84,7 @@ func (p Plan) flowchart(held *glyphs) flowchart.Diagram {
 			line = flowchart.Dotted
 		}
 		out.Edges = append(out.Edges, flowchart.Edge{
-			ID: edgeID(i), From: nodeID(e.From), To: nodeID(e.To), Label: held.label(marked(e.Change, e.Label)), Line: line,
+			ID: edgeID(i), From: nodeID(e.From), To: nodeID(e.To), Label: label(marked(e.Change, e.Label)), Line: line,
 		})
 	}
 	return out
@@ -80,23 +93,42 @@ func (p Plan) flowchart(held *glyphs) flowchart.Diagram {
 func nodeID(i int) string { return "n" + strconv.Itoa(i) }
 func edgeID(i int) string { return "e" + strconv.Itoa(i) }
 
-// flow keeps the scene that a flowchart is drawn from, because the drawing does not say where its edges are.
-type flow struct {
-	chart flowchart.Diagram
-	scene diagram.Scene
+// changes returns the change of each node and edge by its ID in the flowchart.
+func (p Plan) changes() map[string]string {
+	out := make(map[string]string, len(p.diagram.Nodes)+len(p.diagram.Edges))
+	for i, n := range p.diagram.Nodes {
+		out[nodeID(i)] = n.Change
+	}
+	for i, e := range p.diagram.Edges {
+		out[edgeID(i)] = e.Change
+	}
+	return out
 }
 
-// Arrange places the flowchart for a medium, wider than its limit when only a downward one fits. It keeps a
-// space between each line of an edge's label and the edge.
+// flow keeps the scene that a flowchart is drawn from, because the drawing does not say where its edges are.
+type flow struct {
+	chart  flowchart.Diagram
+	finish func(diagram.Scene) // changes the scene before it is drawn
+	shown  func(string) string // returns a line as it is measured and drawn, or nil for as it is
+	scene  diagram.Scene
+	gap    int // what finish adds to the width of an edge's label
+	limit  int // the widest scene to look for, or 0 for that of the medium
+}
+
+// Arrange places the flowchart for a medium, wider than its limit when only a downward one fits.
 func (f *flow) Arrange(ctx context.Context, m diagram.Medium, o diagram.Options) (diagram.Scene, error) {
 	measure := m.Measure
 	m.Measure = func(text string, role diagram.TextRole) diagram.Size {
+		if f.shown != nil {
+			text = f.shown(text)
+		}
 		size := measure(text, role)
 		if role == diagram.EdgeText {
-			size.Width += 2
+			size.Width += f.gap
 		}
 		return size
 	}
+	m.MaxWidth = cmp.Or(f.limit, m.MaxWidth)
 	scene, err := f.chart.Arrange(ctx, m, o)
 	if err == nil && turned(scene, f.chart.Edges) {
 		m.MaxWidth = 0
@@ -105,6 +137,19 @@ func (f *flow) Arrange(ctx context.Context, m diagram.Medium, o diagram.Options)
 	if err != nil {
 		return diagram.Scene{}, fmt.Errorf("arrange the flowchart: %w", err)
 	}
+	f.finish(scene)
+	if f.shown != nil {
+		for _, t := range scene.Texts {
+			for i, line := range t.Lines {
+				t.Lines[i] = f.shown(line)
+			}
+		}
+	}
+	f.scene = scene
+	return scene, nil
+}
+
+func spaced(scene diagram.Scene) {
 	for _, t := range scene.Texts {
 		if t.Role != diagram.EdgeText {
 			continue
@@ -113,8 +158,6 @@ func (f *flow) Arrange(ctx context.Context, m diagram.Medium, o diagram.Options)
 			t.Lines[i] = " " + line + " "
 		}
 	}
-	f.scene = scene
-	return scene, nil
 }
 
 // turned reports whether a scene runs downward, which lines tries when nothing else fits the width. From left
@@ -135,14 +178,17 @@ func turned(scene diagram.Scene, edges []flowchart.Edge) bool {
 
 // chart cuts the rows of a drawing where another part of the diagram starts.
 func (p Plan) chart(drawn terminal.Drawing, scene diagram.Scene, held glyphs) Chart {
-	c := Chart{width: scene.Size.Width, boxes: make([]diagram.Rect, len(p.diagram.Nodes)), rows: make([][]piece, len(drawn.Lines))}
+	c := Chart{
+		width: scene.Size.Width, height: len(drawn.Lines),
+		boxes: make([]diagram.Rect, len(p.diagram.Nodes)), rows: make([][]piece, len(drawn.Lines)),
+	}
 	for i := range c.boxes {
 		c.boxes[i] = drawn.Nodes[nodeID(i)]
 	}
 	parts := p.parts(scene, c.boxes)
 	for y, line := range drawn.Lines {
 		x := 0
-		for cluster := range p.meter.Clusters(line) {
+		for cluster := range p.on.Meter.Clusters(line) {
 			at := parts[y][min(x, c.width-1)]
 			if n := len(c.rows[y]); n > 0 && c.rows[y][n-1].part == at && x-c.rows[y][n-1].x < longest {
 				c.rows[y][n-1].text += held.shown(cluster)
@@ -165,10 +211,7 @@ func (p Plan) parts(scene diagram.Scene, boxes []diagram.Rect) [][]part {
 			parts[y][x].node = outside
 		}
 	}
-	changes := make(map[string]string, len(p.diagram.Edges))
-	for i, e := range p.diagram.Edges {
-		changes[edgeID(i)] = e.Change
-	}
+	changes := p.changes()
 	for _, l := range scene.Lines {
 		change := changes[l.ID]
 		for i := range len(l.Points) - 1 {

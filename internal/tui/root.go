@@ -145,7 +145,9 @@ func newRoot(reads context.Context, client *reviewclient.Client) *root {
 	}
 }
 
-func (m *root) Init() tea.Cmd { return tea.Batch(tea.RequestBackgroundColor, m.hold(), m.loadReview()) }
+func (m *root) Init() tea.Cmd {
+	return tea.Batch(tea.RequestBackgroundColor, tea.RequestImageSupport, m.hold(), m.loadReview())
+}
 
 func (m *root) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	cmd := m.update(msg)

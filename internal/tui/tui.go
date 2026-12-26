@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"slices"
 	"time"
 
 	tea "charm.land/bubbletea/v2"
@@ -71,12 +72,32 @@ func Run(ctx context.Context, c Config) (Outcome, error) {
 	return Quit, nil
 }
 
+// imageEnvironment returns the environment that Bubble Tea chooses how to send pictures from. Rex shows the pictures of
+// the Kitty protocol, but Bubble Tea does not know its name, so this gives it one that it knows. Bubble Tea still asks
+// the terminal, because a program in a Rex pane that is a terminal itself passes the variables of Rex on.
+func imageEnvironment(environ []string) []string {
+	if tea.EnvMsg(environ).Getenv("TERM_PROGRAM") != "rex" {
+		return environ
+	}
+	return append(slices.Clone(environ), "LC_TERMINAL=kitty")
+}
+
+// imageProtocol returns the protocol for pictures, or that Bubble Tea chooses it. herdr accepts Kitty pictures even when
+// the terminal around it shows none, so there it is one that needs no pictures.
+func imageProtocol(environ []string) tea.ImageProtocol {
+	if tea.EnvMsg(environ).Getenv("HERDR_ENV") != "" {
+		return tea.ImageProtocolHalfBlocks
+	}
+	return tea.ImageProtocolAuto
+}
+
 func runProgram(ctx context.Context, t Terminal, m tea.Model) error {
 	_, err := tea.NewProgram(m,
 		tea.WithContext(ctx),
 		tea.WithInput(t.File),
 		tea.WithOutput(t.File),
-		tea.WithEnvironment(t.Environ),
+		tea.WithEnvironment(imageEnvironment(t.Environ)),
+		tea.WithImageProtocol(imageProtocol(t.Environ)),
 		tea.WithoutSignalHandler(),
 	).Run()
 	if ctx.Err() != nil {

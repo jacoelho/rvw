@@ -23,13 +23,15 @@ import (
 func plain() theme.Theme { return theme.New(cells.Meter{}, theme.NoColor) }
 
 // resize gives a drawing its size and waits for its layout.
-func resize(m *diagramview.Drawing, width, height int) { resizeWith(m, cells.Meter{}, width, height) }
+func resize(m *diagramview.Drawing, width, height int) {
+	resizeWith(m, diagramview.Surface{}, width, height)
+}
 
-func resizeWith(m *diagramview.Drawing, meter cells.Meter, width, height int) {
-	m.Resize(meter, width, height)
+func resizeWith(m *diagramview.Drawing, on diagramview.Surface, width, height int) {
+	m.Resize(on, width, height)
 	if plan, ok := m.Wanted(); ok {
 		m.Place(diagramview.Arrange(context.Background(), plan))
-		m.Resize(meter, width, height)
+		m.Resize(on, width, height)
 	}
 }
 
@@ -245,7 +247,7 @@ func TestScrollingWhileALayoutRunsIsKept(t *testing.T) {
 	m, _ := drawn(chain(12), 40, 8)
 	m.Describe(0)
 	resize(m, 40, 8)
-	m.Resize(cells.Meter{}, 50, 8)
+	m.Resize(diagramview.Surface{}, 50, 8)
 	plan, ok := m.Wanted()
 	if !ok {
 		t.Fatal("no layout is wanted for another width")
@@ -253,7 +255,7 @@ func TestScrollingWhileALayoutRunsIsKept(t *testing.T) {
 	m.Sideways(20)
 	before := m.View(plain())
 	m.Place(diagramview.Arrange(t.Context(), plan))
-	m.Resize(cells.Meter{}, 50, 8)
+	m.Resize(diagramview.Surface{}, 50, 8)
 	if got := m.View(plain()); got != before {
 		t.Errorf("the drawing moved from\n%s\nto\n%s", ansi.Strip(before), ansi.Strip(got))
 	}
@@ -265,7 +267,7 @@ func TestBoxesFitCharactersOfSeveralCodePoints(t *testing.T) {
 	for _, label := range []string{"किताब", "नमस्ते", "தமிழ்", "\U00001100\U00001161\U000011A8"} {
 		var m diagramview.Drawing
 		m.Show(reviewapi.Diagram{Nodes: []reviewapi.Node{{Label: label}}})
-		resizeWith(&m, meter, 60, 8)
+		resizeWith(&m, diagramview.Surface{Meter: meter}, 60, 8)
 		rows := strings.Split(ansi.Strip(m.View(theme.New(meter, theme.NoColor))), "\n")
 		top, middle := strings.TrimRight(rows[0], " "), strings.TrimRight(rows[1], " ")
 		if meter.Width(top) != meter.Width(middle) || !strings.Contains(middle, "│ "+label+" │") {
@@ -283,13 +285,13 @@ func TestNodeSelectedAfterScrollingIsShownByTheNextLayout(t *testing.T) {
 		m, _ := drawn(d, 150, 12)
 		m.Describe(0)
 		resize(m, 150, 12)
-		m.Resize(cells.Meter{}, 60, 12)
+		m.Resize(diagramview.Surface{}, 60, 12)
 		plan, _ := m.Wanted()
 		m.Move(1)
 		m.Describe(7)
-		m.Resize(cells.Meter{}, 60, 12)
+		m.Resize(diagramview.Surface{}, 60, 12)
 		m.Place(diagramview.Arrange(t.Context(), plan))
-		m.Resize(cells.Meter{}, 60, 12)
+		m.Resize(diagramview.Surface{}, 60, 12)
 		if got := ansi.Strip(m.View(plain())); !strings.Contains(got, "┏") || !strings.Contains(got, "┛") {
 			lost++
 		}
@@ -315,11 +317,11 @@ func TestScrollingBeforeTheFirstLayoutKeepsTheSelectionShown(t *testing.T) {
 	var m diagramview.Drawing
 	m.Show(chain(12))
 	m.Describe(11)
-	m.Resize(cells.Meter{}, 40, 8)
+	m.Resize(diagramview.Surface{}, 40, 8)
 	plan, _ := m.Wanted()
 	m.Move(1)
 	m.Place(diagramview.Arrange(t.Context(), plan))
-	m.Resize(cells.Meter{}, 40, 8)
+	m.Resize(diagramview.Surface{}, 40, 8)
 	if got := ansi.Strip(m.View(plain())); !strings.Contains(got, "┏") || !strings.Contains(got, "┛") {
 		t.Errorf("the selected box is not shown:\n%s", got)
 	}
@@ -339,7 +341,7 @@ func TestMessageIsShownWithALongNote(t *testing.T) {
 	d.Note = strings.Repeat("a long note ", 40)
 	var m diagramview.Drawing
 	m.Show(d)
-	m.Resize(cells.Meter{}, 60, 8)
+	m.Resize(diagramview.Surface{}, 60, 8)
 	if got := ansi.Strip(m.View(plain())); !strings.Contains(got, "Drawing…") {
 		t.Errorf("no message:\n%s", got)
 	}
@@ -349,10 +351,10 @@ func TestFailureIsGoneWhileANewLayoutRuns(t *testing.T) {
 	t.Parallel()
 	var m diagramview.Drawing
 	m.Show(chain(2))
-	m.Resize(cells.Meter{}, 60, 8)
+	m.Resize(diagramview.Surface{}, 60, 8)
 	m.Wanted()
 	m.Place(diagramview.Chart{}, errors.New("no"))
-	m.Resize(cells.Meter{}, 70, 8)
+	m.Resize(diagramview.Surface{}, 70, 8)
 	if got := ansi.Strip(m.View(plain())); strings.Contains(got, "could not be drawn") {
 		t.Errorf("the old failure is shown:\n%s", got)
 	}
@@ -363,7 +365,7 @@ func TestSignsWithoutACellAreDrawnAsWritten(t *testing.T) {
 	label := "a" + string(rune(0x600)) + "b"
 	var m diagramview.Drawing
 	m.Show(reviewapi.Diagram{Nodes: []reviewapi.Node{{Label: label}}})
-	resizeWith(&m, cells.GraphemeMeter(), 40, 8)
+	resizeWith(&m, diagramview.Surface{Meter: cells.GraphemeMeter()}, 40, 8)
 	if got := ansi.Strip(m.View(plain())); !strings.Contains(got, label) {
 		t.Errorf("the label is changed: %q", strings.Split(got, "\n")[1])
 	}
