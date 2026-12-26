@@ -24,7 +24,7 @@ func TestEditorUnderLineSavesTwoLines(t *testing.T) {
 	w := newFileWorld(t)
 	p, terminal := review(t, w, tall)
 	focusDiff(terminal)
-	moveTo(terminal, leaf(40))
+	terminal.MoveCursorDownTo(leaf(40))
 	openEditor(terminal)
 	terminal.Send("first" + support.KeyEnter + "second")
 	terminal.WaitFor("line 40, first, second and line 41 below each other", inOrder(leaf(40), "first", "second", leaf(41)))
@@ -38,7 +38,7 @@ func TestEscapeAsksBeforeItDropsText(t *testing.T) {
 	w := newFileWorld(t)
 	p, terminal := review(t, w, tall)
 	focusDiff(terminal)
-	moveTo(terminal, leaf(5))
+	terminal.MoveCursorDownTo(leaf(5))
 
 	openEditor(terminal)
 	terminal.Send(support.KeyEscape)
@@ -64,7 +64,7 @@ func TestQuitWarnsOnlyAboutUnsavedText(t *testing.T) {
 	w := newFileWorld(t)
 	p, terminal := review(t, w, tall)
 	focusDiff(terminal)
-	moveTo(terminal, leaf(5))
+	terminal.MoveCursorDownTo(leaf(5))
 	warns := func(s support.Screen) bool { return strings.Contains(strings.ToLower(s.String()), "unsaved") }
 
 	if s := ask(terminal, support.KeyCtrlC); warns(s) {
@@ -108,7 +108,7 @@ func TestEditAndDeleteAgentComments(t *testing.T) {
 		return strings.Contains(bottomRow(s), "enter edit") && strings.Contains(bottomRow(s), "x delete")
 	}
 
-	press(terminal, support.KeyDown, "the keys of the first comment in the bottom row", onComment)
+	terminal.MoveCursorDown("the keys of the first comment in the bottom row", onComment)
 	terminal.Send(support.KeyEnter)
 	terminal.WaitFor("an editor", editing)
 	terminal.Send(strings.Repeat(support.KeyDown, 3) + support.KeyEnd + "!" + support.KeyCtrlS)
@@ -120,10 +120,8 @@ func TestEditAndDeleteAgentComments(t *testing.T) {
 	checkComments(t, p.Comments(t), edited, second)
 	terminal.WaitFor("the edited comment instead of the editor", func(s support.Screen) bool { return closed(s) && s.Contains("}!") })
 
-	press(terminal, support.KeyDown, "a line below the first comment", func(s support.Screen) bool {
-		return strings.Contains(cursorRow(s), "leaf")
-	})
-	press(terminal, support.KeyDown, "the keys of the second comment in the bottom row", onComment)
+	terminal.MoveCursorDown("a line below the first comment", support.CursorOn("leaf"))
+	terminal.MoveCursorDown("the keys of the second comment in the bottom row", onComment)
 	ask(terminal, "x")
 	checkComments(t, p.Comments(t), edited, second)
 	terminal.Send("n")
@@ -150,7 +148,7 @@ func TestTwoTerminalsShareComments(t *testing.T) {
 	}{{"first", first, second}, {"second", second, first}} {
 		body := "Written in the " + step.name + " terminal."
 		focusDiff(step.from)
-		moveTo(step.from, leaf(3+7*i))
+		step.from.MoveCursorDownTo(leaf(3 + 7*i))
 		openEditor(step.from)
 		step.from.Send(body + support.KeyCtrlS)
 		p.WaitComments(t, body, func(c []support.Comment) bool { return len(c) == i+1 })
@@ -189,10 +187,10 @@ func TestCommentOnRangesAndSides(t *testing.T) {
 	}
 
 	focusDiff(terminal)
-	moveTo(terminal, leaf(40))
+	terminal.MoveCursorDownTo(leaf(40))
 	terminal.Send("V" + strings.Repeat(support.KeyDown, 4))
 	save("Extended down.")
-	moveTo(terminal, leaf(54))
+	terminal.MoveCursorDownTo(leaf(54))
 	terminal.Send("V" + strings.Repeat(support.KeyUp, 4))
 	save("Extended up.")
 
@@ -204,12 +202,12 @@ func TestCommentOnRangesAndSides(t *testing.T) {
 		right, foundRight := s.Find(after)
 		return foundLeft && foundRight && left.Y == right.Y
 	})
-	press(terminal, support.KeyTab, "the heavy rule under Old", focused("Old", "New"))
-	moveTo(terminal, before)
+	terminal.PressUntil(support.KeyTab, "the heavy rule under Old", sideRuleMoved, focused("Old", "New"))
+	terminal.MoveCursorDownTo(before)
 	save("On the old side.")
 	terminal.Send(support.KeyTab)
 	terminal.WaitFor("the heavy rule under New after Tab", focused("New", "Old"))
-	moveTo(terminal, after)
+	terminal.MoveCursorDownTo(after)
 	save("On the new side.")
 
 	checkComments(t, p.Comments(t),
@@ -304,14 +302,8 @@ func focusDiff(terminal *support.Terminal) {
 	terminal.WaitFor("the list with the focus", func(s support.Screen) bool { return strings.Contains(bottomRow(s), "enter go to diff") })
 	terminal.Send(support.KeyTab)
 	terminal.WaitFor("the diff with the focus", func(s support.Screen) bool {
-		return strings.Contains(bottomRow(s), "tab list") && strings.Contains(cursorRow(s), "leaf")
+		return strings.Contains(bottomRow(s), "tab list") && support.CursorOn("leaf")(s)
 	})
-}
-
-func cursorRow(s support.Screen) string {
-	_, row, _ := strings.Cut(s.String(), "▸")
-	row, _, _ = strings.Cut(row, "\n")
-	return row
 }
 
 func inOrder(texts ...string) func(support.Screen) bool {
@@ -328,35 +320,15 @@ func inOrder(texts ...string) func(support.Screen) bool {
 	}
 }
 
+// sideRuleMoved reports whether the row with the rules under the titles Old and New changed, which shows the
+// side with the focus.
+func sideRuleMoved(before, after support.Screen) bool {
+	from, _ := before.Find(" Old ")
+	to, found := after.Find(" Old ")
+	return found && after.Rows()[to.Y] != before.Rows()[from.Y]
+}
+
 // focused reports whether the rule under the title of the side named heavy is the heavy one.
 func focused(heavy, light string) func(support.Screen) bool {
 	return func(s support.Screen) bool { return s.Contains("━ "+heavy+" ━") && s.Contains("─ "+light+" ─") }
-}
-
-// press sends key until the screen meets condition, waiting for each press to change the screen.
-func press(terminal *support.Terminal, key, what string, condition func(support.Screen) bool) {
-	const limit = 100
-	for range limit {
-		before := terminal.Screen()
-		if condition(before) {
-			return
-		}
-		terminal.Send(key)
-		terminal.WaitFor(fmt.Sprintf("a change after %q, on the way to %s", key, what), func(s support.Screen) bool {
-			return s.String() != before.String()
-		})
-	}
-	terminal.WaitFor(fmt.Sprintf("%s after pressing %q %d times", what, key, limit), condition)
-}
-
-// moveTo moves the cursor up or down to the row that holds text.
-func moveTo(terminal *support.Terminal, text string) {
-	reached := func(s support.Screen) bool { return strings.Contains(cursorRow(s), text) }
-	key := support.KeyDown
-	screen := terminal.WaitFor("a cursor and "+text, func(s support.Screen) bool { return s.Contains("▸") && s.Contains(text) })
-	cursor, _ := screen.Find("▸")
-	if target, _ := screen.Find(text); target.Y < cursor.Y {
-		key = support.KeyUp
-	}
-	press(terminal, key, "the cursor at "+text, reached)
 }

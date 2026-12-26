@@ -258,7 +258,7 @@ func comment(t *testing.T, pane *support.Terminal) {
 	})
 	pane.Send(support.KeyTab)
 	pane.WaitFor("the diff with the focus", func(s support.Screen) bool { return hint(s, "tab list") })
-	moveDownTo(pane, changedLine)
+	pane.MoveCursorDownTo(changedLine)
 	pane.Send("c")
 	pane.WaitFor("an editor", func(s support.Screen) bool { return hint(s, "ctrl+s save") })
 	pane.Send(commentBody + support.KeyCtrlS)
@@ -271,24 +271,6 @@ func send(pane *support.Terminal) {
 	pane.Send(support.KeyCtrlS)
 	pane.WaitFor("the Finish screen", func(s support.Screen) bool { return s.Contains("Finish review") })
 	pane.Send(support.KeyCtrlS)
-}
-
-func moveDownTo(pane *support.Terminal, text string) {
-	const limit = 10
-	reached := func(s support.Screen) bool {
-		_, row, _ := strings.Cut(s.String(), "▸")
-		row, _, _ = strings.Cut(row, "\n")
-		return strings.Contains(row, text)
-	}
-	for range limit {
-		before := pane.Screen()
-		if reached(before) {
-			return
-		}
-		pane.Send(support.KeyDown)
-		pane.WaitFor("a change after Down", func(s support.Screen) bool { return s.String() != before.String() })
-	}
-	pane.WaitFor("the cursor at "+text, reached)
 }
 
 // hint reports whether the bottom row holds text.

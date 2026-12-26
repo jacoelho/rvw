@@ -233,7 +233,7 @@ func TestNoColourKeepsSignsAndCursor(t *testing.T) {
 // cursorLine returns the row with the sign of the focused cursor. styled is true when all text of the
 // diff in that row has a text style that no text in the diff's rows above and below has.
 func cursorLine(s support.Screen) (row int, styled bool) {
-	at, found := s.Find("▸")
+	at, found := s.Find(support.CursorMark)
 	if !found || at.Y == 0 || at.Y+1 >= len(s.Cells) {
 		return at.Y, false
 	}
