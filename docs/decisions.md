@@ -2101,3 +2101,22 @@ who overlooks a question has not agreed to anything.
 
 Rejected: **a question kind in the seed and the result.** Comments already carry a place, an author and an edit by the human. A new kind
 would change the seed, the draft, the result and the UI before anyone has used it.
+
+## Q-77 — Diagrams as pictures
+
+Decided by the repository owner on 2026-12-26. The contract leaves the drawing of diagrams open, so its revision stays. In
+a terminal that shows pictures with the Kitty graphics protocol, the terminal UI draws a diagram as a picture, in the
+background colour that the terminal reports. Boxes and lines are easier to read than line-drawing characters.
+
+The diagram is text in every other terminal, when a label has a character that no built-in font has, such as Chinese, and when
+the picture would be larger than 32 Mi pixels. It is also text inside herdr, which accepts Kitty pictures even when the terminal
+around it shows none. A terminal draws pictures over the text, so none shows while a dialog is open.
+
+The largest diagrams take a few seconds, longer than as text. A diagram that turns out to need text is laid out twice.
+
+Rejected:
+
+- **Only pictures.** Many terminals and multiplexers show none.
+- **Pictures by Sixel and the iTerm2 protocol.** They have no stored picture that a program can show a part of, so each step
+  of scrolling would encode and send the pictures at the edges again. Sixel also cuts the height to a multiple of 6 pixels.
+- **Half blocks where a terminal has no picture protocol.** Labels would be unreadable at two pixels for each cell.

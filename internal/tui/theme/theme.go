@@ -128,6 +128,28 @@ func (p Palette) colours() colours {
 	}
 }
 
+// Ink is the colours of a picture, which has no colours of the terminal.
+type Ink struct {
+	Background, Fill, Line, Text, Muted, Accent, Plus, Minus, Changed color.RGBA
+}
+
+// Ink returns the colours of a picture on the background of the terminal, or on black when that is nil.
+func (p Palette) Ink(background color.Color) Ink {
+	c := p.colours()
+	if background == nil {
+		background = color.Black
+	}
+	solid := func(c color.Color) color.RGBA {
+		r, g, b, _ := c.RGBA()
+		return color.RGBA{R: uint8(r >> 8), G: uint8(g >> 8), B: uint8(b >> 8), A: 0xff} //nolint:gosec // at most 0xff
+	}
+	hex := func(text string) color.RGBA { return solid(lipgloss.Color(text)) }
+	return Ink{
+		Background: solid(background), Fill: hex(c.hunk), Line: hex(c.line), Text: hex(c.fg), Muted: hex(c.muted),
+		Accent: hex(c.accent), Plus: hex(c.plus), Minus: hex(c.minus), Changed: hex(c.changed),
+	}
+}
+
 // New returns the theme for a terminal measured by m.
 func New(m cells.Meter, p Palette) Theme {
 	plain := lipgloss.NewStyle()

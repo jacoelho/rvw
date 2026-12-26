@@ -2,6 +2,7 @@ package tui
 
 import (
 	"fmt"
+	"image"
 	"strings"
 
 	tea "charm.land/bubbletea/v2"
@@ -40,7 +41,7 @@ func (m *root) resize() {
 	m.diagrams.nodes.Resize(height)
 	if len(m.session.Diagrams) > 0 {
 		m.diagrams.drawing.Describe(m.diagrams.nodes.At())
-		m.diagrams.drawing.Resize(m.theme.Meter, m.diffWidth(), height)
+		m.diagrams.drawing.Resize(m.screen.surface(), m.diffWidth(), height)
 	}
 	m.resizePackages()
 	if m.view == viewInterface {
@@ -82,7 +83,25 @@ func (m *root) View() tea.View {
 	v.MouseMode = tea.MouseModeCellMotion
 	v.KeyboardEnhancements.ReportEventTypes = true
 	v.Cursor = m.textCursor()
+	v.Images = m.images()
 	return v
+}
+
+// images returns the pictures over the frame. A terminal draws them over the text, so none shows under a dialog, but
+// they stay in the view, because the terminal gets a picture again that was gone from it.
+func (m *root) images() []tea.Image {
+	charts := m.charts()
+	_, small := tooSmall(m.width, m.height)
+	if charts == nil || small || !m.loaded {
+		return nil
+	}
+	images := charts.drawing.Images(image.Pt(m.width-m.diffWidth(), panelTop))
+	if m.over(m.width-1) != panelDiff || m.dialog != dialogNone || m.finish != nil {
+		for i := range images {
+			images[i].Clip = &image.Rectangle{}
+		}
+	}
+	return images
 }
 
 // textCursor returns where the terminal shows its cursor: in the text that has the keys.

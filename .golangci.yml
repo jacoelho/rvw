@@ -116,6 +116,7 @@ linters:
             - github.com/charmbracelet/x/ansi$
             - github.com/jacoelho/lines/diagram$
             - github.com/jacoelho/lines/diagram/flowchart$
+            - github.com/jacoelho/lines/render/png$
             - github.com/jacoelho/lines/render/terminal$
             - github.com/jacoelho/rvw
             - golang.org/x/mod/modfile$
@@ -289,9 +290,11 @@ linters:
             - "!**/*_test.go"
           allow:
             - $gostd
+            - charm.land/bubbletea/v2$
             - charm.land/lipgloss/v2$
             - github.com/jacoelho/lines/diagram$
             - github.com/jacoelho/lines/diagram/flowchart$
+            - github.com/jacoelho/lines/render/png$
             - github.com/jacoelho/lines/render/terminal$
             - github.com/jacoelho/rvw/internal/reviewapi$
             - github.com/jacoelho/rvw/internal/tui/cells$

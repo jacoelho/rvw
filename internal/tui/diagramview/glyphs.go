@@ -1,6 +1,7 @@
 package diagramview
 
 import (
+	"strings"
 	"unicode"
 	"unicode/utf8"
 
@@ -48,6 +49,15 @@ func (g *glyphs) shown(cluster string) string {
 		return g.held[r-firstGlyph]
 	}
 	return cluster
+}
+
+// line returns a line of a label as it is shown.
+func (g *glyphs) line(text string) string {
+	var out strings.Builder
+	for _, r := range text {
+		out.WriteString(g.shown(string(r)))
+	}
+	return out.String()
 }
 
 func (g *glyphs) width(cluster string) int { return g.meter.Width(g.shown(cluster)) }

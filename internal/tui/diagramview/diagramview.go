@@ -157,10 +157,12 @@ type Drawing struct { //nolint:govet // fieldalignment: grouped by what the fiel
 	x, y     int      // the first cell and line shown; the lines count from the intro
 	width    int
 	height   int // without the lines below the drawing
-	meter    cells.Meter
+	on       Surface
 	outer    int // the height of the last Resize
 	measured bool
-	follow   bool // the human did not scroll since the described node or the size changed, so Resize shows the node's box
+	ring     *tile // the selected node, when the chart is a picture
+	ringed   int   // the node of ring
+	follow   bool  // the human did not scroll since the described node or the size changed, so Resize shows the node's box
 }
 
 // Show draws another diagram, from its top left until Describe selects a node. View draws the one before until Place
@@ -190,15 +192,15 @@ func (d *Drawing) Describe(node int) {
 // other box for -1.
 func (d *Drawing) Beside(node int) { d.beside = node }
 
-// Resize sets the cells and lines that View draws, and what measures them.
-func (d *Drawing) Resize(meter cells.Meter, width, height int) {
+// Resize sets the cells and lines that View draws, and what they are drawn on.
+func (d *Drawing) Resize(on Surface, width, height int) {
 	if d.before != nil {
-		d.before.Resize(meter, width, height)
+		d.before.Resize(on, width, height)
 	}
-	d.follow = d.follow || d.measured && (width != d.width || height != d.outer)
+	d.follow = d.follow || d.measured && (width != d.width || height != d.outer || on.Cell != d.on.Cell)
 	d.outer = height
-	if !d.measured || meter != d.meter || width != d.width {
-		d.meter, d.width, d.measured, d.wanted = meter, width, true, true
+	if !d.measured || on != d.on || width != d.width {
+		d.on, d.width, d.measured, d.wanted = on, width, true, true
 		d.failed = ""
 		d.intro = d.wrapped(d.diagram.Note)
 	}
@@ -215,6 +217,17 @@ func (d *Drawing) Resize(meter cells.Meter, width, height int) {
 		d.reveal(d.selected)
 	}
 	d.scroll(0, 0)
+	d.mark()
+}
+
+func (d *Drawing) mark() {
+	switch {
+	case d.chart == nil || d.chart.picture == nil || d.selected < 0:
+		d.ring = nil
+	case d.ring == nil || d.ringed != d.selected:
+		ring := d.chart.picture.selected(d.selected)
+		d.ring, d.ringed = &ring, d.selected
+	}
 }
 
 // Wanted returns what Arrange needs for the size of the last Resize. It returns false when it returned that before.
@@ -223,13 +236,13 @@ func (d *Drawing) Wanted() (Plan, bool) {
 		return Plan{}, false
 	}
 	d.wanted = false
-	return Plan{diagram: d.diagram, meter: d.meter, width: d.width}, true
+	return Plan{diagram: d.diagram, on: d.on, width: d.width}, true
 }
 
 // Place shows what Arrange returned for the plan that Wanted gave last. The next Resize scrolls to the selected node,
 // unless the human scrolled the drawing of the same diagram in the meantime.
 func (d *Drawing) Place(chart Chart, err error) {
-	d.before = nil
+	d.before, d.ring = nil, nil
 	if err != nil {
 		d.chart, d.failed = nil, "The diagram could not be drawn: "+err.Error()
 		return
@@ -241,7 +254,7 @@ func (d *Drawing) chartSize() (width, height int) {
 	if d.chart == nil {
 		return 0, 1
 	}
-	return d.chart.width, len(d.chart.rows)
+	return d.chart.width, d.chart.height
 }
 
 // reveal scrolls no further than it must to show a node, if there is one.
@@ -272,7 +285,7 @@ func (d *Drawing) wrapped(text string) []string {
 		return nil
 	}
 	var out []string
-	for _, line := range d.meter.Wrap(text, d.width-2) {
+	for _, line := range d.on.Meter.Wrap(text, d.width-2) {
 		out = append(out, " "+line)
 	}
 	return append(out, "")
@@ -315,12 +328,11 @@ func (d *Drawing) View(t theme.Theme) string {
 		return d.before.View(t)
 	}
 	lines := make([]string, 0, d.height+len(d.about)+1)
-	_, height := d.chartSize()
 	for i := d.y; len(lines) < d.height; i++ {
 		switch at := i - len(d.intro); {
 		case at < 0:
 			lines = append(lines, t.Quiet.Render(t.Meter.Fit(d.intro[i], d.width)))
-		case d.chart != nil && at < height:
+		case d.chart != nil && at < len(d.chart.rows):
 			runs, start := d.chart.row(t, at, d.x, d.x+d.width, d.selected)
 			lines = append(lines, t.Meter.Line(runs, d.x-start, d.width, t.Text))
 		default:

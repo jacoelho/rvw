@@ -26,8 +26,8 @@ const (
 
 // chartPanels is a list of nodes beside the drawing that they are in.
 type chartPanels struct {
-	nodes   diagramview.Nodes // in panelList
 	drawing diagramview.Drawing
+	nodes   diagramview.Nodes // in panelList
 	focus   panel
 }
 

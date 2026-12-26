@@ -413,6 +413,13 @@ Designed for at least 1,000 changed files of 10,000 lines each and up to 4,096 c
   drawing before it stays until the layout is there, or until 200 ms pass without another choice. After a change of
   width, the drawing stays until the layout is there. A list of nodes beside the drawing holds the selection. The Packages view draws with it too: `importgraph` gives it one package and its
   neighbours as a diagram.
+- **Pictures of diagrams.** `picture.go` draws the diagram as pixels with `lines` and the same layout rules;
+  [Q-77](decisions.md#q-77--diagrams-as-pictures) says when. The picture is a whole number of cells, so scrolling, the
+  note and the legend work in cells for both kinds. It is cut into tiles of 64 by 24 cells, and the terminal gets only
+  the tiles that show, plus a small picture of the selected node with a ring; a new selection sends only that one. A
+  picture takes at most 128 MiB for each view, and up to three times that while the next one is drawn. Bubble Tea asks
+  the terminal whether it shows Kitty pictures; `tui.go` names Rex as such a terminal, because Bubble Tea does not know it.
+  Under a dialog the pictures are hidden but stay in the terminal, so closing it sends nothing again.
 - **Known limits.** The terminal UI takes the mouse, so the terminal's own text selection needs its modifier key. A
   comment that the text field cannot hold opens reduced, with a notice, and is saved only when the human edits it.
 

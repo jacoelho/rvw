@@ -43,7 +43,7 @@ func arrange(m *root) {
 	if charts == nil || !m.drawingReads[m.view].waiting {
 		return
 	}
-	charts.drawing.Resize(m.theme.Meter, 1, 1)
+	charts.drawing.Resize(m.screen.surface(), 1, 1)
 	m.resize()
 	if cmds, ok := m.arrangeDrawing()().(tea.BatchMsg); ok {
 		m.Update(cmds[0]())

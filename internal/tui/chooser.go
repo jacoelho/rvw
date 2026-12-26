@@ -28,14 +28,14 @@ func Choose(ctx context.Context, t Terminal, choices []Choice) (int, bool, error
 }
 
 type chooser struct {
-	now     time.Time
 	theme   theme.Theme // made from screen
+	now     time.Time
 	choices []Choice
+	screen  screen
 	cursor  int
 	top     int
 	width   int
 	height  int
-	screen  screen
 	chosen  bool
 }
 
