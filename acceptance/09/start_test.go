@@ -1,19 +1,15 @@
 //go:build darwin
 
 // Package start_test checks what rvw shows when a human starts it in a terminal: the terminal UI there,
-// with the result printed after it closes or only to a redirected stdout, or the browser with --web.
+// with the result printed after it closes or only to a redirected stdout.
 package start_test
 
 import (
 	"fmt"
-	"net/http"
 	"os"
 	"path/filepath"
-	"regexp"
-	"slices"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/jacoelho/rvw/acceptance/support"
 )
@@ -27,8 +23,6 @@ const (
 	agentSeed    = `{"comments":[{"target":"line","path":"teapot.txt","side":"new","line":2,"body":"Which leaves?"}]}`
 	agentComment = "\n### `teapot.txt`:2 (new)\n\n```\nmore leaves\n```\n\n(agent)\n> Which leaves?\n"
 )
-
-var reviewURL = regexp.MustCompile(`http://127\.0\.0\.1:\d+/#token=[A-Za-z0-9]+`)
 
 func TestHumanReviewsInTheirTerminal(t *testing.T) {
 	t.Parallel()
@@ -50,7 +44,7 @@ func TestHumanReviewsInTheirTerminal(t *testing.T) {
 			if want := result(w, humanComment); !strings.Contains(screen.String()+"\n", want) {
 				t.Errorf("the terminal after rvw ended:\n%s\nwant it to show:\n%s", screen, want)
 			}
-			checkNotCalled(t, w, "open", "rex")
+			checkNotCalled(t, w, "rex")
 		})
 	}
 }
@@ -82,62 +76,15 @@ func TestRedirectedResultStaysOffTheTerminal(t *testing.T) {
 			if raw := terminal.Raw(); strings.Contains(raw, "# Review") {
 				t.Errorf("the terminal got the result that went to review.md; its output ends with %q", raw[max(0, len(raw)-600):])
 			}
-			checkNotCalled(t, w, "open")
 		})
 	}
 }
 
-func TestWebOpensTheBrowserForAHuman(t *testing.T) {
-	t.Parallel()
-	const settles = 2 * time.Second
-	w := committedWorld(t)
-	terminal := w.StartTerminal(support.TerminalOptions{}, support.BuildCurrent(t), "last", "--web")
-	w.WaitCall("open")
-	for deadline := time.Now().Add(settles); time.Now().Before(deadline); time.Sleep(10 * time.Millisecond) {
-		if screen := terminal.Screen(); screen.Alternate || screen.Contains("kettle.txt") {
-			t.Fatalf("the terminal shows the terminal UI with --web:\n%s", screen)
-		}
-	}
-	terminal.Send(support.KeyCtrlC)
-	terminal.WaitExit()
-
-	raw := terminal.Raw()
-	if !strings.Contains(raw, "rvw attach") {
-		t.Errorf("the terminal does not name rvw attach:\n%s", raw)
-	}
-	checkOpenedOnce(t, w, reviewURL.FindString(raw))
-	checkNotCalled(t, w, "rex")
-}
-
-func TestWebOpensTheBrowserForAnAgentInsideRex(t *testing.T) {
-	t.Parallel()
-	w := committedWorld(t)
-	w.Write("kettle.txt", "water\nboils later\nsteam\n")
-	w.Env = []string{insideRex}
-	p := w.Start(support.BuildCurrent(t), "uncommitted", "--web")
-	w.WaitCall("open")
-	if reply := p.Do(support.Request{Method: http.MethodPost, Path: "/api/cancel"}); reply.Status >= http.StatusBadRequest {
-		t.Fatalf("discard the review: status %d: %s", reply.Status, reply.Body)
-	}
-	p.WaitExit()
-
-	if !strings.Contains(p.Stderr(), "rvw attach") {
-		t.Errorf("stderr does not name rvw attach:\n%s", p.Stderr())
-	}
-	if out := p.Stdout() + p.Stderr(); strings.Contains(out, "kettle.txt") {
-		t.Errorf("rvw wrote a file list with --web:\n%s", out)
-	}
-	checkOpenedOnce(t, w, "http://"+p.Address+"/#token="+p.Token)
-	checkNotCalled(t, w, "rex")
-}
-
-// committedWorld has a last commit that changes two files. Its fake open and rex record their calls.
+// committedWorld has a last commit that changes two files. Its fake rex records its calls.
 func committedWorld(t *testing.T) *support.World {
 	t.Helper()
 	w := support.NewWorld(t)
-	for _, program := range []string{"open", "rex"} {
-		w.RecordCalls(program)
-	}
+	w.RecordCalls("rex")
 	w.Write("kettle.txt", "water\nboils slowly\nsteam\n")
 	w.Write("teapot.txt", "leaves\n")
 	w.Commit("base")
@@ -205,12 +152,5 @@ func checkNotCalled(t *testing.T, w *support.World, programs ...string) {
 		if got := w.Calls(program); len(got) != 0 {
 			t.Errorf("rvw called %s with %q, want no call", program, got)
 		}
-	}
-}
-
-func checkOpenedOnce(t *testing.T, w *support.World, url string) {
-	t.Helper()
-	if got := w.Calls("open"); !slices.Equal(got, []string{url}) {
-		t.Errorf("rvw called open with %q, want one call with the review URL %q", got, url)
 	}
 }

@@ -1,11 +1,10 @@
-// Package reviewclient is the Go client of the review server's API. It owns the session token, the
-// page id and the meaning of status codes; internal/reviewapi owns the bodies.
+// Package reviewclient is the Go client of the review server's API. It owns the session token and the
+// meaning of status codes; internal/reviewapi owns the bodies.
 package reviewclient
 
 import (
 	"bytes"
 	"context"
-	"crypto/rand"
 	"encoding/json/v2"
 	"errors"
 	"fmt"
@@ -56,7 +55,6 @@ type Client struct {
 	http  *http.Client
 	base  string
 	token string
-	page  string
 }
 
 // New returns a client for the review URL that rvw recorded. It does no I/O. Its error never holds the
@@ -76,7 +74,7 @@ func New(reviewURL string) (*Client, error) {
 	}
 	dialer := net.Dialer{Timeout: 5 * time.Second}
 	return &Client{
-		base: "http://" + u.Host, token: token, page: rand.Text(),
+		base: "http://" + u.Host, token: token,
 		http: &http.Client{
 			// No proxy: the environment must not send the token anywhere else.
 			Transport:     &http.Transport{DialContext: dialer.DialContext, DisableCompression: true},
@@ -196,8 +194,8 @@ func (g Generation) Arrangement(ctx context.Context, o reviewapi.Order, filter s
 
 // FileQuery selects the diff of a file.
 type FileQuery struct {
-	// Scope reviewapi.ScopeSince asks for the interdiff since the last review. The reply's Scope tells whether
-	// there is one.
+	// Scope reviewapi.ScopeSince asks for the interdiff since the previously viewed version. The reply's Scope
+	// tells whether there is one.
 	Scope reviewapi.FileScope
 	// File is the index in Session.Files.
 	File int
@@ -458,7 +456,6 @@ func (c *Client) send(ctx context.Context, q call) (*http.Response, error) {
 		return nil, err
 	}
 	req.Header.Set("Authorization", "Bearer "+c.token)
-	req.Header.Set(reviewapi.PageHeader, c.page)
 	if q.body != nil {
 		req.Header.Set("Content-Type", "application/json")
 	}

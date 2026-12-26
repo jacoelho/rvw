@@ -61,7 +61,7 @@ func TestViewedReplyDoesNotMoveAHumanWhoWentOn(t *testing.T) {
 func roundReview() reviewLoaded {
 	msg := review(1, "a.go", "b.go", "c.go", "d.go")
 	msg.session.LastReviewAt = time.Now()
-	msg.session.Files[0].Round.State = reviewapi.RoundChanged
+	msg.session.Files[0].Round = reviewapi.Round{State: reviewapi.RoundChanged, ReviewedAt: msg.session.LastReviewAt}
 	msg.session.Files[1].Round.State = reviewapi.RoundSame
 	msg.session.Files[2].Round = reviewapi.Round{State: reviewapi.RoundSame, ReviewedWs: true}
 	return msg
@@ -75,7 +75,7 @@ func TestLastRoundIsSummedUpAndMarked(t *testing.T) {
 	press(m, tea.KeyEscape)
 	lacks(t, m, "after Esc", "Your last review")
 	loadShown(m, diffOf("x"))
-	has(t, m, "all changes of a changed file", "changed since review, all shown")
+	has(t, m, "all changes of a changed file", "changed since previous view, all shown")
 	next := func() {
 		press(m, 'j')
 		loadShown(m, diffOf("x"))
@@ -90,6 +90,77 @@ func TestLastRoundIsSummedUpAndMarked(t *testing.T) {
 	has(t, m, "a new file", "new since review")
 }
 
+func TestFilesChangedSinceTheyWereViewedInThisReview(t *testing.T) {
+	t.Parallel()
+	changed := reviewapi.Round{State: reviewapi.RoundChanged}
+	msg := review(1, "a.go", "b.go")
+	msg.session.Files[0].Round = changed
+	m := started(t, 140, 24, "a.go")
+	m.Update(msg)
+	has(t, m, "one changed file", "1 file changed since you viewed it.")
+	lacks(t, m, "with no earlier review", "Your last review")
+	if got := m.scopeOf(0); got != reviewapi.ScopeSince {
+		t.Errorf("a changed file is asked for with scope %q", got)
+	}
+	since := diffOf("x")
+	since.Scope = reviewapi.ScopeSince
+	loadShown(m, since)
+	has(t, m, "the changed file", "since previous view, a: all")
+	m.Update(statusLoaded{status: reviewapi.Status{Generation: 1, CountsDone: true, Counts: []reviewapi.FileCount{{I: 0, Added: 3, Deleted: 2}}}})
+	has(t, m, "the counts of the shown changes", "+1 of +3 -2")
+	m.Update(viewedSaved{generation: 1, files: []int{0}, viewed: true})
+	lacks(t, m, "the changed file viewed again", "since you viewed it")
+	has(t, m, "the changed file viewed again", "since previous view, a: all", "1/2 viewed")
+	m.Update(viewedSaved{generation: 1, files: []int{0}})
+	has(t, m, "the mark removed", "1 file changed since you viewed it.")
+	press(m, tea.KeyEscape, 'j')
+	loadShown(m, diffOf("x"))
+	lacks(t, m, "a file never viewed", "new since review")
+
+	msg.session.Files[1].Round = changed
+	m = started(t, 140, 24, "a.go")
+	m.Update(msg)
+	has(t, m, "two changed files", "2 files changed since you viewed them.")
+
+	msg = roundReview()
+	msg.session.Files[1].Round = changed
+	m = started(t, 140, 24, "a.go")
+	m.Update(msg)
+	has(t, m, "after an earlier review", "1 changed since, 1 changed since you viewed it in this review, 1 new")
+
+	msg = review(1, "a.go", "b.go")
+	msg.session.Files[0].Round.State = reviewapi.RoundBaseChanged
+	m = started(t, 140, 24, "a.go")
+	m.Update(msg)
+	loadShown(m, diffOf("x"))
+	has(t, m, "only the base changed", "base changed")
+}
+
+func TestAClosedRoundNoticeComesBackAfterARefresh(t *testing.T) {
+	t.Parallel()
+	changed := reviewapi.Round{State: reviewapi.RoundChanged}
+	msg := review(1, "a.go", "b.go")
+	msg.session.Files[0].Round = changed
+	m := started(t, 140, 24, "a.go")
+	m.Update(msg)
+	press(m, tea.KeyEscape)
+	lacks(t, m, "after Esc", "since you viewed")
+	msg.session.Generation, msg.session.Files[1].Round = 2, changed
+	m.Update(msg)
+	has(t, m, "a refresh with another changed file", "2 files changed since you viewed them.")
+}
+
+func TestCountsSayWhenNoLineChangedSinceThePreviousView(t *testing.T) {
+	t.Parallel()
+	msg := review(1, "a.go")
+	msg.session.Files[0].Round.State = reviewapi.RoundChanged
+	m := started(t, 140, 24, "a.go")
+	m.Update(msg)
+	loadShown(m, reviewapi.FileDiff{Kind: reviewapi.KindModeOnly, Scope: reviewapi.ScopeSince})
+	m.Update(statusLoaded{status: reviewapi.Status{Generation: 1, CountsDone: true, Counts: []reviewapi.FileCount{{I: 0, Added: 40}}}})
+	has(t, m, "a file whose mode alone changed", "0 of +40")
+}
+
 func TestScopeGoesBetweenSinceAndAll(t *testing.T) {
 	t.Parallel()
 	m := started(t, 140, 24, "a.go")
@@ -100,7 +171,7 @@ func TestScopeGoesBetweenSinceAndAll(t *testing.T) {
 	if got := m.scopeOf(0); got != reviewapi.ScopeSince {
 		t.Fatalf("a changed file is asked for with scope %q", got)
 	}
-	has(t, m, "the changes since the review", "changes since review")
+	has(t, m, "the changes since the review", "since previous view, a: all")
 	press(m, tea.KeyTab, 'a')
 	if got := m.scopeOf(0); got != reviewapi.ScopeAll || !m.fileRead.waiting {
 		t.Fatalf("after a: scope %q, asked again: %v", got, m.fileRead.waiting)
@@ -305,5 +376,18 @@ func TestChangeCheckWaitsForTheLineCounts(t *testing.T) {
 	m.Update(statusLoaded{status: reviewapi.Status{Generation: 1, Next: 1, CountsDone: true}})
 	if !m.countsDone {
 		t.Error("a status with all counts does not let the change check start")
+	}
+}
+
+func TestHumanIsToldOnceWhatTheServerCouldNotRead(t *testing.T) {
+	t.Parallel()
+	m := started(t, 140, 24, "a.go")
+	failed := statusLoaded{status: reviewapi.Status{Generation: 1, CountsError: "x", WhitespaceError: "y"}}
+	m.Update(failed)
+	has(t, m, "the first status with a failed read", "line counts unavailable", "whitespace-only files not grouped")
+	m.flash = ""
+	m.Update(failed)
+	if m.flash != "" {
+		t.Errorf("the next status tells it again: %q", m.flash)
 	}
 }

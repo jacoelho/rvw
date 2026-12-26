@@ -101,7 +101,7 @@ func TestReviewRounds(t *testing.T) {
 	const b = 1 // git orders changed files by path
 
 	p := w.start(procOptions{}, "branch", "main")
-	p.waitURL()
+	p.waitServing()
 	if s := p.roundSession(); s.LastReviewAt != "" || len(s.Earlier) != 0 || !mapsEqual(s.states(), unreviewed) {
 		t.Fatalf("first session = %+v; want no round", s)
 	}
@@ -117,7 +117,7 @@ func TestReviewRounds(t *testing.T) {
 	w.write("a.go", "package x\n\n// a.go one\n// a.go two, edited\n")
 	w.commit("agent edit")
 	p = w.start(procOptions{}, "branch", "main")
-	p.waitURL()
+	p.waitServing()
 	s := p.roundSession()
 	if want := map[string]string{"a.go": "changed", "b.go": "same", "c.go": ""}; !mapsEqual(s.states(), want) {
 		t.Errorf("round 2 states = %v; want %v", s.states(), want)
@@ -136,7 +136,7 @@ func TestReviewRounds(t *testing.T) {
 	p.finishOK()
 
 	p = w.start(procOptions{}, "branch", "main")
-	p.waitURL()
+	p.waitServing()
 	s = p.roundSession()
 	bodies := map[string]string{}
 	for _, e := range s.Earlier {
@@ -198,7 +198,7 @@ func TestRoundNotRecordedWithoutDelivery(t *testing.T) {
 			t.Parallel()
 			w := roundsWorld(t)
 			p := w.start(procOptions{}, "branch", "main")
-			p.waitURL()
+			p.waitServing()
 			p.must(http.MethodPut, "/api/viewed", `{"files":[0],"viewed":true}`, http.StatusNoContent)
 			p.createComment("h1", `{"target":{"target":"review"},"body":"Not delivered."}`)
 			end.end(p)
@@ -224,7 +224,7 @@ func TestUnwritableLedger(t *testing.T) {
 		t.Fatal(err)
 	}
 	p := w.start(procOptions{}, "branch", "main")
-	p.waitURL()
+	p.waitServing()
 	p.must(http.MethodPut, "/api/viewed", `{"files":[0],"viewed":true}`, http.StatusNoContent)
 	p.createComment("h1", `{"target":{"target":"review"},"body":"Looks right."}`)
 	p.finishOK()
@@ -249,7 +249,7 @@ func TestLedgerWriteFailsAfterDelivery(t *testing.T) {
 	}
 	w := roundsWorld(t)
 	p := w.start(procOptions{}, "branch", "main")
-	p.waitURL()
+	p.waitServing()
 	// The session has read the ledger directory; recording cannot create its new ledger file.
 	if err := os.Chmod(w.ledgerDir(), 0o500); err != nil {
 		t.Fatal(err)
@@ -275,7 +275,7 @@ func TestInvalidLedgerMovedAside(t *testing.T) {
 	t.Parallel()
 	w := roundsWorld(t)
 	p := w.start(procOptions{}, "branch", "main")
-	p.waitURL()
+	p.waitServing()
 	p.must(http.MethodPut, "/api/viewed", `{"files":[0,1,2],"viewed":true}`, http.StatusNoContent)
 	p.finishOK()
 	ledgers, err := filepath.Glob(filepath.Join(w.ledgerDir(), "*.json"))
@@ -288,7 +288,7 @@ func TestInvalidLedgerMovedAside(t *testing.T) {
 	}
 
 	p = w.start(procOptions{}, "branch", "main")
-	p.waitURL()
+	p.waitServing()
 	s := p.roundSession()
 	if s.LastReviewAt != "" || len(s.Viewed) != 0 || !mapsEqual(s.states(), unreviewed) {
 		t.Errorf("session after an invalid ledger = %+v; want no round", s)

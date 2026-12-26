@@ -433,8 +433,8 @@ func (m *root) diffPanel(width int) string {
 	if f.Status == reviewapi.FileRenamed {
 		about = " (was " + f.OldPath + ")"
 	}
-	if c, ok := m.facts.Counts[file]; ok {
-		about += "  " + filetree.CountText(c)
+	if counts := m.countText(file); counts != "" {
+		about += "  " + counts
 	}
 	right := "not viewed"
 	if m.facts.Viewed[file] {

@@ -219,7 +219,6 @@ func TestSlotWaitEndsWithAReply(t *testing.T) {
 		{name: "context", method: http.MethodGet, path: "/api/file/context?i=0&from=1&to=1"},
 		{name: "line comment", method: http.MethodPut, path: "/api/comments/l1",
 			body: `{"target":{"target":"line","file":0,"side":"new","line":3},"body":"y"}`, opts: []reqOption{createOnly}},
-		{name: "quotes", method: http.MethodGet, path: "/api/quotes?id=r1"},
 		{name: "result", method: http.MethodGet, path: "/api/result.md"},
 		{name: "search", method: http.MethodGet, path: "/api/search?q=line"},
 	} {

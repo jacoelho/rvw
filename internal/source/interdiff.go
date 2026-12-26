@@ -34,6 +34,31 @@ func (f ChangedFile) SideBlob(side Side) Blob {
 	return b
 }
 
+// FileVersion is a changed file's sides (Definitions: file version); the zero Blob is an absent side.
+type FileVersion struct{ Old, New Blob }
+
+// Version returns f's file version.
+func (f ChangedFile) Version() FileVersion {
+	return FileVersion{Old: f.SideBlob(SideOld), New: f.SideBlob(SideNew)}
+}
+
+// Validate reports whether v is a version of a changed file with these paths, "" for an absent
+// side: each side with a path is valid (Blob.Validate) and the other is absent. It is the check for
+// a version read from outside git.
+func (v FileVersion) Validate(oldPath, newPath string) error {
+	side := func(path string, b Blob) error {
+		switch {
+		case path != "":
+			return b.Validate()
+		case b != (Blob{}):
+			return errors.New("an absent side has a blob")
+		default:
+			return nil
+		}
+	}
+	return errors.Join(side(oldPath, v.Old), side(newPath, v.New))
+}
+
 // Submodule reports whether b is a gitlink, whose ID names a commit.
 func (b Blob) Submodule() bool { return b.Mode == modeSubmodule }
 

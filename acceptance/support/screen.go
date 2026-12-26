@@ -5,6 +5,7 @@ package support
 import (
 	"image"
 	"image/color"
+	"slices"
 	"strings"
 
 	"charm.land/cvt"
@@ -88,6 +89,13 @@ func (s Screen) String() string { return strings.TrimRight(strings.Join(s.Rows()
 func (s Screen) Contains(text string) bool {
 	_, found := s.Find(text)
 	return found
+}
+
+// ShowsAll returns a condition for Terminal.WaitFor: the screen contains every text.
+func ShowsAll(texts ...string) func(Screen) bool {
+	return func(s Screen) bool {
+		return !slices.ContainsFunc(texts, func(text string) bool { return !s.Contains(text) })
+	}
 }
 
 // Find returns the column and row of the first cell of text, searching from the top left.

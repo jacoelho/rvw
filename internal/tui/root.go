@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"slices"
+	"strings"
 	"time"
 
 	tea "charm.land/bubbletea/v2"
@@ -70,6 +71,7 @@ type root struct { //nolint:govet // fieldalignment: grouped by what the fields 
 	writes      writer
 	countsNext  int
 	countsDone  bool
+	unread      []string // the facts that the server could not read, as told to the human
 	loaded      bool
 	reloading   bool // a review request is running
 
@@ -94,7 +96,7 @@ type root struct { //nolint:govet // fieldalignment: grouped by what the fields 
 	symbols   symbolsAt
 
 	outdated       bool                // the change moved on after this snapshot
-	round          string              // what happened since the last review, empty without one
+	round          string              // what happened since the previous views, empty when nothing did
 	scope          reviewapi.FileScope // what the human wants to see of files that changed since then
 	sinceOffered   bool
 	whitespace     []int // the files with only whitespace changes
@@ -133,8 +135,6 @@ type root struct { //nolint:govet // fieldalignment: grouped by what the fields 
 	lastWords   lastWords           // what dialogEnded shows
 	// copyText puts a text on the clipboard.
 	copyText func(ctx context.Context, text string) error
-	// browse shows the review in the browser.
-	browse func(ctx context.Context) error
 }
 
 func newRoot(reads context.Context, client *reviewclient.Client) *root {
@@ -217,11 +217,6 @@ func (m *root) update(msg tea.Msg) tea.Cmd {
 		return m.refreshed(msg)
 	case earlierCopied:
 		return m.earlierCopied(msg)
-	case browsed:
-		m.flash = "Opened the review in the browser."
-		if msg.err != nil {
-			m.flash = "The browser did not open: " + msg.err.Error()
-		}
 	case statusDue:
 		return m.loadStatus()
 	case statusLoaded:
@@ -310,9 +305,9 @@ func (m *root) showReview(msg reviewLoaded) tea.Cmd {
 	m.loaded = true
 	m.session = msg.session
 	m.generation = m.client.At(msg.session.Generation)
-	m.countsNext, m.countsDone, m.wanted, m.draft = 0, false, none, 0
+	m.countsNext, m.countsDone, m.unread, m.wanted, m.draft = 0, false, nil, none, 0
 	m.showNoFile(loadingText)
-	m.outdated, m.movedClosed, m.scope = false, false, reviewapi.ScopeSince
+	m.outdated, m.movedClosed, m.roundClosed, m.scope = false, false, false, reviewapi.ScopeSince
 	m.whitespace, m.whitespaceDone = nil, false
 	for _, r := range []*read{&m.fileRead, &m.contextRead, &m.rowsRead, &m.searchRead, &m.pageRead, &m.quoteRead, &m.packagesRead} {
 		r.stop()
@@ -327,7 +322,6 @@ func (m *root) showReview(msg reviewLoaded) tea.Cmd {
 	m.setViewed(msg.session.Viewed)
 	m.setComments(msg.session.Comments)
 	m.setSummary(msg.session.Summary)
-	m.setRounds()
 	m.all = msg.arrangement.Rows
 	m.tree.SetRows(m.all)
 	m.anchorEditor()
@@ -430,6 +424,7 @@ func (m *root) applyStatus(msg statusLoaded) tea.Cmd {
 		m.facts.Counts[c.I] = c
 	}
 	m.countsNext, m.countsDone = s.Next, s.CountsDone
+	m.reportUnread(&s)
 	m.outdated = m.outdated || s.Changed
 	if s.WhitespaceDone && !m.whitespaceDone {
 		m.whitespace, m.whitespaceDone = s.Whitespace, true
@@ -456,6 +451,23 @@ func (m *root) applyStatus(msg statusLoaded) tea.Cmd {
 		next = append(next, m.readDraft())
 	}
 	return tea.Batch(next...)
+}
+
+// reportUnread says once which facts the server could not read, because the screen shows only that they are missing.
+func (m *root) reportUnread(s *reviewapi.Status) {
+	told := len(m.unread)
+	for _, f := range []struct{ err, text string }{
+		{s.CountsError, "line counts unavailable"},
+		{s.GeneratedError, "generated files not grouped"},
+		{s.WhitespaceError, "whitespace-only files not grouped"},
+	} {
+		if f.err != "" && !slices.Contains(m.unread, f.text) {
+			m.unread = append(m.unread, f.text)
+		}
+	}
+	if len(m.unread) > told {
+		m.flash = "Could not read the whole change: " + strings.Join(m.unread, ", ") + "."
+	}
 }
 
 func (m *root) statusAfter(wait time.Duration) tea.Cmd {
@@ -667,8 +679,6 @@ func (m *root) actOnReview(a action) tea.Cmd {
 	case actOrder:
 		m.order = map[reviewapi.Order]reviewapi.Order{reviewapi.OrderAgent: reviewapi.OrderTree, reviewapi.OrderTree: reviewapi.OrderAgent}[m.order]
 		return m.loadRows()
-	case actBrowser:
-		return m.openBrowser()
 	case actOpenFile:
 		return m.openChosenFile()
 	case actScope:

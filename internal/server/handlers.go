@@ -123,9 +123,8 @@ func (s *Server) getSession(w http.ResponseWriter, r *http.Request, g *generatio
 	out := reviewapi.Session{
 		Source: snap.Source().String(), RenameDetection: renames,
 		Files:            make([]reviewapi.File, snap.FileCount()),
-		Quotes:           reviewapi.QuoteLimits{MaxLines: review.MaxQuoteLines, MaxIDs: maxQuoteIDs},
 		Search:           reviewapi.SearchLimits{MinChars: source.MinSearchTextRunes, MaxBytes: source.MaxSearchTextBytes},
-		StatusIntervalMs: s.statusInterval.Milliseconds(),
+		StatusIntervalMs: statusInterval.Milliseconds(),
 		Generation:       g.id, Moved: toMovedJSON(g.moved),
 	}
 	for i := range out.Files {
@@ -207,7 +206,11 @@ func (s *Server) getFile(w http.ResponseWriter, r *http.Request, g *generation) 
 	if !ok {
 		return
 	}
-	asked, ws, ok := fileQuery(w, q.Get("scope"), q.Get("ws"))
+	asked, ok := fileScope(w, q)
+	if !ok {
+		return
+	}
+	ws, ok := flag(w, q, "ws")
 	if !ok {
 		return
 	}
@@ -285,26 +288,16 @@ func (s *Server) getFile(w http.ResponseWriter, r *http.Request, g *generation) 
 	s.writeJSON(w, out)
 }
 
-// fileQuery reads a file request's scope and ws parameters.
-func fileQuery(w http.ResponseWriter, scopeParam, ws string) (scope reviewapi.FileScope, wsOnly, ok bool) {
-	switch reviewapi.FileScope(scopeParam) {
+func fileScope(w http.ResponseWriter, q url.Values) (scope reviewapi.FileScope, ok bool) {
+	switch scope = reviewapi.FileScope(q.Get("scope")); scope {
 	case "", reviewapi.ScopeAll:
-		scope = reviewapi.ScopeAll
+		return reviewapi.ScopeAll, true
 	case reviewapi.ScopeSince:
-		scope = reviewapi.ScopeSince
+		return scope, true
 	default:
 		http.Error(w, `scope must be "all" or "since"`, http.StatusBadRequest)
-		return "", false, false
+		return "", false
 	}
-	switch ws {
-	case "", "0":
-	case "1":
-		wsOnly = true
-	default:
-		http.Error(w, `ws must be "0" or "1"`, http.StatusBadRequest)
-		return "", false, false
-	}
-	return scope, wsOnly, true
 }
 
 // fileDiff returns file i's diff to show: the interdiff when asked for reviewapi.ScopeSince and the file has
@@ -400,7 +393,7 @@ func (s *Server) getContext(w http.ResponseWriter, r *http.Request, g *generatio
 	if !ok {
 		return
 	}
-	asked, _, ok := fileQuery(w, q.Get("scope"), "")
+	asked, ok := fileScope(w, q)
 	if !ok {
 		return
 	}
@@ -421,7 +414,7 @@ func (s *Server) getContext(w http.ResponseWriter, r *http.Request, g *generatio
 		return
 	}
 	if asked == reviewapi.ScopeSince && scope != reviewapi.ScopeSince {
-		// The interdiff the page expanded is gone, as when its blob was pruned since.
+		// The interdiff the client expanded is gone, as when its blob was pruned since.
 		http.Error(w, "the file has no interdiff", http.StatusConflict)
 		return
 	}
@@ -560,7 +553,7 @@ func toPlacement(j reviewapi.Placement) (review.Placement, error) {
 	}
 }
 
-// deleteComment deletes the comment at the If-Match version, so a page that has not seen a newer
+// deleteComment deletes the comment at the If-Match version, so a client that has not seen a newer
 // edit cannot discard it (412). An absent comment is already deleted (204).
 func (s *Server) deleteComment(w http.ResponseWriter, r *http.Request) {
 	match := r.Header.Get("If-Match")
@@ -580,7 +573,7 @@ func (s *Server) deleteComment(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNoContent)
 }
 
-// deleteComments deletes the listed comments at the versions the page showed, all or none
+// deleteComments deletes the listed comments at the versions the client showed, all or none
 // (REQ-CMT-013).
 func (s *Server) deleteComments(w http.ResponseWriter, r *http.Request) {
 	var req reviewapi.DeleteComments
@@ -618,36 +611,8 @@ func (s *Server) putSummary(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNoContent)
 }
 
-// maxQuoteIDs bounds one quotes request. The Finish dialog and the Interface changes view ask for
-// the rows they have mounted, at most their visible rows plus overscan.
+// maxQuoteIDs bounds one quotes request.
 const maxQuoteIDs = 128
-
-// getQuotes returns the code the result quotes for each requested line or range comment, so the
-// Finish dialog shows what the agent will receive. Comments that do not exist or quote nothing are
-// left out.
-func (s *Server) getQuotes(w http.ResponseWriter, r *http.Request) {
-	ids := r.URL.Query()["id"]
-	if len(ids) == 0 || len(ids) > maxQuoteIDs {
-		http.Error(w, fmt.Sprintf("give 1 to %d id parameters", maxQuoteIDs), http.StatusBadRequest)
-		return
-	}
-	// Quoting reads blobs, so it shares the file-view bound.
-	if err := s.acquire(r.Context()); err != nil {
-		s.fail(w, r, err)
-		return
-	}
-	defer s.release()
-	quotes, err := s.cfg.Session.Quotes(r.Context(), ids)
-	if err != nil {
-		s.fail(w, r, err)
-		return
-	}
-	out := make(map[string]reviewapi.Quote, len(quotes))
-	for id, q := range quotes {
-		out[id] = *toQuoteJSON(&q)
-	}
-	s.writeJSON(w, out)
-}
 
 // getInterfaceQuotes returns, for each i parameter, the quoted lines of interface change i's
 // ranges, in request order (REQ-NAV-017).
@@ -724,7 +689,7 @@ func (s *Server) getResult(w http.ResponseWriter, r *http.Request) {
 // postFinish delivers the result and only then replies. A finish that reaches delivery ends the
 // session whether or not delivery succeeded; Run stops serving after this response.
 func (s *Server) postFinish(w http.ResponseWriter, r *http.Request) {
-	// Delivery must not depend on the browser staying connected.
+	// Delivery must not depend on the client staying connected.
 	d, err := s.cfg.Session.Finish(context.WithoutCancel(r.Context()), s.cfg.Deliver)
 	if deliveryErr, ok := errors.AsType[*review.DeliveryError](err); ok {
 		s.log.Error("review result not delivered", "err", deliveryErr)
@@ -758,18 +723,11 @@ func (s *Server) postCancel(w http.ResponseWriter, r *http.Request) {
 	s.end(Cancelled)
 }
 
-// postPageClosed records a page's close notice. It always replies 204, also after the session has
-// ended: the page is going away and reads no reply.
-func (s *Server) postPageClosed(w http.ResponseWriter, r *http.Request) {
-	s.presence.close(requestPage(r))
-	w.WriteHeader(http.StatusNoContent)
-}
-
 // getPresence replies with headers alone and holds the connection until the client goes or the session
-// ends, which ends the reply cleanly. A client that cannot promise a close notice, because it may be
-// killed, is noticed by its connection instead.
+// ends, which ends the reply cleanly. A client may be killed, so only the lost connection tells
+// that it has gone.
 func (s *Server) getPresence(w http.ResponseWriter, r *http.Request) {
-	defer s.presence.hold(requestPage(r))()
+	defer s.presence.hold()()
 	w.WriteHeader(http.StatusOK)
 	if err := http.NewResponseController(w).Flush(); err != nil {
 		return // the client has gone
@@ -778,7 +736,7 @@ func (s *Server) getPresence(w http.ResponseWriter, r *http.Request) {
 }
 
 // getStatus reports the current generation's line counts found since index `since` and whether
-// the change under review has changed. With check=1, from a visible page, it may run the change
+// the change under review has changed. With check=1 it may run the change
 // check first (REQ-SES-014). It is not bound to a generation: the reply names the current one,
 // and its facts are that generation's.
 func (s *Server) getStatus(w http.ResponseWriter, r *http.Request) {

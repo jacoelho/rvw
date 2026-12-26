@@ -143,7 +143,7 @@ func build(t *testing.T, source, versionControl string) string {
 // files the test itself looked at are unchanged, and it does not see what go build reads.
 func dependOnSources(t *testing.T, root string) {
 	t.Helper()
-	for _, name := range []string{"go.mod", "go.sum", "cmd", "internal", "web"} {
+	for _, name := range []string{"go.mod", "go.sum", "cmd", "internal"} {
 		err := filepath.WalkDir(filepath.Join(root, name), func(path string, entry fs.DirEntry, err error) error {
 			if err != nil {
 				return err

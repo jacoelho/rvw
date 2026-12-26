@@ -17,13 +17,15 @@ import (
 // generation is one snapshot the review is served from and what the server derived from it. A
 // refresh that gives another draft key or another file list replaces it with the next id; one with
 // the same draft key and the same file list (source.Snapshot.SameFiles) keeps the id and the facts,
-// so pages showing it keep working.
+// so clients showing it keep working.
 type generation struct {
 	// checked is when the last change check ended; logged is set once a failed check was logged.
 	// Both are guarded by Server.probeMu.
 	checked time.Time
 	snap    *source.Snapshot
-	prior   *round.Prior // snap's round facts, from Config.Ledger
+	// prior is snap's round facts, from Config.Ledger and the draft's outdated viewed marks when the
+	// generation id was first made.
+	prior *round.Prior
 	// commented reports, by file index, which files had a comment or an earlier comment when the
 	// generation was made.
 	commented []bool
@@ -48,7 +50,7 @@ func (s *Server) bound(h func(http.ResponseWriter, *http.Request, *generation)) 
 	}
 }
 
-// loading serves h, the session document, for the current generation: a page loads whichever is
+// loading serves h, the session document, for the current generation: a client loads whichever is
 // current, so it names none.
 func (s *Server) loading(h func(http.ResponseWriter, *http.Request, *generation)) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
@@ -68,7 +70,7 @@ func draftOnly(h http.HandlerFunc) func(http.ResponseWriter, *http.Request, *gen
 func (s *Server) sameGeneration(w http.ResponseWriter, r *http.Request, g *generation) bool {
 	v := r.Header.Get(reviewapi.GenerationHeader)
 	if v == "" {
-		http.Error(w, "send "+reviewapi.GenerationHeader+", the generation the page shows", http.StatusBadRequest)
+		http.Error(w, "send "+reviewapi.GenerationHeader+", the generation the client shows", http.StatusBadRequest)
 		return false
 	}
 	if id, err := strconv.ParseUint(v, 10, 64); err == nil && id == g.id {
@@ -78,7 +80,6 @@ func (s *Server) sameGeneration(w http.ResponseWriter, r *http.Request, g *gener
 	return false
 }
 
-// stale replies 409 to a request from a page showing another generation than current.
 func stale(w http.ResponseWriter, current uint64) {
 	w.Header().Set(reviewapi.GenerationHeader, strconv.FormatUint(current, 10))
 	http.Error(w, "the review moved to a new snapshot; reload", http.StatusConflict)
@@ -95,7 +96,7 @@ func toMovedJSON(moved []review.Moved) []reviewapi.Moved {
 // postRefresh takes a new snapshot of the same source and carries the draft over (REQ-SES-013).
 // It holds refreshMu exclusively, so it waits for the bound requests in progress and holds new
 // ones until the new generation is current. Its own request names the generation it refreshes, so
-// two pages' clicks refresh once.
+// two clients refresh once.
 func (s *Server) postRefresh(w http.ResponseWriter, r *http.Request) {
 	if s.cfg.Refresh == nil {
 		http.Error(w, "this review cannot be refreshed", http.StatusNotImplemented)
@@ -117,9 +118,9 @@ func (s *Server) postRefresh(w http.ResponseWriter, r *http.Request) {
 	var next *generation
 	if res.Unchanged {
 		// The same draft key and the same files (SameFiles): the same indexes and facts. The check starts again on the new snapshot.
-		next = s.newGeneration(old.id, snap, old.reads, old.moved)
+		next = s.newGeneration(old.id, snap, old.prior.On(snap), old.reads, old.moved)
 	} else {
-		next = s.newGeneration(old.id+1, snap, s.newReads(snap), res.Moved)
+		next = s.newGeneration(old.id+1, snap, s.newPrior(snap), s.newReads(snap), res.Moved)
 		s.startReads(next) //nolint:contextcheck // The reads outlive the request, under Run's context.
 	}
 	s.gen.Store(next)

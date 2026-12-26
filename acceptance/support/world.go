@@ -29,7 +29,7 @@ type World struct {
 	Env []string
 }
 
-// NewWorld returns a world whose open command does nothing.
+// NewWorld returns a world with an empty repository.
 func NewWorld(t *testing.T) *World {
 	t.Helper()
 	root, err := filepath.EvalSymlinks(t.TempDir())
@@ -44,9 +44,6 @@ func NewWorld(t *testing.T) *World {
 		if err := os.Mkdir(dir, 0o700); err != nil {
 			t.Fatal(err)
 		}
-	}
-	if err := os.Symlink("/usr/bin/true", filepath.Join(w.programs, "open")); err != nil {
-		t.Fatal(err)
 	}
 	w.Git("init", "-q", "-b", "main")
 	return w

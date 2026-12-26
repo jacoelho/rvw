@@ -57,15 +57,15 @@ func DraftKey(snap *source.Snapshot) string {
 	return hex.EncodeToString(sum[:])
 }
 
-// LockedError reports a draft held by another session. URL is empty while that session is still
-// starting.
-type LockedError struct{ URL string }
+// LockedError reports a draft held by another session. Worktree is the one it reviews, empty while
+// that session is still starting.
+type LockedError struct{ Worktree string }
 
 func (e *LockedError) Error() string {
-	if e.URL == "" {
+	if e.Worktree == "" {
 		return "another rvw session for this snapshot is starting"
 	}
-	return "another rvw session is reviewing this snapshot: " + e.URL
+	return "another rvw session is reviewing this snapshot: run rvw attach in " + e.Worktree
 }
 
 // Store is one draft file and the lock that makes its session the only writer.
@@ -123,22 +123,22 @@ func lockFile(path string) (*os.File, error) {
 			return nil, fmt.Errorf("open draft lock: %w", err)
 		}
 		if err := flockWithin(f, unownedHoldWait); err != nil {
-			var url string
+			var worktree string
 			if errors.Is(err, syscall.EWOULDBLOCK) {
-				url = lockedURL(f)
+				worktree = lockedWorktree(f)
 			}
 			if closeErr := f.Close(); closeErr != nil {
 				return nil, errors.Join(err, fmt.Errorf("close draft lock: %w", closeErr))
 			}
 			if errors.Is(err, syscall.EWOULDBLOCK) {
-				return nil, &LockedError{URL: url}
+				return nil, &LockedError{Worktree: worktree}
 			}
 			return nil, fmt.Errorf("lock draft: %w", err)
 		}
 		held, err1 := f.Stat()
 		current, err2 := os.Stat(path)
 		if err1 == nil && err2 == nil && os.SameFile(held, current) {
-			// A killed session leaves its URL behind; clear it so others report "starting".
+			// A killed session leaves its record behind; clear it so others report "starting".
 			if err := f.Truncate(0); err != nil {
 				return nil, errors.Join(fmt.Errorf("clear draft lock: %w", err), f.Close())
 			}
@@ -152,23 +152,23 @@ func lockFile(path string) (*os.File, error) {
 }
 
 // flockWithin takes f's exclusive flock, retrying for up to wait while the holder has recorded no
-// URL. It returns syscall.EWOULDBLOCK, unwrapped, when the lock stays held.
+// worktree. It returns syscall.EWOULDBLOCK, unwrapped, when the lock stays held.
 func flockWithin(f *os.File, wait time.Duration) error {
 	deadline := time.Now().Add(wait)
 	for {
 		err := syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB)
-		if !errors.Is(err, syscall.EWOULDBLOCK) || lockedURL(f) != "" || time.Now().After(deadline) {
+		if !errors.Is(err, syscall.EWOULDBLOCK) || lockedWorktree(f) != "" || time.Now().After(deadline) {
 			return err
 		}
 		time.Sleep(unownedHoldPoll)
 	}
 }
 
-// lockedURL reads the URL another session recorded in its lock file. An unreadable record reads as
-// empty, which reports that session as still starting.
-func lockedURL(f *os.File) string {
+// lockedWorktree reads the worktree another session recorded in its lock file. An unreadable record
+// reads as empty, which reports that session as still starting.
+func lockedWorktree(f *os.File) string {
 	r, _ := recorded(f)
-	return r.URL
+	return r.Worktree
 }
 
 // SetRunning records the session in the lock file, for RunningReviews and for a second rvw on the

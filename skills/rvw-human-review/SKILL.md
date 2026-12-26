@@ -1,17 +1,21 @@
 ---
 name: rvw-human-review
-description: Ask the human to review a change with rvw and act on their review. Use when a task says to get human review or sign-off, before finishing work the human wants to check, or when the user asks to "rvw" a change. Also covers seeding rvw with your own review findings as agent comments, with review steps that order a large change, with diagrams of the change, and with the change's interface changes.
+description: Ask the human to review a change with rvw and act on their review. Use when a task says to get human review or sign-off, before finishing work the human wants to check, or when the user asks to "rvw" a change. Also covers seeding rvw with your own review findings and questions as agent comments, with review steps that order a large change, with diagrams of the change, and with the change's interface changes.
 ---
 
 # Human review with rvw
 
-`rvw` shows a change to the human in a terminal pane or their browser and blocks until they finish. It then prints
+`rvw` shows a change to the human in a terminal and blocks until they finish. It then prints
 their review on stdout and exits. You run it, wait, read the result and act on every comment.
 
 ## When to ask
 
 Ask for review when the user or the task asks for human review or sign-off, or before you report
 work as done that the user said they want to check. Do not ask for review of every small step.
+
+When the human wants to review the work and it adds new types, contracts or data formats that much other code will build
+on, offer one earlier review: once those exist, and before you build on them. Changing them later costs the most. Ask
+first; if the human declines, or you work without them, continue and review at the end.
 
 ## Choose the source
 
@@ -31,9 +35,9 @@ are never shown.
 ## Own one local job
 
 Use a local macOS job that the main session can track, wait for and interrupt while the human
-can still send messages. Check permission to use loopback, private temporary storage and the
-default browser. If the host loses jobs or exit status on a timeout, have the human run the
-CLI independently. Keep the worktree stable until the job ends.
+can still send messages. Check permission to use loopback and private temporary storage. If the host loses jobs or exit status on a timeout, have the human run the
+CLI independently. Keep the worktree stable until the job ends,
+also in an earlier review: do not build further while the human reads.
 
 Choose the source above and use exactly the same source arguments for validation and review.
 Keep seeds outside the worktree. Validate any seed first, for example
@@ -62,13 +66,10 @@ exec rvw uncommitted >"$run/result" 2>"$run/diagnostics"
 Retain the job handle. The two files must be new, distinct and mode 0600. Keep both streams
 out of chat. Avoid detached shells, shared names and pipes that could fill.
 
-Give the human the local diagnostics path alone before waiting. Inside Rex or herdr, `rvw` opens the review in a
-pane beside yours; otherwise, or with `--web`, macOS normally opens the page. If opening fails, the review stays live:
-the human can run `rvw attach` in the worktree, in their own terminal. They can also privately use **only this job's original
-`review at` record while the job is live**. Never paste the bearer URL into chat, print diagnostics
-in tool output, store the URL in project configuration or follow a URL in a lock error. Private
-files do not protect against same-user processes or browser history. Only the human operates
-the review. Keep the original job through long waits. A wait timeout, a notification, a file
+Inside Rex or herdr, `rvw` opens the review in a pane beside yours. Otherwise, or when the pane fails, the review waits.
+Before you wait, tell the human that the review is ready and that `rvw attach`, run in the worktree in their own terminal,
+opens it. Give them the local diagnostics path alone, and do not print diagnostics in tool output. Private files do not
+protect against same-user processes. Only the human operates the review. Keep the original job through long waits. A wait timeout, a notification, a file
 or a visible Finish acknowledgement cannot establish delivery.
 
 ## Read the outcome
@@ -79,7 +80,7 @@ Wait for the original exit status. If an interrupt races Finish, use the actual 
 | --- | --- |
 | 0 | Read the entire result exactly once, in chunks if needed, and act on it below. |
 | 3 | Confirmed Cancel discarded the draft. Stop for the human. |
-| 4 | Review closed in every terminal and page. Saved draft kept. Ask before resuming. |
+| 4 | Review closed in every terminal. Saved draft kept. Ask before resuming. |
 | 130 or 143 | Interrupted before decision. Saved draft kept. Ask before resuming. |
 | 1 | Reject even partial stdout. A delivery failure keeps the draft. A lock conflict belongs to a different job. |
 | 2 | Correct the invocation before review. |
@@ -103,12 +104,13 @@ files you have changed since.
 
 - Address every comment. Do not skip any.
 - A `human` comment is the human's instruction.
-- An `agent` comment is one of your own seeded findings that the human kept; treat it as accepted.
+- An `agent` comment is one of your own seeded findings that the human kept; treat it as accepted. A question is the
+  exception: see [Ask about your decisions](#ask-about-your-decisions).
 - Where a `human` comment conflicts with an `agent` comment, follow the `human` one.
 - Read the summary as instructions too.
 - With no summary and no comments, the human asked for no changes.
 - After making changes, report what you did per comment. Request another review only if the human
-  asked for one or the changes are substantial.
+  asked for one or the changes are substantial. An earlier review does not replace the review of the finished work.
 
 ## Seed your own findings
 
@@ -145,6 +147,30 @@ Rules:
 - When a saved draft for the same change exists, the seed's comments are ignored and stderr says
   so; its steps, diagrams and interface changes still apply.
 
+## Ask about your decisions
+
+Where the task left something open and you decided it, ask the human at the code that holds the decision. Seed the question as
+a `line` or `range` comment:
+
+```json
+{"target": "line", "path": "internal/retry/retry.go", "side": "new", "line": 18,
+ "body": "Question: should a failed payment be retried? I retry it up to 3 times. The alternative is to fail at once and let the caller decide."}
+```
+
+- Begin the body with `Question:`. State the choice you made and the alternative you did not take.
+- Ask at most five, those whose other answer would change the most code. Do not ask what the task, the code or a test
+  already answers. With no open decision, ask nothing.
+- Tell the human that they answer by editing the comment, which makes them its author. The edited text may still hold your
+  question; act on the answer in it.
+- A question that is still an `agent` comment, or is missing from the result, is **unanswered**. Keep the choice you stated,
+  list the question as unanswered in your report, and never say that the human approved it.
+- A restored draft ignores the seed's comments, so new questions do not show there. Ask those in your report.
+
+When the change touches a public contract, persisted data, security or concurrency, or is too large to read in one sitting, let another
+agent write the questions, if you can start one. Give it the task and the diff, not your reasoning, and ask for the decisions the diff
+makes that the task does not settle. The author of a decision often does not see that it was one. Check each question
+against the code before you seed it.
+
 ## Order the review in steps
 
 For a large change, add `steps` to the seed so the file list opens in the order you would read the
@@ -159,6 +185,9 @@ change, with a title and an optional one-line note per step. A seed may hold ste
 
 - Derive steps from the change's dependencies: definitions before their callers, then tests and
   wiring. Name each step for the reader's question it answers, not for the commit it came from.
+- When many files got the same edit, such as a rename, put them in one step of their own after the definition, even when that
+  places them before other callers. Compare the added and removed lines of those files with a command first, and leave out
+  each file that differs. In the note, state the edit and how you compared it. Do not tell the human to skip those files.
 - `files` are changed files' display paths: a renamed file by its new path, a deleted one by its
   old path. Name each file at most once; files you leave out show under "Other changes".
 - Titles and notes are plain text, at most 500 bytes, without control characters; at most 500
@@ -170,9 +199,8 @@ change, with a title and an optional one-line note per step. A seed may hold ste
 
 ## Draw the change
 
-For a change whose shape is not obvious from its files, add `diagrams` to the seed. The page opens
-on the first diagram; rvw lays each one out left to right, and clicking a node opens the files it
-names. A seed may hold diagrams alone.
+For a change whose shape is not obvious from its files, add `diagrams` to the seed. The review opens
+on the first diagram; rvw lays each one out, and choosing a node opens the files it names. A seed may hold diagrams alone.
 
 ```json
 {"diagrams": [
@@ -193,7 +221,8 @@ names. A seed may hold diagrams alone.
   diagram to a dozen nodes or so; split a larger picture into several diagrams.
 - `id`: 1 to 64 ASCII letters, digits, `-` or `_`, unique in its diagram. Edges name nodes by id;
   no edge from a node to itself, and at most one edge per `from` and `to`.
-- Labels are plain text, at most 100 bytes; notes at most 500 bytes, shown on hover. Markup and
+- Labels are plain text, at most 100 bytes; notes at most 500 bytes, shown for the selected
+  node. Markup and
   Mermaid syntax are shown as text, not interpreted.
 - A node's `files` follow the step path rules; a file may be in several nodes, and a node may have
   none.

@@ -1,4 +1,4 @@
-// Package server serves the review UI and its JSON API on the loopback listener and turns the
+// Package server serves a review's JSON API on the loopback listener and turns the
 // human's finish or cancel into a session outcome.
 package server
 
@@ -7,7 +7,6 @@ import (
 	"crypto/subtle"
 	"errors"
 	"fmt"
-	"io/fs"
 	"log/slog"
 	"net"
 	"net/http"
@@ -18,7 +17,6 @@ import (
 
 	"github.com/jacoelho/rvw/internal/iface"
 	"github.com/jacoelho/rvw/internal/review"
-	"github.com/jacoelho/rvw/internal/reviewapi"
 	"github.com/jacoelho/rvw/internal/round"
 	"github.com/jacoelho/rvw/internal/source"
 )
@@ -38,9 +36,9 @@ const (
 	Interrupted
 	// Failed: the server stopped serving on its own; the draft is kept.
 	Failed
-	// PageClosed: the page sent a close notice and no page made a request within the close grace;
-	// saved draft changes are kept.
-	PageClosed
+	// Closed: the last client closed its presence connection and none opened another within the
+	// close grace; saved draft changes are kept.
+	Closed
 )
 
 // Timeouts and limits.
@@ -50,14 +48,11 @@ const (
 	shutdownTimeout = 5 * time.Second
 	// defaultFinishWait is Config.FinishWait's default.
 	defaultFinishWait = 30 * time.Second
-	// defaultCloseGrace is Config.CloseGrace's default (REQ-SES-012).
+	// defaultCloseGrace is Config.CloseGrace's default (REQ-SES-023).
 	defaultCloseGrace = 10 * time.Second
-	// minCloseGrace keeps the status interval, half the grace in whole milliseconds, at least
-	// 1 ms; the UI rejects a session document with a smaller status_interval_ms.
-	minCloseGrace = 2 * time.Millisecond
-	// maxStatusInterval caps the UI's status poll; with defaultCheckInterval it keeps the change
-	// notice within REQ-SES-010's 20 s.
-	maxStatusInterval = 4 * time.Second
+	// statusInterval is how often a client polls the status. It shows another client's comment within
+	// REQ-NAV-022's 5 s and, with defaultCheckInterval, a change within REQ-SES-010's 20 s.
+	statusInterval = 4 * time.Second
 	// defaultCheckInterval is Config.CheckInterval's default (REQ-SES-014).
 	defaultCheckInterval = 10 * time.Second
 	readHeaderTimout     = 10 * time.Second
@@ -70,7 +65,6 @@ const (
 // result to the agent; it is called at most once, after the session has ended and before the finish
 // request is answered.
 type Config struct {
-	Assets    fs.FS
 	Extractor iface.Extractor
 	Session   *review.Session
 	Deliver   func(review.Result) error
@@ -85,10 +79,8 @@ type Config struct {
 	// FinishWait bounds how long Run, told to stop, waits for a delivery in progress; zero means
 	// 30 seconds.
 	FinishWait time.Duration
-	// CloseGrace is how long Run waits after a page's close notice for any page's request before
-	// it ends the session as PageClosed; zero means 10 seconds. The status interval the UI is told
-	// to poll at is derived from it. Non-zero values exist for tests and must be at least 2 ms;
-	// New panics on a smaller or negative value.
+	// CloseGrace is how long Run waits, once no client holds a presence connection, for a new one
+	// before it ends the session as Closed; zero means 10 seconds.
 	CloseGrace time.Duration
 	// CheckInterval is the least time between two change checks (REQ-SES-014); zero means 10
 	// seconds.
@@ -111,27 +103,21 @@ type Server struct {
 	// probeMu runs one change check at a time; it also guards every generation's check fields.
 	probeMu       sync.Mutex
 	checkInterval time.Duration
-	// statusInterval is how often the UI polls the status. Half the close grace, so a sibling
-	// page's poll falls within the grace, and at most maxStatusInterval.
-	statusInterval time.Duration
-	endOnce        sync.Once
-	// pageClosed is set before Run ends the session because the page closed, so Abandon reports
-	// PageClosed rather than Interrupted for the session's interrupted fate.
-	pageClosed atomic.Bool
+	endOnce       sync.Once
+	// closed is set before Run ends the session because every client closed, so Abandon reports
+	// Closed rather than Interrupted for the session's interrupted fate.
+	closed atomic.Bool
 	// arranged is the status reply's arrangement counter. Raise it only after the change is
 	// visible to readers: a client that loads the old rows at the new count never asks again.
 	arranged atomic.Uint64
 }
 
-// New returns a server for cfg. It panics if cfg.CloseGrace is non-zero and below 2 ms.
+// New returns a server for cfg.
 func New(cfg Config) *Server {
 	snap := cfg.Session.Snapshot()
 	grace := cfg.CloseGrace
 	if grace == 0 {
 		grace = defaultCloseGrace
-	}
-	if grace < minCloseGrace {
-		panic(fmt.Sprintf("server: CloseGrace %v is below %v", grace, minCloseGrace))
 	}
 	logger := cfg.Log
 	if logger == nil {
@@ -145,13 +131,13 @@ func New(cfg Config) *Server {
 		cfg: cfg, log: logger, facts: &factRuns{},
 		ended: make(chan Outcome, 1),
 		slots: make(chan struct{}, fileSlots), presence: newPresence(grace),
-		statusInterval: min(maxStatusInterval, grace/2), checkInterval: check,
+		checkInterval: check,
 	}
-	s.gen.Store(s.newGeneration(1, snap, s.newReads(snap), nil))
+	s.gen.Store(s.newGeneration(1, snap, s.newPrior(snap), s.newReads(snap), nil))
 	return s
 }
 
-// Run serves on ln until the human finishes or cancels, the page closes, or ctx ends. It returns
+// Run serves on ln until the human finishes or cancels, every client closes, or ctx ends. It returns
 // after the final response has been written and the server has shut down.
 func (s *Server) Run(ctx context.Context, ln net.Listener) (Outcome, error) {
 	defer s.presence.stop()
@@ -209,8 +195,8 @@ func (s *Server) Run(ctx context.Context, ln net.Listener) (Outcome, error) {
 		outcome = settle(Interrupted)
 	case <-s.presence.gone:
 		// Set before settle ends the session, so a concurrent Abandon agrees with this outcome.
-		s.pageClosed.Store(true)
-		outcome = settle(PageClosed)
+		s.closed.Store(true)
+		outcome = settle(Closed)
 	}
 	stopRequests()
 	s.facts.cancel()
@@ -226,8 +212,8 @@ func (s *Server) Run(ctx context.Context, ln net.Listener) (Outcome, error) {
 func (s *Server) Held() <-chan struct{} { return s.presence.first }
 
 // Abandon ends the session now, giving up on any delivery in progress, and returns the session's
-// outcome: Finished, DeliveryFailed, Cancelled, PageClosed when Run ended the session because the
-// page closed, or Interrupted. It is safe to call concurrently with Run and handlers, is
+// outcome: Finished, DeliveryFailed, Cancelled, Closed when Run ended the session because every
+// client closed, or Interrupted. It is safe to call concurrently with Run and handlers, is
 // idempotent and never waits for background reads or HTTP shutdown. Run owns the join.
 func (s *Server) Abandon() Outcome {
 	s.facts.cancel()
@@ -240,8 +226,8 @@ func (s *Server) Abandon() Outcome {
 		return Cancelled
 	case review.FateInterrupted:
 	}
-	if s.pageClosed.Load() {
-		return PageClosed
+	if s.closed.Load() {
+		return Closed
 	}
 	return Interrupted
 }
@@ -274,15 +260,14 @@ func URL(addr, token string) string {
 func (s *Server) handler(addr string) http.Handler {
 	api := http.NewServeMux()
 	// Requests that read a generation's file indexes or facts, or write the draft, are bound to the
-	// generation the page shows; the session document is the current one's. Status, cancel,
-	// presence and the close notice are not: they work while a refresh runs and from a page showing any generation.
+	// generation the client shows; the session document is the current one's. Status, cancel and
+	// presence are not: they work while a refresh runs and from a client showing any generation.
 	api.HandleFunc("GET /api/session", s.loading(s.getSession))
 	api.HandleFunc("GET /api/draft", s.bound(draftOnly(s.getDraft)))
 	api.HandleFunc("GET /api/arrangement", s.bound(s.getArrangement))
 	api.HandleFunc("GET /api/files", s.bound(s.getFiles))
 	api.HandleFunc("GET /api/file", s.bound(s.getFile))
 	api.HandleFunc("GET /api/file/context", s.bound(s.getContext))
-	api.HandleFunc("GET /api/quotes", s.bound(draftOnly(s.getQuotes)))
 	api.HandleFunc("GET /api/interface/quotes", s.bound(draftOnly(s.getInterfaceQuotes)))
 	api.HandleFunc("GET /api/interface/derived", s.bound(s.getDerived))
 	api.HandleFunc("GET /api/interface/derived/quotes", s.bound(s.getDerivedQuotes))
@@ -301,25 +286,14 @@ func (s *Server) handler(addr string) http.Handler {
 	api.HandleFunc("POST /api/cancel", s.postCancel)
 	api.HandleFunc("GET /api/status", s.getStatus)
 	api.HandleFunc("GET /api/presence", s.getPresence)
-	api.HandleFunc("POST /api/page-closed", s.postPageClosed)
 
-	assets := http.FileServerFS(s.cfg.Assets)
 	// Check never calls a deny handler, so none is set. Q-44 explains the order of the checks.
 	cop := http.NewCrossOriginProtection()
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		setSecurityHeaders(w.Header())
-		// DNS rebinding: a page on another name resolved to the loopback address passes the
+		// DNS rebinding: a web page on another name resolved to the loopback address passes the
 		// cross-origin check, whose Origin comparison is against this very Host header.
 		if r.Host != addr {
 			http.Error(w, "unexpected Host", http.StatusMisdirectedRequest)
-			return
-		}
-		if !strings.HasPrefix(r.URL.Path, "/api/") {
-			if r.Method != http.MethodGet && r.Method != http.MethodHead {
-				http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
-				return
-			}
-			assets.ServeHTTP(w, r)
 			return
 		}
 		w.Header().Set("Cache-Control", "no-store")
@@ -331,14 +305,6 @@ func (s *Server) handler(addr string) http.Handler {
 			http.Error(w, "cross-origin request refused", http.StatusForbidden)
 			return
 		}
-		page, err := parsePageID(r.Header.Get(reviewapi.PageHeader))
-		if err != nil {
-			http.Error(w, err.Error(), http.StatusBadRequest)
-			return
-		}
-		// A request that passed the checks shows its page is still there, unless that page sent a
-		// close notice; the notice itself too: its handler then starts the grace.
-		s.presence.seen(page)
 		r.Body = http.MaxBytesReader(w, r.Body, maxRequestBody)
 		api.ServeHTTP(w, r)
 	})
@@ -349,19 +315,7 @@ func (s *Server) authorized(r *http.Request) bool {
 	return ok && s.cfg.Token != "" && subtle.ConstantTimeCompare([]byte(got), []byte(s.cfg.Token)) == 1
 }
 
-// csp allows scripts, styles and connections only from the UI's own origin.
-const csp = "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self'; " +
-	"base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
-
-func setSecurityHeaders(h http.Header) {
-	h.Set("Content-Security-Policy", csp)
-	h.Set("X-Content-Type-Options", "nosniff")
-	h.Set("Referrer-Policy", "no-referrer")
-	h.Set("Cross-Origin-Opener-Policy", "same-origin")
-	h.Set("Cross-Origin-Resource-Policy", "same-origin")
-}
-
-// contentFacts owns the facts read from file contents after the UI is served, not before: which Go
+// contentFacts owns the facts read from file contents after the server starts, not before: which Go
 // files are generated, line counts, and which files are whitespace-only (REQ-DIFF-013). The
 // whitespace-only marks are published whole, once their read ends. The first two reads run at once,
 // but no count is published before the marks: until they land, counts wait in held, so a generated

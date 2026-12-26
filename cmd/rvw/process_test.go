@@ -3,9 +3,11 @@
 package main
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json/v2"
+	"errors"
 	"fmt"
 	"io"
 	"io/fs"
@@ -17,6 +19,8 @@ import (
 	"syscall"
 	"testing"
 	"time"
+
+	"github.com/jacoelho/rvw/internal/reviewclient"
 )
 
 // longLine is 603 bytes, so quoting it cuts 103 bytes.
@@ -102,12 +106,7 @@ func TestFinishPrintsMarkdown(t *testing.T) {
 	defer out.Close()
 
 	p := w.start(procOptions{stdout: out}, "branch", "main", "--seed", seed)
-	p.waitURL()
-	// open runs concurrently and is abandoned when rvw exits, so wait for it before finishing.
-	p.waitFor("the browser to be opened", func() bool {
-		data, err := os.ReadFile(w.openLog)
-		return err == nil && string(data) == p.url+"\n"
-	})
+	p.waitServing()
 	reviewFeature(p, "Looks good.")
 	if got := readFile(t, out.Name()); got != "" {
 		t.Fatalf("stdout before finish: %q", got)
@@ -159,7 +158,7 @@ func TestFinishPrintsJSON(t *testing.T) {
 	}
 	defer out.Close()
 	p := w.start(procOptions{stdout: out}, "branch", "main", "--json", "--seed", seed)
-	p.waitURL()
+	p.waitServing()
 	reviewFeature(p, "Needs work.")
 	p.finish()
 	if code := p.exitCode(); code != 0 {
@@ -192,7 +191,7 @@ func TestFinishToPipe(t *testing.T) {
 	t.Parallel()
 	w := featureWorld(t)
 	p := w.start(procOptions{}, "last", "--json")
-	p.waitURL()
+	p.waitServing()
 	reply := p.finish()
 	if code := p.exitCode(); code != 0 {
 		t.Fatalf("exit %d, want 0; finish reply %+v; stderr:\n%s", code, reply, p.stderr)
@@ -214,7 +213,7 @@ func TestFinishWithAnUndeletableDraft(t *testing.T) {
 	}
 	w := featureWorld(t)
 	p := w.start(procOptions{}, "last")
-	p.waitURL()
+	p.waitServing()
 	p.createComment("h1", `{"target":{"target":"review"},"body":"Delivered anyway."}`)
 	dir := filepath.Join(w.home, "Library", "Application Support", "rvw", "drafts")
 	drafts, err := filepath.Glob(filepath.Join(dir, "*.json"))
@@ -249,7 +248,7 @@ func TestCancel(t *testing.T) {
 	t.Parallel()
 	w := featureWorld(t)
 	p := w.start(procOptions{}, "last")
-	p.waitURL()
+	p.waitServing()
 	p.must(http.MethodPut, "/api/summary", `{"summary":"draft"}`, http.StatusNoContent)
 	p.must(http.MethodPost, "/api/cancel", "", http.StatusNoContent)
 	if code := p.exitCode(); code != 3 {
@@ -263,41 +262,47 @@ func TestCancel(t *testing.T) {
 	}
 }
 
-// TestPageClosed checks the page-closed outcome with the real 10 s grace: rvw waits out the grace,
-// exits 4 with nothing on stdout, names the draft on stderr, and a rerun resumes the draft.
-func TestPageClosed(t *testing.T) {
+func TestLastTerminalClosed(t *testing.T) {
 	t.Parallel()
 	w := featureWorld(t)
 	p := w.start(procOptions{}, "last")
-	p.waitURL()
+	p.waitServing()
 	p.must(http.MethodPut, "/api/summary", `{"summary":"kept after close"}`, http.StatusNoContent)
-	p.must(http.MethodPost, "/api/page-closed", "", http.StatusNoContent)
-	posted := time.Now()
+	client, err := reviewclient.New("http://" + p.addr + "/#token=" + p.token)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, leave := context.WithTimeout(t.Context(), time.Second)
+	defer leave()
+	if err := client.Hold(ctx); !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("the client's connection ended: %v", err)
+	}
+	left := time.Now()
 
 	select {
 	case <-p.done:
 	case <-time.After(15 * time.Second):
-		t.Fatalf("rvw did not exit within 15 s of the close notice; stderr:\n%s", p.stderr)
+		t.Fatalf("rvw did not exit within 15 s of the last client; stderr:\n%s", p.stderr)
 	}
-	if took := time.Since(posted); took < 9*time.Second {
-		t.Errorf("rvw exited %v after the close notice, before the 10 s grace", took)
+	if took := time.Since(left); took < 9*time.Second {
+		t.Errorf("rvw exited %v after the last client left, before the 10 s grace", took)
 	}
-	if code := p.cmd.ProcessState.ExitCode(); code != 4 {
-		t.Fatalf("exit %d, want 4; stderr:\n%s", code, p.stderr)
+	if code := p.cmd.ProcessState.ExitCode(); code != exitClosed {
+		t.Fatalf("exit %d, want %d; stderr:\n%s", code, exitClosed, p.stderr)
 	}
 	if out := p.stdout.String(); out != "" {
-		t.Errorf("stdout after the page closed: %q", out)
+		t.Errorf("stdout after the last client left: %q", out)
 	}
-	dir := filepath.Join(w.home, "Library", "Application Support", "rvw", "drafts")
-	drafts, err := filepath.Glob(filepath.Join(dir, "*.json"))
+	drafts, err := filepath.Glob(filepath.Join(w.home, "Library", "Application Support", "rvw", "drafts", "*.json"))
 	if err != nil || len(drafts) != 1 {
 		t.Fatalf("drafts %v (%v), want exactly one", drafts, err)
 	}
-	if rec, ok := logRecord(p.stderr.String(), pageClosedMsg); !ok || rec["draft"] != drafts[0] {
-		t.Errorf("stderr lacks %q naming draft %s:\n%s", pageClosedMsg, drafts[0], p.stderr)
+	const closedMsg = "the terminal UI was closed; saved draft changes are kept"
+	if rec, ok := logRecord(p.stderr.String(), closedMsg); !ok || rec["draft"] != drafts[0] {
+		t.Errorf("stderr lacks %q naming draft %s:\n%s", closedMsg, drafts[0], p.stderr)
 	}
 	if resumed, s := w.inspectDraft("last"); !resumed || s.Summary != "kept after close" {
-		t.Errorf("after the page closed the next run resumed=%v with summary %q", resumed, s.Summary)
+		t.Errorf("the next run resumed=%v with summary %q", resumed, s.Summary)
 	}
 }
 
@@ -310,7 +315,7 @@ func TestSignalsKeepDraft(t *testing.T) {
 	args := []string{"branch", "main", "--seed", seed}
 
 	p := w.start(procOptions{}, args...)
-	p.waitURL()
+	p.waitServing()
 	p.must(http.MethodPut, "/api/summary", `{"summary":"before restore"}`, http.StatusNoContent)
 	p.must(http.MethodPut, "/api/viewed", `{"files":[0],"viewed":true}`, http.StatusNoContent)
 	p.signal(syscall.SIGINT)
@@ -322,7 +327,7 @@ func TestSignalsKeepDraft(t *testing.T) {
 	}
 
 	p = w.start(procOptions{}, args...)
-	p.waitURL()
+	p.waitServing()
 	if !strings.Contains(p.stderr.String(), resumedNotice) {
 		t.Errorf("rerun did not resume the draft; stderr:\n%s", p.stderr)
 	}
@@ -352,7 +357,7 @@ func TestInvalidSeedWithDraft(t *testing.T) {
 	t.Parallel()
 	w := featureWorld(t)
 	p := w.start(procOptions{}, "branch", "main")
-	p.waitURL()
+	p.waitServing()
 	p.must(http.MethodPut, "/api/summary", `{"summary":"kept"}`, http.StatusNoContent)
 	p.signal(syscall.SIGINT)
 	if code := p.exitCode(); code != 130 {
@@ -364,7 +369,7 @@ func TestInvalidSeedWithDraft(t *testing.T) {
 	if code := p.cmd.ProcessState.ExitCode(); code != 1 {
 		t.Errorf("exit %d, want 1; stderr:\n%s", code, p.stderr)
 	}
-	if _, ok := logRecord(p.stderr.String(), "review at"); ok {
+	if _, ok := logRecord(p.stderr.String(), "review started"); ok {
 		t.Errorf("an invalid seed still served a review; stderr:\n%s", p.stderr)
 	}
 	if resumed, s := w.inspectDraft("branch", "main"); !resumed || s.Summary != "kept" {
@@ -384,14 +389,14 @@ func TestSeedStepPaths(t *testing.T) {
 	}
 
 	p = w.start(procOptions{}, "branch", "main")
-	p.waitURL()
+	p.waitServing()
 	p.must(http.MethodPut, "/api/summary", `{"summary":"kept"}`, http.StatusNoContent)
 	p.signal(syscall.SIGINT)
 	if code := p.exitCode(); code != 130 {
 		t.Fatalf("exit %d, want 130", code)
 	}
 	p = w.start(procOptions{}, "branch", "main", "--seed", seed)
-	p.waitURL()
+	p.waitServing()
 	rec, ok := logRecord(p.stderr.String(), "review step and diagram node paths that name no changed file were dropped")
 	if !ok || !strings.Contains(rec["paths"], "gone.go") || strings.Contains(rec["paths"], "a.go") {
 		t.Errorf("restored run did not name gone.go alone as dropped (%v); stderr:\n%s", rec, p.stderr)
@@ -418,7 +423,7 @@ func TestCorruptDraftMovedAside(t *testing.T) {
 	t.Parallel()
 	w := featureWorld(t)
 	p := w.start(procOptions{}, "branch", "main")
-	p.waitURL()
+	p.waitServing()
 	p.must(http.MethodPut, "/api/summary", `{"summary":"to be lost"}`, http.StatusNoContent)
 	p.signal(syscall.SIGINT)
 	if code := p.exitCode(); code != 130 {
@@ -437,7 +442,7 @@ func TestCorruptDraftMovedAside(t *testing.T) {
 	}
 
 	p = w.start(procOptions{}, "branch", "main", "--seed", w.seedFile("seed.json", agentRangeSeed))
-	p.waitURL()
+	p.waitServing()
 	stderr := p.stderr.String()
 	rec, ok := logRecord(stderr, "the saved draft could not be restored and was moved aside")
 	if !ok {
@@ -487,7 +492,7 @@ func TestClosedStdout(t *testing.T) {
 	if err := wr.Close(); err != nil {
 		t.Fatal(err)
 	}
-	p.waitURL()
+	p.waitServing()
 	p.must(http.MethodPut, "/api/summary", `{"summary":"kept"}`, http.StatusNoContent)
 	reply := p.finish()
 	if reply.Delivered || reply.Error == "" {
@@ -531,7 +536,7 @@ func TestSignalDuringDelivery(t *testing.T) {
 	if err := wr.Close(); err != nil {
 		t.Fatal(err)
 	}
-	p.waitURL()
+	p.waitServing()
 
 	finished := make(chan int, 1)
 	go func() {
@@ -543,7 +548,6 @@ func TestSignalDuringDelivery(t *testing.T) {
 		req.Header.Set("Authorization", "Bearer "+p.token)
 		req.Header.Set("Origin", "http://"+p.addr)
 		req.Header.Set("Rvw-Generation", "1")
-		req.Header.Set("Rvw-Page", testPage)
 		resp, err := http.DefaultClient.Do(req)
 		if err != nil {
 			finished <- -1
@@ -597,7 +601,7 @@ func TestSecondSignalAfterDelivery(t *testing.T) {
 	w := featureWorld(t)
 	seed := w.seedFile("seed.json", agentRangeSeed)
 	p := w.start(procOptions{}, "branch", "main", "--seed", seed)
-	p.waitURL()
+	p.waitServing()
 	reviewFeature(p, "Looks good.")
 	want := featureMarkdown(w)
 	p.holdShutdown()
@@ -623,7 +627,7 @@ func TestSecondSignalAfterCancel(t *testing.T) {
 	t.Parallel()
 	w := featureWorld(t)
 	p := w.start(procOptions{}, "last")
-	p.waitURL()
+	p.waitServing()
 	p.must(http.MethodPut, "/api/summary", `{"summary":"draft"}`, http.StatusNoContent)
 	p.holdShutdown()
 	p.must(http.MethodPost, "/api/cancel", "", http.StatusNoContent)
@@ -666,7 +670,7 @@ func TestSecondSignalDuringDelivery(t *testing.T) {
 	if err := wr.Close(); err != nil {
 		t.Fatal(err)
 	}
-	p.waitURL()
+	p.waitServing()
 	p.must(http.MethodPut, "/api/summary", `{"summary":"kept"}`, http.StatusNoContent)
 	drafts, err := filepath.Glob(filepath.Join(w.home, "Library", "Application Support", "rvw", "drafts", "*.json"))
 	if err != nil || len(drafts) != 1 {
@@ -680,7 +684,6 @@ func TestSecondSignalDuringDelivery(t *testing.T) {
 		req.Header.Set("Authorization", "Bearer "+p.token)
 		req.Header.Set("Origin", "http://"+p.addr)
 		req.Header.Set("Rvw-Generation", "1")
-		req.Header.Set("Rvw-Page", testPage)
 		if resp, err := http.DefaultClient.Do(req); err == nil {
 			_ = resp.Body.Close()
 		}
@@ -708,7 +711,7 @@ func startIdleHeld(t *testing.T) (*world, *proc) {
 	t.Helper()
 	w := featureWorld(t)
 	p := w.start(procOptions{}, "last")
-	p.waitURL()
+	p.waitServing()
 	p.must(http.MethodPut, "/api/summary", `{"summary":"kept"}`, http.StatusNoContent)
 	p.holdShutdown()
 	return w, p
@@ -737,24 +740,23 @@ func TestSecondSignalMixedWhileIdle(t *testing.T) {
 	p.signalTwice("SIGINT then SIGTERM while idle", syscall.SIGTERM, 130, secondSignalLimit)
 }
 
-// TestSecondInstance checks that a second rvw for the same snapshot exits 1 naming the first
-// session's URL, and that another snapshot is independent.
 func TestSecondInstance(t *testing.T) {
 	t.Parallel()
 	w := featureWorld(t)
 	first := w.start(procOptions{}, "branch", "main")
-	first.waitURL()
+	first.waitServing()
 
 	second := w.run("branch", "main")
 	if code := second.cmd.ProcessState.ExitCode(); code != 1 {
 		t.Errorf("second instance exit %d, want 1", code)
 	}
-	if !strings.Contains(second.stderr.String(), first.url) {
-		t.Errorf("second instance stderr does not name %s:\n%s", first.url, second.stderr)
+	worktree := w.git("rev-parse", "--show-toplevel")
+	if stderr := second.stderr.String(); !stderrSays(stderr, "rvw attach") || !stderrSays(stderr, worktree) {
+		t.Errorf("second instance stderr does not say to run rvw attach in %s:\n%s", worktree, stderr)
 	}
 
 	other := w.start(procOptions{}, "last")
-	other.waitURL()
+	other.waitServing()
 	other.must(http.MethodPost, "/api/cancel", "", http.StatusNoContent)
 	if code := other.exitCode(); code != 3 {
 		t.Errorf("other snapshot exit %d, want 3", code)
@@ -762,29 +764,6 @@ func TestSecondInstance(t *testing.T) {
 	first.must(http.MethodPost, "/api/cancel", "", http.StatusNoContent)
 	if code := first.exitCode(); code != 3 {
 		t.Errorf("first instance exit %d, want 3", code)
-	}
-}
-
-// TestBrowserOpenFails checks that a failing browser open is reported with the URL and the
-// session keeps serving.
-const openFailMsg = "could not open the browser; open the URL yourself"
-
-func TestBrowserOpenFails(t *testing.T) {
-	t.Parallel()
-	w := featureWorld(t)
-	p := w.start(procOptions{extra: []string{"RVW_TEST_OPEN_FAIL=1"}}, "last")
-	p.waitURL()
-	p.waitFor("the open failure", func() bool {
-		_, ok := logRecord(p.stderr.String(), openFailMsg)
-		return ok
-	})
-	if rec, _ := logRecord(p.stderr.String(), openFailMsg); !strings.Contains(rec["err"], openFailMarker) || rec["url"] != p.url {
-		t.Errorf("open failure record %v, want open's output and the URL %s", rec, p.url)
-	}
-	p.session()
-	p.must(http.MethodPost, "/api/cancel", "", http.StatusNoContent)
-	if code := p.exitCode(); code != 3 {
-		t.Errorf("exit %d, want 3", code)
 	}
 }
 
@@ -849,7 +828,7 @@ func TestRepositoryUnchanged(t *testing.T) {
 	}
 	defer out.Close()
 	p := w.start(procOptions{stdout: out}, "branch", "main", "--uncommitted")
-	p.waitURL()
+	p.waitServing()
 	p.must(http.MethodGet, "/api/file?i=0", "", http.StatusOK)
 	p.createComment("c1", `{"target":{"target":"line","file":0,"side":"new","line":31},"body":"Why?"}`)
 	p.must(http.MethodPut, "/api/viewed", `{"files":[0],"viewed":true}`, http.StatusNoContent)
@@ -941,7 +920,7 @@ func TestBranchDefaultsToOriginHead(t *testing.T) {
 	w := originHeadWorld(t)
 
 	p := w.start(procOptions{}, "branch")
-	p.waitURL()
+	p.waitServing()
 	if s := p.session(); !strings.Contains(s.Source, "origin/main") {
 		t.Errorf("session source %q does not name origin/main", s.Source)
 	}
@@ -954,7 +933,7 @@ func TestBranchDefaultsToOriginHead(t *testing.T) {
 	}
 
 	p = w.start(procOptions{}, "branch", "--json")
-	p.waitURL()
+	p.waitServing()
 	p.finish()
 	if code := p.exitCode(); code != 0 {
 		t.Fatalf("rvw branch --json: exit %d, want 0; stderr:\n%s", code, p.stderr)
@@ -965,7 +944,7 @@ func TestBranchDefaultsToOriginHead(t *testing.T) {
 
 	// main and origin/main name the same commit, so all three spellings share one draft.
 	p = w.start(procOptions{}, "branch", "main")
-	p.waitURL()
+	p.waitServing()
 	p.must(http.MethodPut, "/api/summary", `{"summary":"from main"}`, http.StatusNoContent)
 	p.signal(syscall.SIGINT)
 	if code := p.exitCode(); code != 130 {
@@ -978,7 +957,7 @@ func TestBranchDefaultsToOriginHead(t *testing.T) {
 	}
 
 	p = w.start(procOptions{}, "branch", "origin/main")
-	p.waitURL()
+	p.waitServing()
 	p.must(http.MethodPut, "/api/summary", `{"summary":"kept"}`, http.StatusNoContent)
 	p.signal(syscall.SIGINT)
 	if code := p.exitCode(); code != 130 {
@@ -1002,7 +981,7 @@ func TestBranchDefaultsToOriginHeadWithUncommitted(t *testing.T) {
 	seed := w.seedFile("seed.json", `{"comments":[{"target":"line","path":"u.txt","side":"new","line":1,"body":"Check this file."}]}`)
 
 	p := w.start(procOptions{}, "branch", "--uncommitted", "--json", "--seed", seed)
-	p.waitURL()
+	p.waitServing()
 	p.finish()
 	if code := p.exitCode(); code != 0 {
 		t.Fatalf("exit %d, want 0; stderr:\n%s", code, p.stderr)
@@ -1077,19 +1056,15 @@ func TestBranchWithoutOriginHead(t *testing.T) {
 			t.Errorf("stderr does not say %q:\n%s", want, stderr)
 		}
 	}
-	if urlPattern.MatchString(stderr) {
-		t.Errorf("rvw served a review page:\n%s", stderr)
-	}
-	if _, err := os.Stat(w.openLog); !os.IsNotExist(err) {
-		t.Errorf("rvw opened a browser (open log: %v)", err)
+	if _, served := logRecord(stderr, "review started"); served {
+		t.Errorf("rvw served a review:\n%s", stderr)
 	}
 	if out := p.stdout.String(); out != "" {
 		t.Errorf("stdout %q, want empty", out)
 	}
 }
 
-// TestUnresolvableSource checks REQ-SRC-007: each unreviewable source exits 1 with its reason on
-// stderr, before serving or opening the review page.
+// TestUnresolvableSource covers REQ-SRC-007.
 func TestUnresolvableSource(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
@@ -1139,11 +1114,8 @@ func TestUnresolvableSource(t *testing.T) {
 			if !stderrSays(stderr, tc.reason) {
 				t.Errorf("stderr does not say %q:\n%s", tc.reason, stderr)
 			}
-			if urlPattern.MatchString(stderr) {
-				t.Errorf("rvw served a review page:\n%s", stderr)
-			}
-			if _, err := os.Stat(w.openLog); !os.IsNotExist(err) {
-				t.Errorf("rvw opened a browser (open log: %v)", err)
+			if _, served := logRecord(stderr, "review started"); served {
+				t.Errorf("rvw served a review:\n%s", stderr)
 			}
 			if out := p.stdout.String(); out != "" {
 				t.Errorf("stdout %q, want empty", out)
@@ -1164,8 +1136,8 @@ func TestSecondSignalDrainsAnalysis(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(bin, "go"), []byte("#!/bin/sh\necho $$ > \"$PID_LOG\"\nexec /bin/sleep 60\n"), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	p := w.start(procOptions{extra: []string{"PATH=" + fakeBin + ":" + bin + ":" + os.Getenv("PATH"), "PID_LOG=" + marker, "TMPDIR=" + scratch}}, "uncommitted")
-	p.waitURL()
+	p := w.start(procOptions{extra: []string{"PATH=" + bin + ":" + os.Getenv("PATH"), "PID_LOG=" + marker, "TMPDIR=" + scratch}}, "uncommitted")
+	p.waitServing()
 	p.session()
 	var pid int
 	p.waitFor("Go analysis to start", func() bool {

@@ -604,11 +604,6 @@ func TestCommentPreconditions(t *testing.T) {
 	}
 }
 
-// TestDeletePreconditions: DELETE /api/comments names the version the page shows in If-Match, so a
-// page that has not seen another writer's edit cannot discard it (412), and a request without a
-// version, or with a malformed one, is refused (428, 400). Deleting an absent comment answers 204,
-// so a resent delete succeeds. A refused delete leaves the comment in the session, the draft and
-// the result (Q-27).
 func TestDeletePreconditions(t *testing.T) {
 	t.Parallel()
 	f := newFixture(t, smallRepo(t), fixtureOptions{})
@@ -681,9 +676,7 @@ func TestDeletePreconditions(t *testing.T) {
 	stored("body-again")
 }
 
-// TestBulkDelete: POST /api/comments/delete removes the listed comments at the versions the page
-// showed, all or none (REQ-CMT-013). One listed comment saved since its version refuses the whole
-// delete with 412; an unlisted comment is kept; an absent id succeeds; a malformed list is 400.
+// TestBulkDelete covers REQ-CMT-013.
 func TestBulkDelete(t *testing.T) {
 	t.Parallel()
 	f := newFixture(t, smallRepo(t), fixtureOptions{})
@@ -777,74 +770,6 @@ func TestConcurrentEditsOfOneVersion(t *testing.T) {
 	if got := f.session().Comments[0].Body; got != fmt.Sprint("writer ", winner) {
 		t.Errorf("body %q, want the winner's, writer %d", got, winner)
 	}
-}
-
-// TestQuotes: the Finish dialog's quotes are the result's quote of each requested line or range
-// comment, keyed by ID, with the result's note on what is left out; other targets and unknown IDs
-// are left out, and the ID count is bounded by the limit the session states.
-func TestQuotes(t *testing.T) {
-	t.Parallel()
-	r := newTestRepo(t)
-	r.write("a.txt", numberedLines("line", 5))
-	r.commit("base")
-	r.write("a.txt", strings.Replace(numberedLines("line", 5), "line 3\n", "line three\n", 1))
-	// 25 lines, the first 600 bytes long: a quote of all of them leaves out 5 lines and 100 bytes.
-	r.write("b.txt", strings.Repeat("x", 600)+"\n"+numberedLines("b", 24))
-	r.commit("head")
-	f := newFixture(t, r, fixtureOptions{})
-	f.serveHandler()
-	f.mustStatus(f.createComment("c1", targetDTO{Target: "range", Path: "a.txt", Side: "old", Start: 2, End: 4}, "x"), http.StatusOK, "c1")
-	f.mustStatus(f.createComment("c2", targetDTO{Target: "line", Path: "a.txt", Side: "new", Line: 3}, "x"), http.StatusOK, "c2")
-	f.mustStatus(f.createComment("c3", targetDTO{Target: "review"}, "x"), http.StatusOK, "c3")
-	f.mustStatus(f.createComment("c4", targetDTO{Target: "range", Path: "b.txt", Side: "new", Start: 1, End: 25}, "x"), http.StatusOK, "c4")
-
-	resp := f.do(http.MethodGet, "/api/quotes?id=c1&id=c2&id=c3&id=c4&id=gone", "")
-	f.mustStatus(resp, http.StatusOK, "quotes")
-	type quoteDTO struct {
-		Code []string `json:"code"`
-		Note string   `json:"note"`
-	}
-	var got map[string]quoteDTO
-	decode(t, resp.body, &got)
-	wantNote := "… 5 more lines; 100 bytes cut from long lines not shown"
-	if c4 := got["c4"]; len(c4.Code) != 20 || len(c4.Code[0]) != 500 || c4.Note != wantNote {
-		t.Errorf("c4 quote: %d lines, the first %d bytes, note %q; want 20 lines, 500 bytes, note %q",
-			len(c4.Code), len(c4.Code[0]), c4.Note, wantNote)
-	}
-	delete(got, "c4")
-	want := map[string]quoteDTO{
-		"c1": {Code: []string{"line 2", "line 3", "line 4"}},
-		"c2": {Code: []string{"line three"}},
-	}
-	if !reflect.DeepEqual(got, want) {
-		t.Errorf("quotes = %+v, want %+v", got, want)
-	}
-	// The dialog shows what the agent receives: the same note is in the result.
-	md := f.do(http.MethodGet, "/api/result.md", "")
-	f.mustStatus(md, http.StatusOK, "result")
-	if !strings.Contains(string(md.body), "\n"+wantNote+"\n") {
-		t.Errorf("result does not hold the note %q:\n%s", wantNote, md.body)
-	}
-
-	var sess struct {
-		Quotes struct {
-			MaxLines int `json:"max_lines"`
-			MaxIDs   int `json:"max_ids"`
-		} `json:"quotes"`
-	}
-	sr := f.do(http.MethodGet, "/api/session", "")
-	f.mustStatus(sr, http.StatusOK, "session")
-	decode(t, sr.body, &sess)
-	if sess.Quotes.MaxLines != 20 {
-		t.Errorf("session quotes.max_lines = %d; want 20", sess.Quotes.MaxLines)
-	}
-	limit := sess.Quotes.MaxIDs
-	if limit < 1 {
-		t.Fatalf("session quotes.max_ids = %d", limit)
-	}
-	f.mustStatus(f.do(http.MethodGet, "/api/quotes?id=c1"+strings.Repeat("&id=c1", limit-1), ""), http.StatusOK, "max_ids ids")
-	f.mustStatus(f.do(http.MethodGet, "/api/quotes?id=c1"+strings.Repeat("&id=c1", limit), ""), http.StatusBadRequest, "max_ids+1 ids")
-	f.mustStatus(f.do(http.MethodGet, "/api/quotes", ""), http.StatusBadRequest, "no ids")
 }
 
 // TestRenamedFileTargetPaths: a create names a renamed file by index; the reply's path is the

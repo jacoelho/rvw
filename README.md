@@ -1,23 +1,21 @@
 # rvw
 
 `rvw` is the human checkpoint in an agent loop. An agent runs one blocking command. You review the
-change in a terminal or in your browser and finish the review. `rvw` then prints your review on stdout for the
+change in a terminal and finish the review. `rvw` then prints your review on stdout for the
 agent and exits.
 
-macOS only. Requires `git` 2.50 or newer on `PATH`.
-
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/images/files-dark.png">
-  <img alt="The file list in the agent's order beside a file's diff" src="docs/images/files-light.png">
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/changed-since-viewed-dark.png">
+  <img alt="A file that changed after it was marked viewed: the diff shows only the later change, and the title counts it against the whole change" src="docs/images/changed-since-viewed-light.png">
 </picture>
+
+macOS only. Requires `git` 2.50 or newer on `PATH`.
 
 ## Install
 
 ```sh
 go install github.com/jacoelho/rvw/cmd/rvw@latest
 ```
-
-The web UI is embedded in the binary; no Node.js is needed to install.
 
 ## Usage
 
@@ -40,23 +38,19 @@ Options:
 | Option | Effect |
 | --- | --- |
 | `--json` | print the result as JSON instead of Markdown |
-| `--web` | open the review in the browser, also from a terminal |
 | `--seed <file\|->` | add agent comments from a JSON seed document; `-` reads stdin |
 | `-h`, `--help` | show help |
 
-`rvw` listens on a random port of `127.0.0.1` and prints the review URL on stderr. When you type the
-command in a terminal, the review opens there, and the result is printed when it closes; you can redirect it with
-`rvw last > review.md`. When an agent runs it inside Rex or herdr, the review opens in a new pane beside the agent.
-Otherwise, with `--web`, or when the pane does not open within 10 seconds, `rvw` opens the URL in your default browser.
-If the browser doesn't open, copy the URL from stderr into your browser while `rvw` is running. Keep the URL private.
+When you type the command in a terminal, the review opens there, and the result is printed when it closes; you can
+redirect it with `rvw last > review.md`. When an agent runs it inside Rex or herdr, the review opens in a new pane beside the
+agent. Otherwise, or when the pane does not open within 10 seconds, the review waits: run `rvw attach` in the same worktree, in
+your own terminal.
 
-While a review is running, `rvw attach` in its worktree opens it in your terminal; `rvw attach <id>` opens one of
-several. Closing a terminal or a page keeps the review running while another one shows it.
+`rvw attach <id>` opens one of several reviews. Closing a terminal keeps the review running while another one shows it.
 
 ### In the terminal
 
-The terminal UI shows the same review as the page, with the file list beside the diff from 100 columns and one of them
-below that. `tab` moves between them. The bottom row names the most useful keys, and `?` lists every key.
+The file list shows beside the diff from 100 columns, and one of them shows below that. `tab` moves between them. The bottom row names the most useful keys, and `?` lists every key.
 
 | Key | Action |
 | --- | --- |
@@ -69,91 +63,45 @@ below that. `tab` moves between them. The bottom row names the most useful keys,
 | `v` | mark the file viewed and go to the next one that is not; on a heading, mark all its files |
 | `/`, `ctrl+k` | filter the file list; search file names, and file contents after `#` |
 | `s`, `w`, `h` | side by side or unified; wrap long lines; hide whitespace changes |
-| `t`, `a` | the agent's order or the tree; the changes since your last review or all changes |
+| `t`, `a` | the agent's order or the tree; the changes since your previous view or all changes |
 | `S` | the changed declarations of a Go file |
 | `1` `2` `3` `4` | the files, the agent's diagrams, the interface changes, the Go packages |
 | `i` | in the packages: list all importers and imports of the package, and go to one |
 | `r` | refresh to a new snapshot |
-| `o` | open the review in the browser |
 | `ctrl+s` | save a comment; open Finish, and there send the review |
 
 The mouse works too: click files, lines and buttons, drag across line numbers to select a range, and scroll. Because
 `rvw` takes the mouse, hold Option (iTerm2, Terminal) or Shift (most others) to select text in the terminal.
 
-### In the browser
+What the review shows:
 
-- The file tree shows each changed file's status, line counts, comment count and viewed mark.
-- Vendored directories (`node_modules/`, and `vendor/` beside a `go.sum`) start collapsed. Generated Go files
-  (`// Code generated … DO NOT EDIT.`) are grouped per directory, collapsed. Neither gets line counts.
-- A pure rename has no line changes; its whole content can be expanded as context and commented on.
-- The diff is shown unified or side by side, with changed words highlighted and syntax highlighting
-  for Go, Go templates, JavaScript/JSX, TypeScript/TSX, shell, Makefile, Markdown (including fenced code and YAML front matter), Rust,
-  Terraform/HCL, JSON, YAML, TOML, Python, Dockerfile, CSS and SQL. Wrap lines wraps long lines instead of scrolling sideways.
-- Click a line number to comment on it; shift-click, or drag across line numbers, to select a
-  range. Comment on a whole file from its header, or on the whole review from the Finish dialog.
-- **Finish** opens the Finish dialog: write a summary, curate every comment (including the
-  agent's), each shown with the code it is on and edited in place, copy the review as Markdown,
-  and send it, or copy and send in one step with Copy and finish. Cancel is in the same dialog.
-- While the page is visible, `rvw` checks every 10 s whether the change under review changed: a new
-  commit, a moved base ref, or edited, added or deleted uncommitted files. A notice then offers
-  **Refresh**, which is also in the header. Refresh takes a new snapshot of the same source and
-  carries your comments over: a line or range comment whose lines changed becomes a file comment,
-  and one whose file left the change becomes a review comment, with its text kept; the page lists
-  the moved comments. Other open tabs reload.
-- When the seed has diagrams or interface changes, or the change touches Go packages, a column of tabs beside the sidebar switches it
-  between Diagrams, Interface changes, Packages and Files, each tab showing its count. The tab follows what
-  the page shows: opening a file chooses Files.
-- When the agent's seed has diagrams, the page opens on the first one, drawn with the bundled
-  [pele](https://github.com/obsidianmd/pele) renderer, and the Diagrams tab lists them; clicking a
-  node opens the files it names. Parts the agent marks added, removed or modified are drawn in their
-  own styles, with a legend.
-- **Interface changes** lists exported API findings for changed Go libraries and any agent
-  entries. Choose **Breaking** to isolate incompatible changes or **Agent** for the original
-  seed. Select a package to narrow the results. Open either declaration at its source lines.
-  An unchanged file has a location only. A linked cause can explain a change elsewhere.
-  Overlaps show where a claim lands. They cannot establish that it is correct or complete.
-- The offline comparison uses the local Go toolchain and apidiff. It reports breaking or
-  compatible findings, unlocated diagnostics and unchecked work separately. Tests, commands,
-  vendored code and manifest-only changes do not select libraries. Missing Go or missing
-  dependencies can leave libraries unchecked. Files, comments and Finish remain available.
-- **Packages** shows which Go packages import which, with the change marked: green `+` for an added package or import, red
-  `−` for a removed one, orange `~` for a package with changed files. It starts from the change. Click the number on a
-  package to add its importers or imports, or search for any package. Drag or scroll to move, scroll with `⌘` to zoom, and choose a package to
-  open its changed files. `rvw` reads the imports from Git, so this works without Go. Imports made by test files are not shown.
-- In **Files**, open **Changed symbols** for Go header, body and documentation edits, including
-  commands and tests. This reads the displayed file pair and works without Go. Formatting
-  counts. Build selection, test coverage and compatibility are separate questions. In Since,
-  choose **Show all** first.
+- **File list.** Each changed file with its status, line counts, number of comments and viewed mark. Vendored directories
+  (`node_modules/`, and `vendor/` beside a `go.sum`) and generated Go files (`// Code generated … DO NOT EDIT.`) start
+  collapsed and get no line counts.
+- **Diff.** Unified or side by side, with changed words marked, and syntax highlighting for Go, Go templates,
+  JavaScript/JSX, TypeScript/TSX, shell, Makefile, Markdown (including fenced code and YAML front matter), Rust,
+  Terraform/HCL, JSON, YAML, TOML, Python, Dockerfile, CSS and SQL. A pure rename has no line changes; its content can be shown
+  as context and commented on.
+- **What changed since you viewed a file.** A refresh keeps the viewed mark of each file that did not change. A file that did change
+  opens on the changes made since you marked it; `a` shows all its changes. The same holds in the next review of the worktree for files you
+  sent as viewed.
+- **Refresh.** `rvw` checks every 10 s whether the change under review changed: a new commit, a moved base ref, or edited, added
+  or deleted uncommitted files. It then offers a refresh. A refresh takes a new snapshot of the same source and carries your
+  comments over: a line or range comment whose lines changed becomes a file comment, and one whose file left the change
+  becomes a review comment. `rvw` lists the comments it moved.
+- **Diagrams.** When the agent drew some, the review opens on the first one. Choosing a node opens the files it names. Parts marked
+  added, removed or modified have their own styles, with a legend.
+- **Interface changes.** The findings for the exported API of changed Go libraries, and the agent's own entries. The
+  comparison is offline and uses the local Go toolchain and apidiff. Without Go or a dependency, libraries stay unchecked, and `rvw` says
+  so. An overlap between a finding and an agent's entry shows where the claim lands, not that it is correct.
+- **Packages.** Which Go packages import which, with the change marked: `+` for an added package or import, `−` for a removed one,
+  `~` for a package with changed files. `rvw` reads the imports from Git, so this works without Go. Imports made by test files are not
+  shown.
+- **Changed symbols.** The declarations of the shown Go file whose header, body or documentation changed.
+- **Finish.** Write a summary, edit or delete any comment, including the agent's, then send the review, copy it as Markdown, or do both.
+  You can also discard the review here.
 
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/images/diagram-dark.png">
-  <img alt="An agent's diagram of the change, with added and modified parts marked" src="docs/images/diagram-light.png">
-</picture>
-
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/images/interface-changes-dark.png">
-  <img alt="The Interface changes tab: each change by name beside its card with the quoted lines" src="docs/images/interface-changes-light.png">
-</picture>
-
-Keys:
-
-| Key | Action |
-| --- | --- |
-| `j` / `k` | next / previous file |
-| `n` / `p` | next / previous hunk |
-| `]` / `[` | next / previous comment |
-| `c` | comment on the current line or selection |
-| `v` | toggle viewed and go to the next unviewed file |
-| `s` | toggle unified / split view |
-| `w` | toggle Wrap lines |
-| `←` / `→` | scroll the split view sideways |
-| `/` | focus the file filter |
-| `d` / `D` | show the agent's diagram shown last, then the next / previous one |
-| `⌘K` | search: files, `path:line`, `:line`, `#text` |
-| `⌘↵` | save the comment; in the Finish dialog, send; elsewhere, open Finish |
-| `Esc` | close the editor, else the dialog, else return from a diagram, the interface changes or the packages to the file |
-
-In the search palette, plain text finds changed files by fuzzy path; `path:12` opens the best match at line 12;
+In the search window, plain text finds changed files by fuzzy path; `path:12` opens the best match at line 12;
 `:12` goes to line 12 of the shown file; `#text` searches the changed files' contents (at least 3 characters, a fixed
 string, ignoring ASCII case unless the text has an ASCII uppercase letter).
 
@@ -165,7 +113,7 @@ string, ignoring ASCII case unless the text has an ASCII uppercase letter).
 | 1 | error, including a failed write of the result (the draft is kept) | empty |
 | 2 | usage error | empty |
 | 3 | review cancelled (the draft is deleted) | empty |
-| 4 | the review page was closed (saved draft changes are kept) | empty |
+| 4 | the last terminal that showed the review was closed (saved draft changes are kept) | empty |
 | 130 / 143 | interrupted by SIGINT / SIGTERM (the draft is kept) | empty |
 
 Everything other than the review goes to stderr.
@@ -193,8 +141,15 @@ rvw branch main --seed findings.json
 ]}
 ```
 
+An agent can ask about a decision at the line that holds it:
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/agent-question-dark.png">
+  <img alt="An agent comment under a changed line that asks whether a failed payment should be sent again" src="docs/images/agent-question-light.png">
+</picture>
+
 Seeded comments have author `agent`; editing one makes it `human`. An invalid seed fails before
-anything is served. A seed is ignored when a draft is resumed.
+anything is served. When a draft is resumed, the seed's comments are ignored.
 
 ## Result
 
@@ -230,36 +185,24 @@ With `--json`, one JSON document with the source, tree IDs, summary and comments
 review, how to capture each job privately, and how to act on a complete result. In Claude Code, invoke it
 with `/rvw-human-review` and ask for review steps and diagrams in the same prompt:
 
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/images/claude-code-dark.gif">
-  <img alt="Claude Code runs /rvw-human-review, writes a seed with review steps and a diagram, and rvw opens on the diagram and then the files in reading order" src="docs/images/claude-code-light.gif">
-</picture>
+```text
+/rvw-human-review review this branch against main, with review steps in reading order and a diagram
+```
 
 ## Guarantees
 
 - `git` is only run as a subprocess; `rvw` never changes refs, the index, worktree files or
   configuration. Uncommitted changes are snapshotted through a private copy of the index, which
   the change check also uses and which is deleted when the snapshot is released.
-- The only network connection is the loopback listener. API requests need a random token from the
-  URL fragment; the Host header, cross-origin writes (Sec-Fetch-Site and Origin) and a content
-  security policy are enforced.
+- The only network connection is the loopback listener. Every request needs a random token,
+  which stands only in a file that your user alone can read; the Host header and cross-origin writes (Sec-Fetch-Site and Origin) are
+  checked.
 
 ## Development
 
 ```sh
-make check   # format, lint, web build freshness, tests, race tests, vet, build
-make web     # rebuild web/dist after changing web/src (needs Node.js)
-make web-check  # type-check and compare the in-memory build with web/dist
-make design  # refresh DESIGN.md after changing theme or spacing tokens
+make check   # format, lint, tests, race tests, vet, build
 ```
-
-`make web-check` leaves the worktree and index alone. It checks the files on disk, so
-you can run it before staging. Commit the rebuilt `web/dist` alongside source changes.
-
-[DESIGN.md](DESIGN.md) describes the UI using the [Google DESIGN.md format](https://github.com/google-labs-code/design.md).
-Edit the visual tokens in `web/src/app.css` and the component mappings in `web/scripts/design.mjs`.
-Run `make design` to update the generated front matter above typography. Edit the typography
-and prose directly. `make lint` checks for drift.
 
 Documentation:
 

@@ -1,6 +1,10 @@
 package review
 
-import "fmt"
+import (
+	"fmt"
+
+	"github.com/jacoelho/rvw/internal/source"
+)
 
 // draftVersion is the persisted draft format. A draft of another version is moved aside, not
 // migrated.
@@ -36,10 +40,47 @@ type draftTarget struct {
 
 // viewedFile keys a viewed mark by the file's paths, which are unique within a snapshot, and
 // records whether whitespace was hidden when it was set.
-type viewedFile struct {
+type viewedFile struct { //nolint:govet // fieldalignment: field order is the JSON member order.
 	OldPath    string `json:"old_path"`
 	NewPath    string `json:"new_path"`
 	Whitespace bool   `json:"whitespace,omitzero"`
+	// Version is an outdated mark's file version; absent for a mark on the snapshot's version.
+	Version viewedVersion `json:"version,omitzero"`
+}
+
+// viewedVersion is a file version; an absent side has neither mode nor blob.
+type viewedVersion struct {
+	OldMode string `json:"old_mode,omitzero"`
+	OldBlob string `json:"old_blob,omitzero"`
+	NewMode string `json:"new_mode,omitzero"`
+	NewBlob string `json:"new_blob,omitzero"`
+}
+
+func viewedFileOf(f source.ChangedFile, m mark) viewedFile {
+	vf := viewedFile{OldPath: f.OldPath, NewPath: f.NewPath, Whitespace: m.whitespace}
+	if v := m.version; m.outdated(f) {
+		vf.Version = viewedVersion{
+			OldMode: string(v.Old.Mode), OldBlob: v.Old.ID, NewMode: string(v.New.Mode), NewBlob: v.New.ID,
+		}
+	}
+	return vf
+}
+
+// mark is vf's mark on file f, whose paths are vf's.
+func (vf viewedFile) mark(f source.ChangedFile) (mark, error) {
+	m := mark{version: f.Version(), whitespace: vf.Whitespace}
+	if vf.Version == (viewedVersion{}) {
+		return m, nil
+	}
+	v := source.FileVersion{
+		Old: source.Blob{Mode: source.FileMode(vf.Version.OldMode), ID: vf.Version.OldBlob},
+		New: source.Blob{Mode: source.FileMode(vf.Version.NewMode), ID: vf.Version.NewBlob},
+	}
+	if err := v.Validate(f.OldPath, f.NewPath); err != nil {
+		return mark{}, invalid("viewed file %q: %v", f.Path(), err)
+	}
+	m.version = v
+	return m, nil
 }
 
 func draftTargetOf(t Target) draftTarget {

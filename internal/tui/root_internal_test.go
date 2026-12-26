@@ -21,7 +21,7 @@ func fileRow(key, label string, file int) reviewapi.ArrangementRow {
 func review(generation uint64, paths ...string) reviewLoaded {
 	msg := reviewLoaded{order: reviewapi.OrderAgent, session: reviewapi.Session{Source: "last commit", Generation: generation, StatusIntervalMs: 5000}}
 	for i, p := range paths {
-		msg.session.Files = append(msg.session.Files, reviewapi.File{Status: reviewapi.FileModified, OldPath: p, NewPath: p})
+		msg.session.Files = append(msg.session.Files, reviewapi.File{Status: reviewapi.FileModified, OldPath: p, NewPath: p, Commentable: true})
 		msg.arrangement.Rows = append(msg.arrangement.Rows, fileRow("f:"+p, p, i))
 	}
 	return msg

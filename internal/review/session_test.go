@@ -744,44 +744,6 @@ func TestResultQuotesTargetLines(t *testing.T) {
 	}
 }
 
-// The Finish dialog shows each comment's quote: Quotes returns, for the requested line and range
-// comments, exactly what the result quotes, and leaves out other targets and unknown IDs.
-func TestQuotesMatchResult(t *testing.T) {
-	t.Parallel()
-	fx := newFixture(t)
-	s, _ := fx.start(t, t.TempDir(), review.NewSeed())
-	for id, target := range map[string]review.Target{
-		"review": reviewTarget,
-		"file":   file(pathA),
-		"old":    line(pathA, review.Old, 2),
-		"thirty": span(pathLong, review.New, 1, 30),
-	} {
-		if _, err := s.CreateComment(t.Context(), id, on(t, s, target), id); err != nil {
-			t.Fatalf("put %s: %v", id, err)
-		}
-	}
-	got, err := s.Quotes(t.Context(), []string{"thirty", "review", "file", "missing", "old"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	want := map[string]review.Quote{
-		"old":    {Code: []string{"a 2"}},
-		"thirty": {Code: numbered("long", 20), OmittedLines: 10},
-	}
-	if !reflect.DeepEqual(got, want) {
-		t.Fatalf("Quotes =\n%+v\nwant\n%+v", got, want)
-	}
-	r, err := s.Result(t.Context())
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, c := range r.Comments {
-		if q, ok := got[c.Body]; ok && !reflect.DeepEqual(q, c.Quote) {
-			t.Errorf("comment %s: Quotes = %+v; the result quotes %+v", c.Body, q, c.Quote)
-		}
-	}
-}
-
 // TestFinish checks that finishing delivers the result, ends the session and deletes the draft.
 func TestFinish(t *testing.T) {
 	t.Parallel()

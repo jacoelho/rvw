@@ -193,9 +193,9 @@ func (l *layout) diff() {
 	}
 	switch d.SinceUnavailable {
 	case reviewapi.SinceMissing:
-		l.note("The reviewed version is unavailable; showing all changes.")
+		l.note("The previously viewed version is unavailable; showing all changes.")
 	case reviewapi.SinceNotText:
-		l.note("Changes since review cannot be shown as lines for this file; showing all changes.")
+		l.note("Changes since the previous view cannot be shown as lines for this file; showing all changes.")
 	case "":
 	}
 	for i := range d.Hunks {
@@ -284,6 +284,9 @@ func (l *layout) unloaded(g reviewapi.Gap) {
 	text := "⋯ 1 unchanged line"
 	if n := g.To - g.From + 1; n > 1 {
 		text = fmt.Sprintf("⋯ %d unchanged lines", n)
+	}
+	if l.view.diff.Scope == reviewapi.ScopeSince {
+		text += " since then"
 	}
 	l.rows = append(l.rows, row{kind: rowGap, gap: g, text: text})
 	for _, b := range l.boxes {

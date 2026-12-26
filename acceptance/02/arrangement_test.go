@@ -1,7 +1,6 @@
 //go:build darwin
 
-// Package arrangement_test checks that the HTTP API and the web page show the changed files in the
-// same order and the same groups.
+// Package arrangement_test checks the order and the groups in which the HTTP API lists the changed files.
 package arrangement_test
 
 import (
@@ -9,7 +8,6 @@ import (
 	"fmt"
 	"maps"
 	"net/http"
-	"os"
 	"slices"
 	"strings"
 	"testing"
@@ -19,12 +17,6 @@ import (
 )
 
 const waitLimit = 10 * time.Second
-
-func TestMain(m *testing.M) {
-	code := m.Run()
-	support.StopSharedChrome()
-	os.Exit(code)
-}
 
 func TestFileListOrderAndGroups(t *testing.T) {
 	w := support.NewWorld(t)
@@ -89,24 +81,6 @@ func TestFileListOrderAndGroups(t *testing.T) {
 			t.Errorf("order=x: status %d, want 400; body %s", got.Status, got.Body)
 		}
 	})
-	t.Run("page", func(t *testing.T) {
-		page := p.OpenPage(t)
-		expectRows(t, page, "Agent order with the groups collapsed",
-			"#Docs", "docs/n.md", "#Callers", "cmd/a.go", "Other changes", "api/", "z.go", "gen/", generatedRow, "vendor/", "a.txt")
-		expand(page, generatedRow)
-		expand(page, "vendor/")
-		expectRows(t, page, "Agent order with the groups expanded",
-			"#Docs", "docs/n.md", "#Callers", "cmd/a.go", "Other changes", "api/", "z.go", "gen/", generatedRow, "zz.go", "vendor/", "lib/", "v.go", "a.txt")
-
-		page = p.OpenPage(t)
-		page.Click("Tree", `[...document.querySelectorAll(".order-switch button")].find((b) => b.textContent === "Tree") ?? null`)
-		expectRows(t, page, "tree order with the groups collapsed",
-			"api/", "z.go", "cmd/", "a.go", "docs/", "n.md", "gen/", generatedRow, "vendor/", "a.txt")
-		expand(page, generatedRow)
-		expand(page, "vendor/")
-		expectRows(t, page, "tree order with the groups expanded",
-			"api/", "z.go", "cmd/", "a.go", "docs/", "n.md", "gen/", generatedRow, "zz.go", "vendor/", "lib/", "v.go", "a.txt")
-	})
 }
 
 func TestCommentedFileStaysReviewedUnchangedUntilRefresh(t *testing.T) {
@@ -132,70 +106,16 @@ func TestCommentedFileStaysReviewedUnchangedUntilRefresh(t *testing.T) {
 	w.Commit("edit after the first review")
 
 	p := w.Start(binary, "branch", "main")
-	page := p.OpenPage(t)
-	expand(page, "Reviewed, unchanged (2)")
 	expectReviewed(t, p, "1", "before the comment", "kept.go", "noted.go")
-	expectRows(t, page, "before the comment", "edited.go", "Reviewed, unchanged (2)", "kept.go", "noted.go")
 
-	page.Click("noted.go", row("noted.go"))
-	page.WaitTrue("noted.go shown", `document.querySelector(".fh-path:not(.old)")?.textContent === "noted.go"`)
-	page.WaitSettled()
-	page.CommentOnLine(3, "Why 1?")
+	requireStatus(t, p, http.StatusOK, support.Request{Method: http.MethodPut, Path: "/api/comments/why", Header: http.Header{"If-None-Match": {"*"}},
+		Body: fmt.Sprintf(`{"target":{"target":"line","file":%d,"side":"new","line":3},"body":"Why 1?"}`, noted)})
 	expectReviewed(t, p, "1", "after the comment", "kept.go", "noted.go")
-	expectRows(t, page, "after the comment", "edited.go", "Reviewed, unchanged (2)", "kept.go", "noted.go")
-
-	page.Reload()
-	expand(page, "Reviewed, unchanged")
-	expectReviewed(t, p, "1", "after the reload", "kept.go", "noted.go")
-	expectRows(t, page, "after the reload", "edited.go", "Reviewed, unchanged (2)", "kept.go", "noted.go")
 
 	w.Write("edited.go", "package x\n\nvar edited = 3\n")
 	w.Commit("edit during the second review")
-	page.RefreshReview()
-	expand(page, "Reviewed, unchanged")
+	requireStatus(t, p, http.StatusOK, support.Request{Method: http.MethodPost, Path: "/api/refresh"})
 	expectReviewed(t, p, "2", "after the refresh", "kept.go")
-	expectRows(t, page, "after the refresh", "edited.go", "noted.go", "Reviewed, unchanged (1)", "kept.go")
-}
-
-const generatedRow = "generated · 1 file"
-
-// rowLabels are the file list's rows from top to bottom: "#title" for a step, the full path for a
-// file below a step, else the name.
-const rowLabels = `[...document.querySelectorAll(".tree-row")]
-	.sort((a, b) => a.getBoundingClientRect().top - b.getBoundingClientRect().top)
-	.map((r) => (r.classList.contains("tree-step") ? "#" : "") +
-		(r.querySelector(".tree-path") ? r.querySelector(".tree-path").textContent + "/" : "") + r.querySelector(".tree-name").textContent)`
-
-func row(label string) string {
-	return fmt.Sprintf(`[...document.querySelectorAll(".tree-row")].find((r) => r.querySelector(".tree-name")?.textContent.startsWith(%q)) ?? null`, label)
-}
-
-func expand(page *support.Page, label string) {
-	collapsed := `(` + row(label) + `)?.querySelector(".tree-twisty.collapsed")`
-	page.WaitTrue("the row "+label, `(`+row(label)+`) !== null`)
-	var closed bool
-	page.Eval(collapsed+` != null`, &closed)
-	if closed {
-		page.Click(label, row(label))
-		page.WaitTrue(label+" expanded", collapsed+` === null`)
-	}
-}
-
-// expectRows waits until the file list shows want, and reports the rows it last showed when it
-// does not.
-func expectRows(t *testing.T, page *support.Page, when string, want ...string) {
-	t.Helper()
-	var got []string
-	for deadline := time.Now().Add(waitLimit); ; time.Sleep(20 * time.Millisecond) {
-		page.Eval(rowLabels, &got)
-		if slices.Equal(got, want) {
-			return
-		}
-		if time.Now().After(deadline) {
-			t.Errorf("page, %s: rows %q, want %q", when, got, want)
-			return
-		}
-	}
 }
 
 func expectReviewed(t *testing.T, p *support.Process, generation, when string, want ...string) {

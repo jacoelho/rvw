@@ -10,10 +10,12 @@ import (
 	"github.com/jacoelho/rvw/internal/source"
 )
 
-// newGeneration returns generation id of snap. The files that have a comment now keep out of the
-// round groups for as long as the generation is current: a comment made later moves no file.
-func (s *Server) newGeneration(id uint64, snap *source.Snapshot, rd *reads, moved []review.Moved) *generation {
-	g := &generation{id: id, snap: snap, prior: round.NewPrior(snap, s.cfg.Ledger), reads: rd, moved: moved, commented: make([]bool, snap.FileCount())}
+// newGeneration returns the generation of snap numbered id. It fixes which files have a comment, so a
+// comment made later moves no file.
+func (s *Server) newGeneration(id uint64, snap *source.Snapshot, prior *round.Prior, rd *reads, moved []review.Moved) *generation {
+	g := &generation{
+		id: id, snap: snap, prior: prior, reads: rd, moved: moved, commented: make([]bool, snap.FileCount()),
+	}
 	for _, c := range s.cfg.Session.Draft().Comments {
 		if c.File >= 0 {
 			g.commented[c.File] = true
@@ -25,6 +27,11 @@ func (s *Server) newGeneration(id uint64, snap *source.Snapshot, rd *reads, move
 		}
 	}
 	return g
+}
+
+// newPrior fixes which viewed marks are outdated, so a mark set later changes no diff.
+func (s *Server) newPrior(snap *source.Snapshot) *round.Prior {
+	return round.NewPrior(snap, s.cfg.Ledger, s.cfg.Session.Draft().Outdated)
 }
 
 func (s *Server) getArrangement(w http.ResponseWriter, r *http.Request, g *generation) {

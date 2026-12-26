@@ -46,6 +46,7 @@ type editor struct {
 }
 
 const (
+	noTarget = "This file's path cannot be named in a comment. Write about it in the summary (ctrl+s)."
 	noLine   = "No line of code here to comment on. C comments on the file."
 	fileLeft = "this file is no longer part of the change."
 	tooBusy  = "Not done: rvw is still saving the changes before it."
@@ -58,13 +59,23 @@ func (m *root) addComment() {
 		m.flash = noLine
 		return
 	}
-	m.edit(editor{id: "t-" + rand.Text(), path: m.session.Files[m.shown].Path(), at: at}, "")
+	m.commentOnFile(at)
 }
 
 func (m *root) addFileComment() {
 	if m.shown != none {
-		m.edit(editor{id: "t-" + rand.Text(), path: m.session.Files[m.shown].Path()}, "")
+		m.commentOnFile(diffview.Lines{})
 	}
+}
+
+// commentOnFile opens an editor for a comment on lines of the shown file, or on the file when at is zero.
+func (m *root) commentOnFile(at diffview.Lines) {
+	f := &m.session.Files[m.shown]
+	if !f.Commentable {
+		m.flash = noTarget
+		return
+	}
+	m.edit(editor{id: "t-" + rand.Text(), path: f.Path(), at: at}, "")
 }
 
 func (m *root) editComment() {
@@ -127,12 +138,7 @@ func (m *root) lostFile(e *editor) bool {
 }
 
 func (m *root) edit(e editor, body string) {
-	text, err := composer.New(e.title(), body)
-	if err != nil {
-		m.flash = "Edit this comment in the browser: " + err.Error() + "."
-		return
-	}
-	e.text = text
+	e.text = composer.New(e.title(), body)
 	m.editor = &e
 }
 
@@ -358,6 +364,7 @@ func (m *root) setViewed(files []int) {
 	for _, i := range files {
 		m.facts.Viewed[i] = true
 	}
+	m.setRounds()
 }
 
 // moveComment goes to the next comment of the change, or to the previous one when step is negative.

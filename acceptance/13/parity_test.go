@@ -1,14 +1,13 @@
 //go:build darwin
 
-// Package parity_test checks that the terminal UI does what the web UI does: review steps, interface changes,
-// earlier comments, refresh, hidden whitespace, every key of the README, search, and the way to the browser.
+// Package parity_test checks what the terminal UI shows and does: review steps, interface changes,
+// earlier comments, refresh, hidden whitespace, the keys of the README, and search.
 package parity_test
 
 import (
 	"fmt"
 	"maps"
 	"net/http"
-	"os"
 	"slices"
 	"strings"
 	"testing"
@@ -16,12 +15,6 @@ import (
 
 	"github.com/jacoelho/rvw/acceptance/support"
 )
-
-func TestMain(m *testing.M) {
-	code := m.Run()
-	support.StopSharedChrome()
-	os.Exit(code)
-}
 
 func TestStepsInterfaceAndEarlierComments(t *testing.T) {
 	t.Parallel()
@@ -253,7 +246,7 @@ func TestReadmeKeys(t *testing.T) {
 func TestViewKeysAndKeyWindow(t *testing.T) {
 	t.Parallel()
 	const readmeKeys = "j k n p ] [ c v s w ← → / d D ctrl+k ctrl+s esc"
-	const globalKeys = "1 2 3 tab j k d D / ctrl+k ctrl+s r h o esc ? q ctrl+c ↑ ↓ pgup pgdn home end"
+	const globalKeys = "1 2 3 tab j k d D / ctrl+k ctrl+s r h esc ? q ctrl+c ↑ ↓ pgup pgdn home end"
 	const panelKeys = "enter v t ← → n p ] [ c C V x s w S f b B X a y"
 	titles := []string{"First pour", "Second pour", "Third pour"}
 	w := support.NewWorld(t)
@@ -381,8 +374,16 @@ func TestSearchFindsFilesLinesAndText(t *testing.T) {
 	terminal.Send(support.KeyEscape)
 	terminal.WaitFor("the review after Esc", func(s support.Screen) bool { return !dialogOpen(s) })
 
-	search("long.txt:12", "long.txt below the query", func(rows []string) bool {
-		return len(slices.DeleteFunc(slices.Clone(rows), func(row string) bool { return !strings.Contains(row, "long.txt") })) > 1
+	// Enter is ignored until the results are those of the text (REQ-NAV-006). Pasted text has one reply, and only the
+	// results of the empty text hold kettle.txt.
+	const asked = "long.txt:12"
+	terminal.Send(keyCtrlK)
+	terminal.WaitFor("the search dialog after Ctrl+K", dialogOpen)
+	terminal.Send("\x1b[200~" + asked + "\x1b[201~")
+	terminal.WaitFor("only long.txt below "+asked, func(s support.Screen) bool {
+		rows := dialogRows(s)
+		found := slices.DeleteFunc(slices.Clone(rows), func(row string) bool { return !strings.Contains(row, "long.txt") })
+		return rowWith(rows, asked) >= 0 && len(found) > 1 && rowWith(rows, "kettle.txt") < 0
 	})
 	open("long.txt with the cursor on line 12", "long 12")
 	search(":250", "the query", func([]string) bool { return true })
@@ -393,66 +394,4 @@ func TestSearchFindsFilesLinesAndText(t *testing.T) {
 		})
 	})
 	open("kettle.txt with the cursor on line 77", "a "+marker+" here")
-}
-
-func TestReviewContinuesInTheBrowser(t *testing.T) {
-	t.Parallel()
-	const limit, written, added = 5 * time.Second, "Steep it longer", ", and stir."
-	w := support.NewWorld(t)
-	w.RecordCalls("open")
-	w.Write("tea.txt", "water\n")
-	w.Commit("base")
-	w.Write("tea.txt", "tea\n")
-	binary := support.BuildCurrent(t)
-	p := w.Start(binary, "uncommitted")
-	terminal := w.StartTerminal(support.TerminalOptions{}, binary, "attach")
-
-	terminal.WaitFor("the changed line", func(s support.Screen) bool { return showsChange(s, "tea") })
-	focusDiff(terminal)
-	terminal.Send("c")
-	terminal.WaitFor("the editor", editing)
-	terminal.Send(written + support.KeyCtrlS)
-	terminal.WaitFor("the saved comment", func(s support.Screen) bool { return inDiff(s) && s.Contains(written) })
-
-	before := len(w.Calls("open"))
-	terminal.Send("o")
-	url := waitOpened(t, w, before)
-	if want := "http://" + p.Address + "/#token=" + p.Token; url != want {
-		t.Fatalf("the browser key opened %q, want the review's own URL %q", url, want)
-	}
-	tab := support.SharedChrome(t).OpenTab(t)
-	inPage := func(what string, err error) {
-		t.Helper()
-		if err != nil {
-			t.Fatalf("%s: %v\n%s", what, err, tab.Report())
-		}
-	}
-	inPage("load the opened URL", tab.Navigate(url))
-	inPage("find the comment", tab.WaitTrue("the terminal's comment", hasComment(written)))
-	if !terminal.Running() {
-		t.Fatalf("the terminal UI ended after it opened the browser, with exit status %d", terminal.WaitExit())
-	}
-
-	const editor = `document.querySelector(".d-editor textarea")`
-	inPage("edit the comment", tab.Click("Edit", button(".d-comment", "Edit"), 0))
-	inPage("open the editor", tab.WaitTrue("the focused editor", editor+` !== null && document.activeElement === `+editor))
-	inPage("go to the end of the text", tab.Eval(editor+`.setSelectionRange(1000, 1000)`, nil))
-	inPage("continue the text", tab.InsertText(added))
-	inPage("save the comment", tab.Key("Enter", "Enter", 13, support.ModMeta))
-	inPage("save the comment", tab.WaitTrue("the edited comment", hasComment(written+added)))
-	saved := time.Now()
-	terminal.WaitFor("the text edited in the browser", func(s support.Screen) bool { return s.Contains(written + added) })
-	if took := time.Since(saved); took > limit {
-		t.Errorf("the terminal showed the browser's edit %v after it was saved, want at most %v", took, limit)
-	}
-
-	inPage("open Finish", tab.Click("Finish…", button("header", "Finish…"), 0))
-	inPage("open Finish", tab.WaitTrue("the dialog", `document.querySelector("dialog[open]") !== null`))
-	inPage("send the review", tab.Click("Send review", button("dialog", "Send review"), 0))
-	if code := p.WaitExit(); code != 0 {
-		t.Errorf("rvw exited %d, want 0; stderr:\n%s", code, p.Stderr())
-	}
-	if out := p.Stdout(); strings.Count(out, written) != 1 || !strings.Contains(out, written+added) {
-		t.Errorf("rvw printed\n%s\nwant the edited comment %q once", out, written+added)
-	}
 }

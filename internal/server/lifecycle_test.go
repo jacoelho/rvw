@@ -570,24 +570,22 @@ func TestQuoteStatesBytesCutFromAHugeLine(t *testing.T) {
 	}
 }
 
-// Close graces for the page-closed tests. Tests that wait for PageClosed use the short one; tests
-// that check the session survives use the long one and send their request at once; tests that
-// send requests after the notice and need their replies before the session ends use the answer
-// grace, which a loaded machine does not outrun. No test depends on the exact edge of the grace.
+// Close graces for the tests in which every client closes. Tests that wait for Closed use the short one;
+// tests that check the session survives use the long one and act at once; tests that need a reply
+// before the session ends use the answer grace, which a loaded machine does not outrun. No test
+// depends on the exact edge of the grace.
 const (
 	shortGrace  = 100 * time.Millisecond
 	longGrace   = 500 * time.Millisecond
 	answerGrace = 3 * time.Second
 )
 
-// postPageClosed sends the page's close notice and requires the 204.
-func (f *fixture) postPageClosed() {
+// openAndClose is a client that shows the review and closes, which starts the grace.
+func (f *fixture) openAndClose() {
 	f.t.Helper()
-	f.mustStatus(f.do(http.MethodPost, "/api/page-closed", ""), http.StatusNoContent, "page-closed")
+	closeConn(f.t, f.hold())
 }
 
-// assertStillRunning fails the test if Run returns within d. It sends no request, since any
-// request counts as a page's presence.
 func assertStillRunning(t *testing.T, done <-chan runResult, d time.Duration, what string) {
 	t.Helper()
 	select {
@@ -597,16 +595,14 @@ func assertStillRunning(t *testing.T, done <-chan runResult, d time.Duration, wh
 	}
 }
 
-// TestPageClosedEndsRun: a close notice followed by no request ends Run as PageClosed with the
-// saved draft kept and nothing delivered, and Abandon then agrees.
-func TestPageClosedEndsRun(t *testing.T) {
+func TestClosingTheLastClientEndsRun(t *testing.T) {
 	t.Parallel()
 	f := newFixture(t, smallRepo(t), fixtureOptions{closeGrace: shortGrace})
 	done, _ := f.serveRun()
 	f.mustStatus(f.do(http.MethodPut, "/api/summary", `{"summary":"kept"}`), http.StatusNoContent, "summary")
-	f.postPageClosed()
-	if res := waitRun(t, done); res.outcome != server.PageClosed || res.err != nil {
-		t.Errorf("Run = %v, %v; want PageClosed", res.outcome, res.err)
+	f.openAndClose()
+	if res := waitRun(t, done); res.outcome != server.Closed || res.err != nil {
+		t.Errorf("Run = %v, %v; want Closed", res.outcome, res.err)
 	}
 	if n := f.delivered.count(); n != 0 {
 		t.Errorf("delivered %d results; want none", n)
@@ -614,63 +610,32 @@ func TestPageClosedEndsRun(t *testing.T) {
 	if got := resumedSummary(t, f); got != "kept" {
 		t.Errorf("the next run resumed summary %q; want %q", got, "kept")
 	}
-	if got := f.srv.Abandon(); got != server.PageClosed {
-		t.Errorf("Abandon after the page closed = %v; want PageClosed", got)
+	if got := f.srv.Abandon(); got != server.Closed {
+		t.Errorf("Abandon after every client closed = %v; want Closed", got)
 	}
 }
 
-// TestRequestAfterPageClosedKeepsSession: a request from another page after the close notice,
-// such as a reload's, a restored page's or another tab's, keeps the session.
-func TestRequestAfterPageClosedKeepsSession(t *testing.T) {
+func TestReviewWaitsForItsFirstClient(t *testing.T) {
 	t.Parallel()
-	f := newFixture(t, smallRepo(t), fixtureOptions{closeGrace: longGrace})
+	f := newFixture(t, smallRepo(t), fixtureOptions{closeGrace: shortGrace})
 	done, _ := f.serveRun()
-	f.postPageClosed()
-	f.mustStatus(f.do(http.MethodGet, "/api/status", "", withPage("page-b")), http.StatusOK, "status")
-	assertStillRunning(t, done, 3*longGrace, "another page's request followed the notice")
+	assertStillRunning(t, done, 5*shortGrace, "no client has opened the review")
 }
 
-// TestClosedPageRequestIsNoPresence: a request from the page that sent the close notice, such as
-// a poll it had in flight, is answered but does not keep the session (Q-42).
-func TestClosedPageRequestIsNoPresence(t *testing.T) {
+func TestOnlyAHeldConnectionIsPresence(t *testing.T) {
 	t.Parallel()
 	f := newFixture(t, smallRepo(t), fixtureOptions{closeGrace: answerGrace})
 	done, _ := f.serveRun()
-	f.postPageClosed()
-	f.mustStatus(f.do(http.MethodGet, "/api/status", ""), http.StatusOK, "the closed page's status")
-	if res := waitRun(t, done); res.outcome != server.PageClosed || res.err != nil {
-		t.Errorf("Run = %v, %v; want PageClosed", res.outcome, res.err)
+	f.openAndClose()
+	f.mustStatus(f.do(http.MethodGet, "/api/status", ""), http.StatusOK, "status")
+	f.mustStatus(f.do(http.MethodGet, "/api/presence", "", withoutToken()), http.StatusUnauthorized, "presence without token")
+	f.mustStatus(f.do(http.MethodGet, "/api/presence", "", withForeignHost()), http.StatusMisdirectedRequest, "presence with foreign Host")
+	if res := waitRun(t, done); res.outcome != server.Closed || res.err != nil {
+		t.Errorf("Run = %v, %v; want Closed", res.outcome, res.err)
 	}
 }
 
-// TestRequestWithoutPageIsRefused: a request without a valid page id is refused with 400 and is no
-// page's presence; a notice without one starts no grace.
-func TestRequestWithoutPageIsRefused(t *testing.T) {
-	t.Parallel()
-	f := newFixture(t, smallRepo(t), fixtureOptions{closeGrace: answerGrace})
-	done, _ := f.serveRun()
-	for _, c := range []struct {
-		name string
-		opt  reqOption
-	}{
-		{"without a page id", withPage("")},
-		{"with a malformed page id", withPage("a b")},
-	} {
-		f.mustStatus(f.do(http.MethodPost, "/api/page-closed", "", c.opt), http.StatusBadRequest, "notice "+c.name)
-		assertStillRunning(t, done, answerGrace+5*shortGrace, "notice "+c.name)
-	}
-	f.postPageClosed()
-	for _, c := range []reqOption{withPage(""), withPage("a b")} {
-		f.mustStatus(f.do(http.MethodGet, "/api/status", "", c), http.StatusBadRequest, "status without a valid page id")
-	}
-	if res := waitRun(t, done); res.outcome != server.PageClosed || res.err != nil {
-		t.Errorf("Run = %v, %v; want PageClosed", res.outcome, res.err)
-	}
-}
-
-// TestPageClosedDuringAStuckDelivery: a close notice during a delivery that does not complete
-// within the finish wait is a delivery failure, and the draft is kept.
-func TestPageClosedDuringAStuckDelivery(t *testing.T) {
+func TestLastClientClosedDuringAStuckDeliveryFailsAndKeepsTheDraft(t *testing.T) {
 	t.Parallel()
 	entered, release := make(chan struct{}), make(chan struct{})
 	f := newFixture(t, smallRepo(t), fixtureOptions{closeGrace: shortGrace, finishWait: time.Millisecond, deliverHook: func() error {
@@ -682,9 +647,8 @@ func TestPageClosedDuringAStuckDelivery(t *testing.T) {
 	f.mustStatus(f.do(http.MethodPut, "/api/summary", `{"summary":"kept"}`), http.StatusNoContent, "summary")
 	replied := postFinishAsync(f)
 	recv(t, entered, "the delivery")
-	f.postPageClosed()
-	// Run stops listening only after it settled the outcome. The probe has no token, so it is no
-	// page's presence.
+	f.openAndClose()
+	// Run stops listening only after it settled the outcome.
 	deadline := time.Now().Add(10 * time.Second)
 	for {
 		if _, err := f.send(http.MethodGet, "/api/session", "", withoutToken()); err != nil {
@@ -705,9 +669,7 @@ func TestPageClosedDuringAStuckDelivery(t *testing.T) {
 	}
 }
 
-// TestPageClosedDuringASucceedingDelivery: a delivery that completes within the finish wait after
-// the close grace ran out decides the outcome: Finished, with the draft deleted.
-func TestPageClosedDuringASucceedingDelivery(t *testing.T) {
+func TestClientClosedDuringASucceedingDelivery(t *testing.T) {
 	t.Parallel()
 	entered, release := make(chan struct{}), make(chan struct{})
 	f := newFixture(t, smallRepo(t), fixtureOptions{closeGrace: shortGrace, finishWait: time.Hour, deliverHook: func() error {
@@ -719,7 +681,7 @@ func TestPageClosedDuringASucceedingDelivery(t *testing.T) {
 	f.mustStatus(f.do(http.MethodPut, "/api/summary", `{"summary":"sent"}`), http.StatusNoContent, "summary")
 	replied := postFinishAsync(f)
 	recv(t, entered, "the delivery")
-	f.postPageClosed()
+	f.openAndClose()
 	// Nothing observable marks the grace's end while the delivery holds the session, so wait
 	// past it before releasing the delivery.
 	time.Sleep(3 * shortGrace)
@@ -735,113 +697,23 @@ func TestPageClosedDuringASucceedingDelivery(t *testing.T) {
 	}
 }
 
-// TestCancelAfterPageClosed: a cancel after the close notice ends Run as Cancelled.
-func TestCancelAfterPageClosed(t *testing.T) {
+func TestCancelDuringTheCloseGrace(t *testing.T) {
 	t.Parallel()
-	f := newFixture(t, smallRepo(t), fixtureOptions{closeGrace: longGrace})
+	f := newFixture(t, smallRepo(t), fixtureOptions{closeGrace: answerGrace})
 	done, _ := f.serveRun()
-	f.postPageClosed()
+	f.openAndClose()
 	f.mustStatus(f.do(http.MethodPost, "/api/cancel", ""), http.StatusNoContent, "cancel")
 	if res := waitRun(t, done); res.outcome != server.Cancelled {
 		t.Errorf("Run = %v, %v; want Cancelled", res.outcome, res.err)
 	}
 }
 
-// TestTwoPageClosedNotices: two notices, as from two closing tabs, end the session once.
-func TestTwoPageClosedNotices(t *testing.T) {
-	t.Parallel()
-	f := newFixture(t, smallRepo(t), fixtureOptions{closeGrace: answerGrace})
-	done, _ := f.serveRun()
-	var wg sync.WaitGroup
-	for range 2 {
-		wg.Go(func() {
-			if r, err := f.send(http.MethodPost, "/api/page-closed", ""); err != nil || r.status != http.StatusNoContent {
-				t.Errorf("page-closed: %d, %v; want 204", r.status, err)
-			}
-		})
-	}
-	wg.Wait()
-	if res := waitRun(t, done); res.outcome != server.PageClosed {
-		t.Errorf("Run = %v, %v; want PageClosed", res.outcome, res.err)
-	}
-	select {
-	case r := <-done:
-		t.Errorf("Run reported a second outcome %v", r.outcome)
-	default:
-	}
-}
-
-// TestForgedPageClosedNotices: a notice that fails the token, Host or cross-origin checks starts
-// no grace; a genuine one afterwards does.
-func TestForgedPageClosedNotices(t *testing.T) {
-	t.Parallel()
-	f := newFixture(t, smallRepo(t), fixtureOptions{closeGrace: shortGrace})
-	done, _ := f.serveRun()
-	for _, c := range []struct {
-		name string
-		opt  reqOption
-		want int
-	}{
-		{"without token", withoutToken(), http.StatusUnauthorized},
-		{"cross-site Sec-Fetch-Site", withSecFetchSite("cross-site"), http.StatusForbidden},
-		{"foreign Origin", withOrigin("http://evil.example"), http.StatusForbidden},
-		{"foreign Host", withForeignHost(), http.StatusMisdirectedRequest},
-	} {
-		f.mustStatus(f.do(http.MethodPost, "/api/page-closed", "", c.opt), c.want, c.name)
-		assertStillRunning(t, done, 5*shortGrace, "notice "+c.name)
-	}
-	f.postPageClosed()
-	if res := waitRun(t, done); res.outcome != server.PageClosed {
-		t.Errorf("Run after a genuine notice = %v, %v; want PageClosed", res.outcome, res.err)
-	}
-}
-
-// TestUnauthorisedRequestIsNoPresence: a request that fails the token check after the notice
-// does not keep the session.
-func TestUnauthorisedRequestIsNoPresence(t *testing.T) {
-	t.Parallel()
-	f := newFixture(t, smallRepo(t), fixtureOptions{closeGrace: answerGrace})
-	done, _ := f.serveRun()
-	f.postPageClosed()
-	f.mustStatus(f.do(http.MethodGet, "/api/status", "", withoutToken()), http.StatusUnauthorized, "status without token")
-	if res := waitRun(t, done); res.outcome != server.PageClosed {
-		t.Errorf("Run = %v, %v; want PageClosed", res.outcome, res.err)
-	}
-}
-
-// TestPageClosedAfterCancel: a notice after the session ended is answered 204 and changes nothing.
-func TestPageClosedAfterCancel(t *testing.T) {
-	t.Parallel()
-	f := newFixture(t, smallRepo(t), fixtureOptions{closeGrace: shortGrace})
-	f.serveHandler()
-	f.mustStatus(f.do(http.MethodPost, "/api/cancel", ""), http.StatusNoContent, "cancel")
-	f.postPageClosed()
-	time.Sleep(3 * shortGrace)
-	if got := f.srv.Abandon(); got != server.Cancelled {
-		t.Errorf("Abandon after a cancel and a notice = %v; want Cancelled", got)
-	}
-}
-
-// TestStatusInterval: the session tells the UI to poll often enough that a sibling page's poll
-// falls within the close grace, and within REQ-SES-010's 10 seconds.
+// TestStatusInterval covers REQ-SES-010.
 func TestStatusInterval(t *testing.T) {
 	t.Parallel()
-	for _, c := range []struct {
-		name  string
-		grace time.Duration // Config.CloseGrace
-		bound time.Duration // the grace it means, capped at 10 s
-	}{
-		{"default grace", 0, 10 * time.Second},
-		{"short grace", shortGrace, shortGrace},
-	} {
-		t.Run(c.name, func(t *testing.T) {
-			t.Parallel()
-			f := newFixture(t, smallRepo(t), fixtureOptions{closeGrace: c.grace})
-			f.serveHandler()
-			v := time.Duration(f.session().StatusIntervalMs) * time.Millisecond
-			if v <= 0 || 2*v > c.bound {
-				t.Errorf("status interval %v; want positive and at most half of %v", v, c.bound)
-			}
-		})
+	f := newFixture(t, smallRepo(t), fixtureOptions{})
+	f.serveHandler()
+	if v := time.Duration(f.session().StatusIntervalMs) * time.Millisecond; v <= 0 || v > 10*time.Second {
+		t.Errorf("status interval %v; want positive and at most 10 s", v)
 	}
 }

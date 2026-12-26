@@ -3,7 +3,7 @@
 package composer
 
 import (
-	"errors"
+	"cmp"
 	"strings"
 
 	"charm.land/bubbles/v2/key"
@@ -24,22 +24,24 @@ const (
 	maxLines = 10_000
 )
 
-// ErrUnsupported reports a text that the editor would change, for example by dropping a control character.
-var ErrUnsupported = errors.New("the text has characters that the terminal editor cannot keep")
+const reduced = "The editor cannot hold all of this text, such as its control characters. If you change it, saving keeps only what is left here."
 
 // Model is the editor.
 type Model struct {
 	title  string
 	start  string
 	notice string
-	shown  []string // the notice, in lines
+	lost   string   // reduced when the editor left out text, else empty
+	shown  []string // the notice, or else lost, in lines
 	area   textarea.Model
 	width  int
 }
 
-// New returns an editor with the cursor at the end of text. Tabs in text become spaces.
-func New(title, text string) (*Model, error) {
-	text = strings.ReplaceAll(text, "\t", strings.Repeat(" ", cells.TabWidth))
+// New returns an editor with the cursor at the end of text. Tabs in text become spaces and line
+// ends become newlines. What the editor cannot hold, such as control characters, is left out, which a notice says;
+// Changed compares with the text that is left.
+func New(title, text string) *Model {
+	text = strings.NewReplacer("\t", strings.Repeat(" ", cells.TabWidth), "\r\n", "\n").Replace(text)
 	area := textarea.New()
 	area.Prompt, area.ShowLineNumbers, area.EndOfBufferCharacter = "", false, ' '
 	area.CharLimit, area.MaxContentHeight = maxBytes, maxLines
@@ -55,10 +57,11 @@ func New(title, text string) (*Model, error) {
 	}
 	area.Focus()
 	area.SetValue(text)
-	if area.Value() != text {
-		return nil, ErrUnsupported
+	m := &Model{area: area, title: title, start: area.Value()}
+	if m.start != text {
+		m.lost = reduced
 	}
-	return &Model{area: area, title: title, start: text}, nil
+	return m
 }
 
 // Update edits the text with a key or a paste.
@@ -77,7 +80,7 @@ func (m *Model) Retitle(title string) { m.title = title }
 func (m *Model) Text() string { return m.area.Value() }
 
 // Saved takes the text as the one that Changed compares with.
-func (m *Model) Saved() { m.start = m.Text() }
+func (m *Model) Saved() { m.start, m.lost = m.Text(), "" }
 
 // Changed reports whether the text differs from the one that New got or that was saved last.
 func (m *Model) Changed() bool { return m.Text() != m.start }
@@ -85,8 +88,8 @@ func (m *Model) Changed() bool { return m.Text() != m.start }
 // Resize fits the box into width cells and at most height rows.
 func (m *Model) Resize(meter cells.Meter, width, height int) {
 	m.width, m.shown = width, nil
-	if m.notice != "" {
-		m.shown = meter.Wrap(m.notice, width-2)
+	if notice := cmp.Or(m.notice, m.lost); notice != "" {
+		m.shown = meter.Wrap(notice, width-2)
 	}
 	room := max(1, height-frame-len(m.shown))
 	m.area.MinHeight, m.area.MaxHeight = min(minText, room), room

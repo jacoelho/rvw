@@ -26,7 +26,7 @@ func Delivered(snap *source.Snapshot, draft review.Draft, at time.Time) Delivery
 	}
 	for _, m := range draft.Viewed {
 		f := snap.File(m.File)
-		d.Reviewed[KeyOf(f)] = Reviewed{At: at, Snapshot: shot, Version: VersionOf(f), Whitespace: m.Whitespace}
+		d.Reviewed[KeyOf(f)] = Reviewed{At: at, Snapshot: shot, Version: f.Version(), Whitespace: m.Whitespace}
 	}
 	for _, c := range draft.Comments {
 		e := Earlier{ID: earlierIDOf(at, c.ID), Author: c.Author, Body: c.Body, Target: c.Target}
@@ -47,15 +47,15 @@ func earlierIDOf(at time.Time, id string) string {
 	return hex.EncodeToString(sum[:8])
 }
 
-// State is a changed file's relation to its reviewed version (Definitions: round state), before
+// State is a changed file's relation to its previously viewed version (Definitions: round state), before
 // the Hide whitespace setting decides between reviewed unchanged and reviewed with whitespace
 // hidden for StateSame.
 type State int
 
 const (
-	// StateUnreviewed is a file with no reviewed version.
+	// StateUnreviewed is a file with no previously viewed version.
 	StateUnreviewed State = iota
-	// StateSame is a file whose version equals the reviewed version.
+	// StateSame is a file whose version equals the previously viewed version.
 	StateSame
 	// StateChanged is a file whose new side differs and whose old side is equal.
 	StateChanged
@@ -65,7 +65,7 @@ const (
 	StateChangedAndBase
 )
 
-// Changed reports whether the new side differs from the reviewed version's.
+// Changed reports whether the new side differs from the previously viewed version's.
 func (s State) Changed() bool { return s == StateChanged || s == StateChangedAndBase }
 
 // Status is an earlier comment's status (Definitions: earlier comment status).
@@ -83,16 +83,25 @@ const (
 	StatusUnplaced
 )
 
-// Prior is what a session derives from the ledger for its snapshot (REQ-RND-008): fixed at start,
-// computed from the changed-file list alone. Place, Since, AddedSince and StillApplies run git on
-// request
-// (REQ-PERF-005).
+// Viewed is a file's previously viewed version (Definitions).
+type Viewed struct {
+	// At is the delivery time of the review that recorded the version; zero when it was viewed
+	// only in the review in progress.
+	At      time.Time
+	Version source.FileVersion
+	// Whitespace reports that whitespace was hidden when the viewed mark was set.
+	Whitespace bool
+}
+
+// Prior is what a session derives from the ledger and its outdated viewed marks for one snapshot
+// (REQ-RND-008), computed from the changed-file list alone. Place, Since, AddedSince and
+// StillApplies run git on request (REQ-PERF-005).
 type Prior struct {
-	snap     *source.Snapshot
-	reviewed []*Reviewed // by file index; nil when unreviewed
-	states   []State
-	earlier  []PriorComment
-	ledger   Ledger
+	snap    *source.Snapshot
+	viewed  []*Viewed // by file index; nil when unreviewed
+	states  []State
+	earlier []PriorComment
+	ledger  Ledger
 }
 
 // PriorComment is an earlier comment as this snapshot sees it before any git work.
@@ -104,20 +113,24 @@ type PriorComment struct {
 	Status Status
 }
 
-// NewPrior derives snap's round facts from l.
-func NewPrior(snap *source.Snapshot, l Ledger) *Prior {
+// NewPrior derives snap's round facts from l and outdated, whose file indexes refer to snap. The
+// version of an outdated mark is more recent than the ledger's, so it takes its place.
+func NewPrior(snap *source.Snapshot, l Ledger, outdated []review.OutdatedMark) *Prior {
 	n := snap.FileCount()
-	p := &Prior{snap: snap, reviewed: make([]*Reviewed, n), states: make([]State, n), ledger: l}
+	p := &Prior{snap: snap, viewed: make([]*Viewed, n), states: make([]State, n), ledger: l}
+	for _, m := range outdated {
+		p.viewed[m.File] = &Viewed{Version: m.Version, Whitespace: m.Whitespace}
+	}
 	byKey := make(map[FileKey]int, n)
 	for i := range n {
 		f := snap.File(i)
 		byKey[KeyOf(f)] = i
-		r, ok := l.Reviewed(KeyOf(f))
-		if !ok {
-			continue
+		if r, ok := l.Reviewed(KeyOf(f)); ok && (p.viewed[i] == nil || p.viewed[i].Version == r.Version) {
+			p.viewed[i] = &Viewed{At: r.At, Version: r.Version, Whitespace: r.Whitespace}
 		}
-		p.reviewed[i] = &r
-		p.states[i] = stateOf(VersionOf(f), r.Version)
+		if v := p.viewed[i]; v != nil {
+			p.states[i] = stateOf(f.Version(), v.Version)
+		}
 	}
 	for _, e := range l.Comments().Items {
 		pc := PriorComment{Earlier: e, File: -1, Status: StatusUnplaced}
@@ -141,7 +154,14 @@ func NewPrior(snap *source.Snapshot, l Ledger) *Prior {
 	return p
 }
 
-func stateOf(cur, rev Version) State {
+// On returns p for snap, which has the same files as p's snapshot (source.Snapshot.SameFiles).
+func (p *Prior) On(snap *source.Snapshot) *Prior {
+	q := *p
+	q.snap = snap
+	return &q
+}
+
+func stateOf(cur, rev source.FileVersion) State {
 	switch newSame, oldSame := cur.New == rev.New, cur.Old == rev.Old; {
 	case newSame && oldSame:
 		return StateSame
@@ -176,18 +196,18 @@ func (p *Prior) LastAt() time.Time { return p.ledger.LastAt() }
 // HideWhitespace is the setting a new draft starts with (REQ-DIFF-012).
 func (p *Prior) HideWhitespace() bool { return p.ledger.HideWhitespace() }
 
-// State returns file i's round state and, unless unreviewed, its reviewed version.
-func (p *Prior) State(i int) (State, Reviewed) {
-	if p.reviewed[i] == nil {
-		return StateUnreviewed, Reviewed{}
+// State returns file i's round state and, unless unreviewed, its previously viewed version.
+func (p *Prior) State(i int) (State, Viewed) {
+	if p.viewed[i] == nil {
+		return StateUnreviewed, Viewed{}
 	}
-	return p.states[i], *p.reviewed[i]
+	return p.states[i], *p.viewed[i]
 }
 
 // Unchanged reports whether a file in state st, reviewed with whitespace hidden when reviewedWs,
 // is reviewed unchanged under the Hide whitespace setting hide (Definitions: reviewed unchanged):
 // a version reviewed with whitespace hidden may differ in whitespace, so it counts only while
-// whitespace stays hidden. The web UI applies the same rule as the setting changes.
+// whitespace stays hidden.
 func Unchanged(st State, reviewedWs, hide bool) bool {
 	return st == StateSame && (!reviewedWs || hide)
 }
@@ -197,7 +217,7 @@ func Unchanged(st State, reviewedWs, hide bool) bool {
 // order.
 func (p *Prior) PresetMarks() []review.Mark {
 	var marks []review.Mark
-	for i, r := range p.reviewed {
+	for i, r := range p.viewed {
 		if r != nil && Unchanged(p.states[i], r.Whitespace, p.ledger.HideWhitespace()) {
 			marks = append(marks, review.Mark{File: i, Whitespace: r.Whitespace})
 		}
@@ -227,22 +247,22 @@ type Fallback int
 const (
 	// NoFallback is a file shown with its interdiff.
 	NoFallback Fallback = iota
-	// FallbackNotChanged is a file not changed since review, or with no current or reviewed new
-	// side to compare.
+	// FallbackNotChanged is a file not changed since its previous view, or with no current or
+	// previously viewed new side to compare.
 	FallbackNotChanged
-	// FallbackMissing is a file whose reviewed blob is gone.
+	// FallbackMissing is a file whose previously viewed blob is gone.
 	FallbackMissing
 	// FallbackNotText is a file whose versions are not comparable as text.
 	FallbackNotText
 )
 
-// reviewedNew returns file i's reviewed new side, or false when i is not changed since review or
-// either new side is absent.
-func (p *Prior) reviewedNew(i int) (source.Blob, bool, error) {
+// viewedNew returns file i's previously viewed new side, or false when i is not changed since its
+// previous view or either new side is absent.
+func (p *Prior) viewedNew(i int) (source.Blob, bool, error) {
 	if i < 0 || i >= len(p.states) {
 		return source.Blob{}, false, fmt.Errorf("file index %d out of range", i)
 	}
-	r := p.reviewed[i]
+	r := p.viewed[i]
 	if r == nil || !p.states[i].Changed() || r.Version.New == (source.Blob{}) || !p.snap.File(i).HasSide(source.SideNew) {
 		return source.Blob{}, false, nil
 	}
@@ -264,7 +284,7 @@ func fallbackOf(err error) (Fallback, bool) {
 // Since returns file i's interdiff (REQ-RND-010). When the file has none,
 // it returns the reason and a zero diff, and the caller shows the snapshot diff.
 func (p *Prior) Since(ctx context.Context, i int) (source.FileDiff, Fallback, error) {
-	from, ok, err := p.reviewedNew(i)
+	from, ok, err := p.viewedNew(i)
 	if err != nil || !ok {
 		return source.FileDiff{}, FallbackNotChanged, err
 	}

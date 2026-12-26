@@ -57,8 +57,9 @@ var ErrBusy = errors.New("the draft changed during the refresh; try again")
 // display path, else the one with its file's new or old path, else to the review; a line or range
 // comment goes to the same lines of the file with the same path on its side, as the diff from the
 // old side's blob to the new side's maps them, else to its file as a file comment would go.
-// Comments keep ID, author, body and order and get a new Version. A viewed mark is kept when a file
-// has the same paths, modes and blobs. Summary and Hide whitespace are kept. A draft already in the
+// Comments keep ID, author, body and order and get a new Version. A viewed mark goes to the file
+// with the same paths, where it is outdated while the file's version is not the one it was set on.
+// Summary and Hide whitespace are kept. A draft already in the
 // new store is moved aside, the new draft saved, and the replaced draft deleted.
 //
 // Carrying over reads both snapshots and runs git without the lock; mutations meanwhile make it fail
@@ -173,9 +174,10 @@ func carry(ctx context.Context, from, to *view, val *validator, diffs map[sideFi
 		c.Target, c.File = t, file
 		next.comments[c.ID] = c
 	}
-	for i, ws := range st.viewed {
-		if j, ok := sameFile(from, to, i); ok {
-			next.viewed[j] = ws
+	for i, m := range st.viewed {
+		f := from.snap.File(i)
+		if j, ok := to.fileByPaths(f.OldPath, f.NewPath); ok {
+			next.viewed[j] = m
 		}
 	}
 	return next, moved, nil
@@ -264,20 +266,4 @@ func carryFile(from, to *view, c Comment) (Target, int, error) {
 	}
 	t, err := FileTarget(to.snap.File(j).Path())
 	return t, j, err
-}
-
-// sameFile returns the file of to that is file i of from: the same paths, modes and blobs.
-func sameFile(from, to *view, i int) (int, bool) {
-	f := from.snap.File(i)
-	m, path := to.paths.new, f.NewPath
-	if path == "" {
-		m, path = to.paths.old, f.OldPath
-	}
-	j, ok := m[path]
-	if !ok {
-		return 0, false
-	}
-	g := to.snap.File(j)
-	same := f.OldPath == g.OldPath && f.NewPath == g.NewPath && f.SideBlob(Old) == g.SideBlob(Old) && f.SideBlob(New) == g.SideBlob(New)
-	return j, same
 }

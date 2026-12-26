@@ -20,10 +20,10 @@ type Span struct {
 	Text  string
 }
 
-// Class is the CSS class suffix of a token. Its zero value is plain text.
+// Class is the kind of a token. Its zero value is plain text.
 type Class string
 
-// Classes sent to the UI. They are CSS class suffixes.
+// Classes sent to the UI.
 const (
 	ClassPlain    Class = ""
 	ClassKeyword  Class = "k"

@@ -65,7 +65,6 @@ type Model struct {
 	focus      Focus
 	button     Button
 	agentOnly  bool
-	noSummary  bool // the summary cannot have the focus
 }
 
 // Focus returns the part that has the keys.
@@ -80,28 +79,12 @@ func (m *Model) Next() {
 	case m.focus == Buttons && m.button < Send:
 		m.button++
 	case m.focus == Buttons:
-		m.focusSummary()
+		m.focus = Summary
 	default:
 		m.focus++
 		m.button = Discard
 	}
 	m.scroll()
-}
-
-// AllowSummary says whether the summary can have the focus. Without it, the comments have the focus instead.
-func (m *Model) AllowSummary(allowed bool) {
-	m.noSummary = !allowed
-	if m.focus == Summary {
-		m.focusSummary()
-	}
-	m.scroll()
-}
-
-func (m *Model) focusSummary() {
-	m.focus = Summary
-	if m.noSummary {
-		m.focus = Comments
-	}
 }
 
 // SetComments replaces the comments. The cursor stays on its comment, or on its row when that is gone.
@@ -187,7 +170,7 @@ func (m *Model) Click(x, y, summary int) bool {
 	line := y - summary - m.Space() - 1
 	switch {
 	case y < summary:
-		m.focusSummary()
+		m.focus = Summary
 	case 0 <= line && line < m.listHeight()/each*each && m.top+line/each < m.count():
 		m.focus, m.cursor = Comments, m.top+line/each
 	}

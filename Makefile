@@ -5,9 +5,9 @@ GOLANGCI_LINT_VERSION := v2.15.0
 RVW := $(BIN)/rvw
 export GOBIN := $(BIN)
 
-.PHONY: check fmt-check lint test test-race vet build dependencies web web-check web-test design
+.PHONY: check fmt-check lint test test-race vet build dependencies
 
-check: fmt-check dependencies web-check lint web-test test test-race vet build
+check: fmt-check dependencies lint test test-race vet build
 
 fmt-check:
 	@test -z "$$(gofmt -l $(GO_FILES))" || { \
@@ -16,9 +16,8 @@ fmt-check:
 		exit 1; \
 	}
 
-lint: $(BIN)/golangci-lint web/node_modules
+lint: $(BIN)/golangci-lint
 	$(BIN)/golangci-lint run
-	cd web && npm run lint
 
 $(BIN)/golangci-lint: go.mod .golangci.yml Makefile | $(BIN)
 	$(GO) install github.com/golangci/golangci-lint/v2/cmd/golangci-lint@$(GOLANGCI_LINT_VERSION)
@@ -44,27 +43,9 @@ dependencies:
 	$(GO) mod verify
 	$(GO) list -m -mod=readonly all >/dev/null
 
-web-test: web/node_modules
-	cd web && npm test
-
-# web/dist is committed and embedded so `go install` needs no Node.
-web: web/node_modules
-	cd web && npm run build
-
-web/node_modules: web/package.json web/package-lock.json
-	cd web && npm ci
-	@touch $@
-
-web-check: web/node_modules
-	cd web && npm run build -- --check
-	@test -z "$$(git status --porcelain -- web/dist)" || { echo "web/dist is not committed: run make web and commit it" >&2; git status --short -- web/dist >&2; exit 1; }
-
-design:
-	node web/scripts/design.mjs --write
-
 build: $(RVW)
 
-$(RVW): $(GO_FILES) go.mod go.sum $(wildcard web/dist/*) | $(BIN)
+$(RVW): $(GO_FILES) go.mod go.sum | $(BIN)
 	$(GO) build -o $@ ./cmd/rvw
 
 $(BIN):

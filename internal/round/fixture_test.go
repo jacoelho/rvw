@@ -357,7 +357,7 @@ const day = 24 * time.Hour
 func regular(id string) source.Blob { return source.Blob{Mode: "100644", ID: id} }
 
 // marked returns a delivery, at the given time, of snapshot snap marking each key with its version.
-func marked(at time.Time, snap round.Snapshot, versions map[round.FileKey]round.Version) round.Delivery {
+func marked(at time.Time, snap round.Snapshot, versions map[round.FileKey]source.FileVersion) round.Delivery {
 	d := round.Delivery{At: at, Snapshot: snap, Reviewed: map[round.FileKey]round.Reviewed{}}
 	for k, v := range versions {
 		d.Reviewed[k] = round.Reviewed{At: at, Snapshot: snap, Version: v}
@@ -367,6 +367,6 @@ func marked(at time.Time, snap round.Snapshot, versions map[round.FileKey]round.
 
 func modified(path string) round.FileKey { return round.FileKey{OldPath: path, NewPath: path} }
 
-func modVersion(oldID, newID string) round.Version {
-	return round.Version{Old: regular(oldID), New: regular(newID)}
+func modVersion(oldID, newID string) source.FileVersion {
+	return source.FileVersion{Old: regular(oldID), New: regular(newID)}
 }

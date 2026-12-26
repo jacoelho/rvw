@@ -15,7 +15,7 @@ const MaxChars = 1000
 // their words adds nothing to the line's own deleted or added colour.
 const maxEdits = 256
 
-// Range is a changed span [start, end) in UTF-16 code units, the unit JavaScript strings index by.
+// Range is a changed span [start, end) in UTF-16 code units.
 type Range [2]int
 
 // Bytes returns the byte ranges of s that rs covers.

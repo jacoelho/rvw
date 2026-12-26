@@ -163,7 +163,7 @@ func (m *root) reloadFile() tea.Cmd {
 	return cmd
 }
 
-// changedSince reports whether the agent changed a file after the human reviewed it.
+// changedSince reports whether the agent changed a file after the human viewed it, in this review or an earlier one.
 func changedSince(r reviewapi.Round) bool {
 	return r.State == reviewapi.RoundChanged || r.State == reviewapi.RoundChangedAndBase
 }
@@ -173,20 +173,21 @@ func (m *root) unchanged(r reviewapi.Round) bool {
 	return r.State == reviewapi.RoundSame && (!r.ReviewedWs || m.session.HideWhitespace)
 }
 
-// setRounds works out what happened to the files since the last review.
 func (m *root) setRounds() {
-	m.facts.Tags, m.round, m.sinceOffered = nil, "", false
-	if m.session.LastReviewAt.IsZero() {
-		return
-	}
-	m.facts.Tags = make(map[int]string)
-	changed, added, same, whitespace := 0, 0, 0, 0
+	m.facts.Tags, m.round, m.sinceOffered = make(map[int]string), "", false
+	changed, unseen, added, same, whitespace := 0, 0, 0, 0, 0
 	for i, f := range m.session.Files {
 		switch {
 		case f.Round.State == "":
 			added++
 		case changedSince(f.Round):
-			changed++
+			m.sinceOffered = true
+			switch {
+			case !f.Round.ReviewedAt.IsZero():
+				changed++
+			case !m.facts.Viewed[i]:
+				unseen++
+			}
 			m.facts.Tags[i] = "Δ"
 		case f.Round.State == reviewapi.RoundBaseChanged:
 			m.facts.Tags[i] = "base"
@@ -199,12 +200,27 @@ func (m *root) setRounds() {
 	if m.session.HideWhitespace {
 		whitespace = len(m.whitespace)
 	}
-	m.sinceOffered = changed > 0
+	them := "them"
+	if unseen == 1 {
+		them = "it"
+	}
+	if m.session.LastReviewAt.IsZero() {
+		if unseen > 0 {
+			m.round = fmt.Sprintf("%s changed since you viewed %s.", plural(unseen, "file"), them)
+		}
+		return
+	}
 	var counts []string
 	for _, c := range []struct {
 		text string
 		n    int
-	}{{"changed since", changed}, {"new", added}, {"reviewed unchanged", same}, {"whitespace only", whitespace}} {
+	}{
+		{"changed since", changed},
+		{"changed since you viewed " + them + " in this review", unseen},
+		{"new", added},
+		{"reviewed unchanged", same},
+		{"whitespace only", whitespace},
+	} {
 		if c.n > 0 {
 			counts = append(counts, fmt.Sprintf("%d %s", c.n, c.text))
 		}
@@ -216,7 +232,7 @@ func (m *root) setRounds() {
 	m.round += "."
 }
 
-// scopeOf returns the changes to show of a file: those since the last review where it has any.
+// scopeOf returns the changes to show of a file: those since its previous view where it has any.
 func (m *root) scopeOf(file int) reviewapi.FileScope {
 	if m.sinceOffered && m.scope == reviewapi.ScopeSince && changedSince(m.session.Files[file].Round) {
 		return reviewapi.ScopeSince
@@ -225,20 +241,19 @@ func (m *root) scopeOf(file int) reviewapi.FileScope {
 }
 
 func (m *root) toggleScope() tea.Cmd {
-	m.scope, m.flash = reviewapi.ScopeSince, "Files changed since the last review show those changes."
+	m.scope, m.flash = reviewapi.ScopeSince, "Files changed since their previous view show those changes."
 	if m.sinceOffered && m.file.Scope == reviewapi.ScopeSince && m.shown != none {
 		m.scope, m.flash = reviewapi.ScopeAll, "Files show all changes."
 	}
 	return m.reloadFile()
 }
 
-// roundText says in the title of the diff how the file compares with the reviewed one, and which changes show.
+// roundText says in the title of the diff how the file compares with the previously viewed one, and which changes show.
 func (m *root) roundText(file int) string {
-	if m.session.LastReviewAt.IsZero() {
-		return ""
-	}
 	r := m.session.Files[file].Round
 	switch {
+	case r.State == "" && m.session.LastReviewAt.IsZero():
+		return ""
 	case r.State == "":
 		return "new since review"
 	case r.State == reviewapi.RoundBaseChanged:
@@ -248,9 +263,31 @@ func (m *root) roundText(file int) string {
 	case r.State == reviewapi.RoundSame:
 		return "reviewed with whitespace hidden"
 	case m.shown == file && m.file.Scope == reviewapi.ScopeSince:
-		return "changes since review"
+		return "since previous view, a: all"
+	case m.scope == reviewapi.ScopeAll:
+		return "all changes, a: since previous view"
 	}
-	return "changed since review, all shown"
+	return "changed since previous view, all shown"
+}
+
+// countText puts the counts of the changes since the previous view before those of the file while only the former show.
+func (m *root) countText(file int) string {
+	c, counted := m.facts.Counts[file]
+	if !counted {
+		return ""
+	}
+	all := filetree.CountText(c)
+	if m.shown != file || m.file.Scope != reviewapi.ScopeSince {
+		return all
+	}
+	var since reviewapi.FileCount
+	for _, h := range m.file.Hunks {
+		for _, b := range h.Blocks {
+			since.Added += len(b.Add)
+			since.Deleted += len(b.Del)
+		}
+	}
+	return filetree.CountText(since) + " of " + all
 }
 
 // notice is the row above the bottom row.
