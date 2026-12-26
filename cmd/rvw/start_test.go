@@ -3,6 +3,8 @@
 package main
 
 import (
+	"bytes"
+	"log/slog"
 	"path/filepath"
 	"strings"
 	"syscall"
@@ -15,13 +17,14 @@ import (
 func terminalWorld(t *testing.T) *support.World {
 	t.Helper()
 	w := support.NewWorld(t)
-	w.RecordCalls("open")
 	w.Write("kettle.txt", "water\n")
 	w.Commit("base")
 	w.Write("kettle.txt", "tea\n")
 	w.Commit("change")
 	return w
 }
+
+const waitsForAttach = "the review waits: run rvw attach"
 
 func checkNoTerminalUI(t *testing.T, terminal *support.Terminal) {
 	t.Helper()
@@ -34,16 +37,16 @@ func waitForUI(terminal *support.Terminal) {
 	terminal.WaitFor("the terminal UI", func(s support.Screen) bool { return s.Alternate && s.Contains("kettle.txt") })
 }
 
-func TestTerminalThatCannotDrawGetsTheBrowser(t *testing.T) {
+func TestTerminalThatCannotDrawIsToldToAttach(t *testing.T) {
 	t.Parallel()
 	w := terminalWorld(t)
 	w.Env = []string{"TERM=dumb"}
 	terminal := w.StartTerminal(support.TerminalOptions{}, rvwBin, "last")
-	w.WaitCall("open")
+	terminal.WaitFor("how to open the review", func(s support.Screen) bool { return s.Contains(waitsForAttach) })
 	checkNoTerminalUI(t, terminal)
 }
 
-func TestBackgroundJobGetsTheBrowser(t *testing.T) {
+func TestBackgroundJobIsToldToAttach(t *testing.T) {
 	t.Parallel()
 	w := terminalWorld(t)
 	const script = `set -m; "$0" last & while [ ! -e stop ]; do sleep 0.05; done; kill $!; wait`
@@ -53,7 +56,7 @@ func TestBackgroundJobGetsTheBrowser(t *testing.T) {
 		w.Write("stop", "")
 		terminal.WaitExit()
 	}()
-	w.WaitCall("open")
+	terminal.WaitFor("how to open the review", func(s support.Screen) bool { return s.Contains(waitsForAttach) })
 	checkNoTerminalUI(t, terminal)
 }
 
@@ -68,11 +71,31 @@ func TestQuittingTheTerminalUIEndsTheReviewItStarted(t *testing.T) {
 	terminal.WaitFor("why rvw still runs", func(s support.Screen) bool {
 		return !s.Alternate && s.Contains("rvw ends in 10 seconds")
 	})
-	if code := terminal.WaitExit(); code != exitPageClosed {
-		t.Errorf("exit %d, want %d", code, exitPageClosed)
+	if code := terminal.WaitExit(); code != exitClosed {
+		t.Errorf("exit %d, want %d", code, exitClosed)
 	}
-	if calls := w.Calls("open"); len(calls) != 0 {
-		t.Errorf("the browser was opened: %q", calls)
+}
+
+func TestWithoutTheTerminalUITheReviewSaysWhetherItWaits(t *testing.T) {
+	t.Parallel()
+	connected := make(chan struct{})
+	close(connected)
+	for name, tc := range map[string]struct {
+		attached <-chan struct{}
+		want     string
+	}{
+		"no terminal UI connected": {make(chan struct{}), waitsForAttach},
+		"one connected before":     {connected, "rvw ends in 10 seconds"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			var notes bytes.Buffer
+			o := opener{msg: slog.New(slog.NewTextHandler(&notes, nil)), attached: tc.attached}
+			o.sayNext()
+			if !strings.Contains(notes.String(), tc.want) {
+				t.Errorf("rvw says %q, want %q", notes.String(), tc.want)
+			}
+		})
 	}
 }
 
@@ -111,7 +134,7 @@ func TestAttachToAnUnknownReviewNamesIt(t *testing.T) {
 func TestAttachWarnsWhenAChangeMayNotBeSaved(t *testing.T) {
 	t.Parallel()
 	w := terminalWorld(t)
-	server := w.Start(rvwBin, "last", "--web")
+	server := w.Start(rvwBin, "last")
 	terminal := w.StartTerminal(support.TerminalOptions{}, rvwBin, "attach")
 	terminal.WaitFor("the diff", func(s support.Screen) bool { return s.Contains("tea") })
 	server.Signal(syscall.SIGSTOP)

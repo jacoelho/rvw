@@ -145,7 +145,6 @@ linters:
             - github.com/jacoelho/rvw/internal/server$
             - github.com/jacoelho/rvw/internal/source$
             - github.com/jacoelho/rvw/internal/tui$
-            - github.com/jacoelho/rvw/web$
             - golang.org/x/sys/unix$
 
         server-production:

@@ -22,6 +22,8 @@ reconciliation or rate-limit handling. This deletes the largest and riskiest par
 
 ### Q-04 — Browser UI replaces the TUI; project-owned renderer
 
+Superseded by [Q-75](#q-75--terminal-ui-only) in contract revision 26: the terminal UI is the only one. The project-owned renderer stays.
+
 Decided 2026-11-04 (web UI) and 2026-11-05 ("avoid pierre libraries and implement ourselves"). The diff renderer, file
 tree and virtual scroller are project code. Reference ideas from Pierre (`@pierre/diffs`, `@pierre/trees`) only as
 design input:
@@ -230,6 +232,8 @@ human-curated seed. Any content change is a new review. There is deliberately no
 snapshots in v1 (Q-17).
 
 ### Q-15 — Browser opening under agent sandboxes
+
+Superseded in contract revision 26 by [Q-75](#q-75--terminal-ui-only): rvw opens no browser.
 
 Unverified: whether `open` works when Claude Code runs `rvw` under its sandbox. REQ-SES-002 makes failure harmless,
 since the URL is on stderr and the agent can show it to the human. Check this manually.
@@ -471,6 +475,8 @@ explained, and an agent would have to decide what its absence means.
 
 ### Q-32 — Quoted code and in-place editing in the Finish dialog
 
+[Q-75](#q-75--terminal-ui-only) drops the quoted code of the list; editing in place stays.
+
 Proposed on 2026-11-05 for contract revision 2; not accepted. Show closed the dialog and scrolled to the comment in
 its file, which the repository owner found distracting. The dialog now shows each line or range comment's quoted code,
 the same lines as the result (REQ-OUT-006), and clicking a comment's text edits it in place. The UI reads quotes from
@@ -686,6 +692,8 @@ Rejected:
 
 ### Q-42 — Closing the review page ends the session
 
+Superseded in contract revision 26 by [Q-75](#q-75--terminal-ui-only) for the close notice of a page: only a held presence connection counts. The 10 s grace and exit status 4 stay.
+
 Decided by the repository owner on 2026-11-05. Proposed for contract revision 2 (new REQ-SES-012, and changes to
 REQ-SES-003, REQ-AGT-001 and AC-SES-001); not accepted with it.
 
@@ -842,6 +850,8 @@ Rejected:
 
 ### Q-46 — One editor transition at a time
 
+Describes the browser UI, which [Q-75](#q-75--terminal-ui-only) removes. The terminal UI has its own code for this.
+
 Decided on 2026-11-05 (implementation), from an architecture review.
 
 Leaving the diff view's open editor is one gate, `FileView.leaveEditor`, for every transition: opening another
@@ -865,6 +875,8 @@ Rejected:
 - A `switchingEditor` check in each caller: that duplicated policy caused the defect.
 
 ### Q-47 — Search palette
+
+[Q-75](#q-75--terminal-ui-only) removes the browser palette; the terminal UI keeps its rules.
 
 Decided on 2026-11-05/06: the repository owner asked for a ⌘K palette that finds changed files by fuzzy path, goes
 to `path:line` and `:line`, and searches text with `#text` (REQ-NAV-006, REQ-NAV-007, AC-NAV-003). The rest is
@@ -959,6 +971,8 @@ Done with the acceptance of contract revision 1 (2026-11-05):
   Q-04 and Q-05; the analysis is since deleted.
 
 ### Q-48 — Line selection and a stable view
+
+[Q-75](#q-75--terminal-ui-only) removes the browser code; the terminal UI keeps the behaviour.
 
 Proposed on 2026-11-06 for contract revision 2; not accepted. The repository owner asked for drag-select for
 multi-line ranges and for the scroll jump to be fixed, 2026-11-06. REQ-CMT-008 and REQ-DIFF-010 record the
@@ -1094,6 +1108,8 @@ draft and ledger requirements naming a path and a reason), not how a line is lai
   reader had to match each sentence to find a path or the URL inside it.
 
 ### Q-51 — Line wrapping
+
+[Q-75](#q-75--terminal-ui-only) removes the browser code; the terminal UI wraps lines and does not save the setting.
 
 Proposed on 2026-11-06 for contract revision 4, which the repository owner accepted on 2026-11-06. The owner compared rvw with diffshub
 (`@pierre/diffs`, whose `overflow` option wraps or scrolls) and asked for its options, 2026-11-06. REQ-DIFF-013
@@ -1459,6 +1475,8 @@ Rejected:
 
 ### Q-60 — The page's lifecycle is one mode
 
+Describes the browser UI, which [Q-75](#q-75--terminal-ui-only) removes. The terminal UI has its own code for this.
+
 Proposed on 2026-11-18, within contract revision 12; no requirement changes. The page held its lifecycle in three
 fields, `ended`, `refreshing` and `supersededBanner`, and a refresh that moved the review called `location.reload()`
 directly. The human can open Finish or a comment editor while a refresh is in flight, so text typed then was lost on
@@ -1574,6 +1592,8 @@ Rejected:
   with them, and stdout stays reserved for the review result.
 
 ### Q-63 — Agent diagrams of the change
+
+[Q-75](#q-75--terminal-ui-only) removes the browser drawing with pele; the terminal UI draws with `github.com/jacoelho/lines` (Q-72).
 
 Accepted by the repository owner on 2026-12-10 for contract revision 16. Review steps (Q-61) order the files, but a
 reader of a large change also needs its shape: which parts exist, and what calls or feeds what. The owner asked for
@@ -1800,6 +1820,8 @@ Rejected:
 
 ## Q-67 — Sidebar views
 
+Describes the browser UI, which [Q-75](#q-75--terminal-ui-only) removes. The terminal UI has its own code for this.
+
 Accepted by the repository owner on 2026-12-10 for contract revision 19. Dogfooding revision 18, the owner found that the Interface changes
 entry did not read as something to click, and that the diagrams and the entry above the file list made it unclear
 where each part started. Of three mocks (sections with the files folding open, tabs at the top of the sidebar, and an
@@ -1883,6 +1905,8 @@ Proposed for revision 21. The accepted history through Q-68 remains intact.
 
 ## Q-70 — Hidden characters shown as marks
 
+[Q-75](#q-75--terminal-ui-only) removes the page's copy of the rule; `internal/visible` is the only one.
+
 Accepted by the repository owner on 2026-12-22 for contract revision 22 (REQ-DIFF-014). rvw displayed bidirectional controls and zero-width characters as the browser
 does: reordered or not at all. A reviewer could approve code that reads differently from what the compiler sees.
 
@@ -1932,6 +1956,8 @@ Rejected:
 
 ## Q-72 — Terminal UI
 
+[Q-75](#q-75--terminal-ui-only) removes the browser as the place a review opens when there is no terminal, and the refusal to open a comment that the text field would change.
+
 Accepted by the repository owner on 2026-12-22 for contract revision 23. Agents run inside terminal
 multiplexers such as Rex and herdr, where a browser window takes the human away from the agent. rvw therefore gets a
 terminal UI for the same review.
@@ -1972,6 +1998,8 @@ Rejected:
 
 ## Q-73 — Package graph derived from imports
 
+[Q-75](#q-75--terminal-ui-only) removes the browser's change graph; the drawing of one package stays.
+
 Accepted with contract revision 24 on 2026-12-23. It narrows Q-63's rejection of diagrams that rvw derives from the
 change. The owner asked on 2026-12-22 for a view of which package imports which, with the change marked on it, and on
 2026-12-23 chose its two forms from mocks drawn over real commits of rvw and cockroach.
@@ -2004,3 +2032,72 @@ Rejected:
   limit of 60 nodes and 150 edges for a diagram is too small to explore from.
 - **`go list`.** It needs the toolchain and files on disk for both sides, and it reports one build variant.
 - **Importers and imports outside the repository.** They multiply the packages, and `go.mod` already shows a new dependency.
+
+## Q-74 — What changed since a file was viewed
+
+Accepted with contract revision 26 on 2026-12-26. The owner marks files viewed between refreshes. A refresh cleared the mark of
+each file that had changed, and the whole diff of that file came back, so the human read again what they had already read.
+
+Decision: a viewed mark holds the file version it was set on, and a refresh keeps it. While that version is not the file's, the
+mark is outdated: the file counts as not viewed, and it opens on the changes since that version, with the interdiff that review
+rounds already had (Q-49). The previously viewed version is the outdated mark's, or the ledger's when there is none.
+
+The states are fixed when a snapshot is served. If a new mark took effect at once, the diff under the cursor would become empty
+the moment the human marked it.
+
+Finish records only marks that are set. An outdated mark says what the human saw in an unfinished review, not what they
+delivered as viewed. If the ledger recorded it, the next review would hide changes whose review was never delivered.
+
+No ref keeps the blob of an outdated mark. Q-49 rejected relying on Git's two weeks before pruning for the ledger, which lives for 30 days. A
+draft in use is much younger, and a lost blob only brings back the full diff, with a sentence that says so.
+
+Known limits:
+
+- The version is lost when the review ends before the file is marked again, and when `rvw` starts again after the code changed,
+  because the draft belongs to one snapshot.
+- A file that leaves the change for one refresh and comes back shows its whole diff again.
+- Clearing a mark deletes its version, so a mark cleared by accident brings the whole file back after the next refresh.
+- A file marked while whitespace was hidden does not show whitespace changes that were already there.
+- An older `rvw` rejects a draft that holds an outdated mark and moves it aside.
+
+Rejected:
+
+- **A hash for each hunk.** It would carry marks for parts of a file, but it adds a second identity beside the file version, and
+  hunks change when their context does.
+- **The previous snapshot as the baseline for files never viewed.** It would show less than the human has to read.
+- **A new version of the draft format.** Its member is optional and an old draft reads as before, so there is nothing to migrate.
+
+## Q-75 — Terminal UI only
+
+Accepted with contract revision 26 on 2026-12-26. The owner asked on 2026-12-26 to remove the browser UI and to keep the terminal UI.
+
+Decision: delete `web/`, the page's routes, its Content Security Policy, its close notice and `--web`. The loopback server
+stays, because the terminal UI is its client and a pane is another process (Q-72). No URL is printed any more, so the token
+stands only in the private lock record.
+
+Without a terminal or a pane, `rvw` keeps serving and says on stderr to run `rvw attach` in the worktree. A seed and the agent's
+place in its work survive until the human attaches.
+
+The text field of the terminal UI cannot hold control characters or more than 10,000 lines. The browser was the way to open such a comment.
+The terminal UI now opens it reduced and says so, and saves nothing unless the human edits it.
+
+What the browser had and the terminal UI does not: the change graph of all changed packages, the quoted code of each comment
+in the Finish list, and a saved Wrap lines setting.
+
+Rejected:
+
+- **Ending the review when no terminal can open.** The agent would have to start again, and the human could not attach.
+- **Calling `review` directly instead of HTTP.** Q-72's reason holds: a pane is another process, and the draft has one writer.
+- **Keeping the browser UI without new work on it.** Each feature would still need two presentations or a rule for the difference.
+
+## Q-76 — Questions from the agent
+
+Accepted with contract revision 26 on 2026-12-26. An agent that settles something the task left open should ask about it where
+the human reads the code. The skill tells it to seed at most five such questions as comments that begin with "Question:". For a
+risky or large change another agent, which has not seen the author's reasoning, writes them.
+
+A question left untouched is unanswered. The rule that a kept `agent` comment is accepted does not hold for it, because a human
+who overlooks a question has not agreed to anything.
+
+Rejected: **a question kind in the seed and the result.** Comments already carry a place, an author and an edit by the human. A new kind
+would change the seed, the draft, the result and the UI before anyone has used it.

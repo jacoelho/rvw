@@ -25,8 +25,6 @@ const quitLimit = 15 * time.Second
 func TestAttachToReviewOfThisWorktree(t *testing.T) {
 	t.Parallel()
 	w := support.NewWorld(t)
-	opened := filepath.Join(w.Root, "opened")
-	w.FakeProgram("open", "#!/bin/sh\necho \"$@\" >>'"+opened+"'\n")
 	w.Write("kettle.txt", "water\nboils slowly\nsteam\n")
 	w.Write("teapot.txt", "leaves\n")
 	w.Commit("base")
@@ -49,16 +47,12 @@ func TestAttachToReviewOfThisWorktree(t *testing.T) {
 
 	terminal := w.StartTerminal(support.TerminalOptions{}, binary, "attach")
 	screen := terminal.WaitFor("this worktree's files and the first file's changed lines",
-		showsAll("kettle.txt", "teapot.txt", "- boils slowly", "+ boils at once"))
+		support.ShowsAll("kettle.txt", "teapot.txt", "- boils slowly", "+ boils at once"))
 	for _, foreign := range []string{"saucer.txt", "porcelain"} {
 		if screen.Contains(foreign) {
 			t.Errorf("the terminal shows %q of the linked worktree:\n%s", foreign, screen)
 		}
 	}
-
-	urls := []string{reviewURL(here), reviewURL(there)}
-	slices.Sort(urls)
-	openedURLs(t, opened, len(urls)) // rvw stops a call to open that still runs when the review ends.
 
 	saveSummary(t, here, "Steep it longer.")
 	if reply := here.Do(support.Request{Method: http.MethodPost, Path: "/api/finish"}); reply.Status >= http.StatusBadRequest {
@@ -73,10 +67,6 @@ func TestAttachToReviewOfThisWorktree(t *testing.T) {
 	want := fmt.Sprintf("# Review\n\nSource: uncommitted changes (base %s, head %s)\n\n## Summary\n\n> Steep it longer.\n", base[:7], head[:7])
 	if got := here.Stdout(); got != want {
 		t.Errorf("stdout of the finished rvw = %q, want %q", got, want)
-	}
-
-	if got := openedURLs(t, opened, len(urls)); !slices.Equal(got, urls) {
-		t.Errorf("open was called with %q, want once with each of %q", got, urls)
 	}
 }
 
@@ -134,22 +124,16 @@ func TestQuitAsksAndKeepsDraft(t *testing.T) {
 		w := changedWorld(t)
 		p := w.Start(binary, "uncommitted")
 		saveSummary(t, p, summary)
+		other := attach(t, w, binary)
 		terminal := attach(t, w, binary)
 		declineQuit(t, terminal)
 		askToQuit(t, terminal, support.KeyCtrlC)
 		terminal.Send("y")
 		terminal.WaitExit()
 
-		for end := time.Now().Add(quitLimit); time.Now().Before(end); time.Sleep(time.Second) {
-			if !p.Running() {
-				break
-			}
-			if reply := p.Do(support.Request{Method: http.MethodGet, Path: "/api/status"}); reply.Status != http.StatusOK {
-				t.Fatalf("GET /api/status after the terminal quit: status %d: %s", reply.Status, reply.Body)
-			}
-		}
-		if !p.Running() {
-			t.Errorf("rvw ended within %v of the terminal's quit although another client polled it; stderr:\n%s", quitLimit, p.Stderr())
+		time.Sleep(quitLimit)
+		if !p.Running() || !other.Running() {
+			t.Errorf("the review ended within %v of the terminal's quit although another terminal shows it; stderr:\n%s", quitLimit, p.Stderr())
 		}
 	})
 
@@ -249,7 +233,7 @@ func TestPublicPackages(t *testing.T) {
 			public = append(public, path)
 		}
 	}
-	if want := []string{module + "/cmd/rvw", module + "/web"}; !slices.Equal(public, want) {
+	if want := []string{module + "/cmd/rvw"}; !slices.Equal(public, want) {
 		t.Errorf("packages outside internal and acceptance = %q, want only %q", public, want)
 	}
 }
@@ -266,7 +250,7 @@ func changedWorld(t *testing.T) *support.World {
 func attach(t *testing.T, w *support.World, binary string) *support.Terminal {
 	t.Helper()
 	terminal := w.StartTerminal(support.TerminalOptions{}, binary, "attach")
-	terminal.WaitFor("the changed file, its lines and the keys", showsAll("kettle.txt", "- boils slowly", "+ boils at once", "? keys"))
+	terminal.WaitFor("the changed file, its lines and the keys", support.ShowsAll("kettle.txt", "- boils slowly", "+ boils at once", "? keys"))
 	return terminal
 }
 
@@ -290,37 +274,12 @@ func declineQuit(t *testing.T, terminal *support.Terminal) {
 	})
 }
 
-func showsAll(texts ...string) func(support.Screen) bool {
-	return func(s support.Screen) bool {
-		return !slices.ContainsFunc(texts, func(text string) bool { return !s.Contains(text) })
-	}
-}
-
 func saveSummary(t *testing.T, p *support.Process, summary string) {
 	t.Helper()
 	reply := p.Do(support.Request{Method: http.MethodPut, Path: "/api/summary", Body: fmt.Sprintf(`{"summary":%q}`, summary)})
 	if reply.Status != http.StatusNoContent {
 		t.Fatalf("PUT /api/summary: status %d: %s", reply.Status, reply.Body)
 	}
-}
-
-func reviewURL(p *support.Process) string { return "http://" + p.Address + "/#token=" + p.Token }
-
-// openedURLs returns the sorted arguments of the calls to open. rvw does not wait for open, so it waits
-// for as many calls as there should be.
-func openedURLs(t *testing.T, path string, calls int) []string {
-	t.Helper()
-	var urls []string
-	eventually(func() bool {
-		data, err := os.ReadFile(path)
-		if err != nil && !os.IsNotExist(err) {
-			t.Fatal(err)
-		}
-		urls = strings.Fields(string(data))
-		return len(urls) >= calls
-	})
-	slices.Sort(urls)
-	return urls
 }
 
 func eventually(condition func() bool) bool {

@@ -63,32 +63,6 @@ func (v *view) result(ctx context.Context, st state) (Result, error) {
 	return r, nil
 }
 
-// Quotes returns the quotes of the comments with the given IDs, keyed by ID. IDs of comments that
-// do not exist, or quote nothing, are left out. Quoting reads blobs, so it runs on comments copied
-// under the lock without holding it.
-func (s *Session) Quotes(ctx context.Context, ids []string) (map[string]Quote, error) {
-	s.mu.Lock()
-	v := s.cur
-	cs := make([]Comment, 0, len(ids))
-	for _, id := range ids {
-		if c, ok := s.state.comments[id]; ok {
-			cs = append(cs, c)
-		}
-	}
-	s.mu.Unlock()
-	quotes, err := v.quote(ctx, cs)
-	if err != nil {
-		return nil, err
-	}
-	out := make(map[string]Quote, len(cs))
-	for k, c := range cs {
-		if kind := c.Target.Kind(); kind == TargetLine || kind == TargetRange {
-			out[c.ID] = quotes[k]
-		}
-	}
-	return out, nil
-}
-
 // quote reads the quote of each comment: out[k] is cs[k]'s, empty for a review or file comment.
 func (v *view) quote(ctx context.Context, cs []Comment) ([]Quote, error) {
 	var spans []quoteSpan

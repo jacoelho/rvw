@@ -49,10 +49,10 @@ type (
 // finishing is the open Finish screen.
 type finishing struct { //nolint:govet // fieldalignment: there is one
 	view    finish.Model
-	summary *composer.Model // nil when the terminal cannot edit the summary
-	note    string          // about the last request, until the next key
-	busy    bool            // a request runs, and only the focus moves
-	sending bool            // and it sends the review
+	summary *composer.Model
+	note    string // about the last request, until the next key
+	busy    bool   // a request runs, and only the focus moves
+	sending bool   // and it sends the review
 }
 
 // lastWords tell how a review ended that did not end well.
@@ -104,32 +104,30 @@ func (m *root) lastCopied(msg lastCopied) {
 	}
 }
 
+const summaryTitle = "Summary (optional)"
+
 func (m *root) openFinish() {
 	m.diff.EndSelection()
-	m.finish = &finishing{}
+	m.finish = &finishing{summary: composer.New(summaryTitle, m.session.Summary)}
 	m.finish.view.SetComments(m.session.Comments)
 	m.finish.view.SetEarlier(m.withoutFile())
-	m.setSummary(m.session.Summary)
 }
 
 // setSummary shows the saved summary, unless the human has changed the one shown.
 func (m *root) setSummary(saved string) {
 	m.session.Summary = saved
 	f := m.finish
-	if f == nil || f.summary != nil && f.summary.Changed() {
+	if f == nil || f.summary.Changed() {
 		return
 	}
-	if text, err := composer.New("Summary (optional)", saved); err != nil {
-		f.summary = nil
-	} else if f.summary == nil || f.summary.Text() != text.Text() {
+	if text := composer.New(summaryTitle, saved); f.summary.Text() != text.Text() {
 		f.summary = text
 	}
-	f.view.AllowSummary(f.summary != nil)
 }
 
 // unsaved reports whether quitting would lose text.
 func (m *root) unsaved() bool {
-	return m.editor != nil && m.editor.text.Changed() || m.finish != nil && m.finish.summary != nil && m.finish.summary.Changed()
+	return m.editor != nil && m.editor.text.Changed() || m.finish != nil && m.finish.summary.Changed()
 }
 
 func (m *root) pressButton() tea.Cmd {
@@ -149,7 +147,7 @@ func (m *root) pressButton() tea.Cmd {
 // settle saves the summary and goes on to the goal, after the changes that are queued.
 func (m *root) settle(to goal) tea.Cmd {
 	f := m.finish
-	changed := f.summary != nil && f.summary.Changed()
+	changed := f.summary.Changed()
 	if to == goalClose && !changed {
 		m.finish = nil
 		return nil
@@ -325,9 +323,7 @@ func (m *root) resizeFinish() {
 	f := m.finish
 	width, height := m.finishSize()
 	f.view.Resize(width, height)
-	if f.summary != nil {
-		f.summary.Resize(m.theme.Meter, width, f.view.SummaryHeight())
-	}
+	f.summary.Resize(m.theme.Meter, width, f.view.SummaryHeight())
 	if m.editor != nil {
 		m.editor.text.Resize(m.theme.Meter, width, f.view.EditorHeight())
 	}
@@ -339,8 +335,6 @@ func (m *root) drawnSummary() string {
 	width, _ := m.finishSize()
 	line := func(text string) string { return m.theme.Quiet.Render(m.theme.Meter.Fit(text, width)) }
 	switch {
-	case f.summary == nil:
-		return line("The summary has text that only the browser can edit.")
 	case f.view.SummaryHeight() > 0:
 		cursor := theme.CursorResting
 		if m.mode() == modeFinishSummary {

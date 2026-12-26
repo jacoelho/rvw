@@ -400,7 +400,6 @@ func TestSessionWriteFailureStillStartsAnalysis(t *testing.T) {
 	f.page("")
 	req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "http://"+f.addr+"/api/session", nil)
 	req.Header.Set("Authorization", "Bearer "+f.token)
-	req.Header.Set("Rvw-Page", testPage)
 	w := brokenResponse{httptest.NewRecorder()}
 	f.srv.HandlerForTest(f.addr).ServeHTTP(w, req)
 	if w.Code != http.StatusOK || waitDerived(t, f).State != "complete" {

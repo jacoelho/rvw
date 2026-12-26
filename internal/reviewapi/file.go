@@ -42,7 +42,7 @@ const (
 // FileScope is which diff of a file is asked for or shown.
 type FileScope string
 
-// The file scopes: the snapshot diff, or the interdiff since the last review.
+// The file scopes: the snapshot diff, or the interdiff since the previously viewed version.
 const (
 	ScopeAll   FileScope = "all"
 	ScopeSince FileScope = "since"

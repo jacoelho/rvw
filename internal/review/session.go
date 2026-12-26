@@ -74,23 +74,31 @@ const (
 // state is the draft content. It is copied before a mutation so a failed save leaves it intact.
 type state struct {
 	comments map[string]Comment
-	// viewed holds the files whose viewed mark is set, each with whether whitespace was hidden
-	// when the mark was set.
-	viewed         map[int]bool
+	// viewed holds each file's last viewed mark. The mark is set while its version is the file's
+	// version in the snapshot, and outdated otherwise.
+	viewed         map[int]mark
 	summary        string
 	bytes          int64 // total body bytes
 	hideWhitespace bool
 }
 
+// mark is a viewed mark: the file version it was set on, and whether whitespace was hidden then.
+type mark struct {
+	version    source.FileVersion
+	whitespace bool
+}
+
+func (m mark) outdated(f source.ChangedFile) bool { return m.version != f.Version() }
+
 func emptyState() state {
-	return state{comments: map[string]Comment{}, viewed: map[int]bool{}}
+	return state{comments: map[string]Comment{}, viewed: map[int]mark{}}
 }
 
 func (s state) clone() state {
 	c := s
 	c.comments = make(map[string]Comment, len(s.comments)+1)
 	maps.Copy(c.comments, s.comments)
-	c.viewed = make(map[int]bool, len(s.viewed)+1)
+	c.viewed = make(map[int]mark, len(s.viewed)+1)
 	maps.Copy(c.viewed, s.viewed)
 	return c
 }
@@ -196,7 +204,7 @@ func Start(ctx context.Context, store *Store, snap *source.Snapshot, fresh Fresh
 		if _, dup := seeded.viewed[m.File]; dup {
 			return nil, Opening{}, fmt.Errorf("two viewed marks for file index %d", m.File)
 		}
-		seeded.viewed[m.File] = m.Whitespace
+		seeded.viewed[m.File] = mark{version: snap.File(m.File).Version(), whitespace: m.Whitespace}
 	}
 	seeded.hideWhitespace = fresh.HideWhitespace
 	var o Opening
@@ -246,7 +254,7 @@ func Start(ctx context.Context, store *Store, snap *source.Snapshot, fresh Fresh
 // A draft that does not fit is an *InvalidError; any other error is a failure to read.
 //
 // Sequence numbers only order comments, so restored ones are renumbered 0..n-1 in their saved
-// order: numbering never grows across restarts, and stays exact in the UI's JavaScript numbers.
+// order: numbering never grows across restarts.
 func (s *Session) restore(ctx context.Context, d draftFile) (state, int64, error) {
 	v := validator{snap: s.cur.snap, paths: s.cur.paths}
 	next := emptyState()
@@ -283,11 +291,15 @@ func (s *Session) restore(ctx context.Context, d draftFile) (state, int64, error
 	next.summary = summary
 	next.hideWhitespace = d.HideWhitespace
 	for _, vf := range d.Viewed {
-		i, ok := s.fileByPaths(vf)
+		i, ok := s.cur.fileByPaths(vf.OldPath, vf.NewPath)
 		if !ok {
 			return state{}, 0, invalid("viewed file %q -> %q is not a changed file", vf.OldPath, vf.NewPath)
 		}
-		next.viewed[i] = vf.Whitespace
+		m, err := vf.mark(s.cur.snap.File(i))
+		if err != nil {
+			return state{}, 0, err
+		}
+		next.viewed[i] = m
 	}
 	return next, nextSeq, nil
 }
@@ -323,19 +335,17 @@ func (s *Session) restoreComment(ctx context.Context, v *validator, dc draftComm
 	}, nil
 }
 
-func (s *Session) fileByPaths(vf viewedFile) (int, bool) {
-	var i int
-	var ok bool
-	if vf.NewPath != "" {
-		i, ok = s.cur.paths.new[vf.NewPath]
-	} else {
-		i, ok = s.cur.paths.old[vf.OldPath]
+func (v *view) fileByPaths(oldPath, newPath string) (int, bool) {
+	m, path := v.paths.new, newPath
+	if path == "" {
+		m, path = v.paths.old, oldPath
 	}
+	i, ok := m[path]
 	if !ok {
 		return 0, false
 	}
-	f := s.cur.snap.File(i)
-	return i, f.OldPath == vf.OldPath && f.NewPath == vf.NewPath
+	f := v.snap.File(i)
+	return i, f.OldPath == oldPath && f.NewPath == newPath
 }
 
 // ValidateSeed checks seed against snap as Start does when no draft is restored, so a seed it
@@ -443,9 +453,8 @@ func (s *Session) commit(next state) error {
 func encode(snap *source.Snapshot, st state) draftFile {
 	viewed := []viewedFile{}
 	for i := range snap.FileCount() {
-		if ws, ok := st.viewed[i]; ok {
-			f := snap.File(i)
-			viewed = append(viewed, viewedFile{OldPath: f.OldPath, NewPath: f.NewPath, Whitespace: ws})
+		if m, ok := st.viewed[i]; ok {
+			viewed = append(viewed, viewedFileOf(snap.File(i), m))
 		}
 	}
 	return encodeDraft(st, sorted(st), viewed)
@@ -686,9 +695,9 @@ func (s *Session) DeleteComment(id string, version int64) error {
 	return s.DeleteComments(map[string]int64{id: version})
 }
 
-// DeleteComments removes each comment named in at, given the version the page showed, in one
+// DeleteComments removes each comment named in at, given the version the client showed, in one
 // draft change (REQ-CMT-013). If any named comment was saved since that version it deletes
-// nothing and fails with ErrStale, so a stale page cannot discard a newer edit (Q-27). Comments
+// nothing and fails with ErrStale, so a stale client cannot discard a newer edit (Q-27). Comments
 // not named are kept, and an absent id succeeds, so a resent delete does not fail.
 func (s *Session) DeleteComments(at map[string]int64) error {
 	for id := range at {
@@ -713,27 +722,30 @@ func (s *Session) DeleteComments(at map[string]int64) error {
 }
 
 // MarkViewed sets the viewed marks of files in one draft change (REQ-NAV-010). Each mark records
-// the current Hide whitespace setting, also when it was already set.
+// the file's version and the current Hide whitespace setting, also when it was already set.
 func (s *Session) MarkViewed(files []int) error {
 	return s.mutate(func(next *state) error {
 		if err := s.checkFiles(files); err != nil {
 			return err
 		}
 		for _, i := range files {
-			next.viewed[i] = next.hideWhitespace
+			next.viewed[i] = mark{version: s.cur.snap.File(i).Version(), whitespace: next.hideWhitespace}
 		}
 		return nil
 	})
 }
 
-// ClearViewed clears the viewed marks of files in one draft change (REQ-NAV-010).
+// ClearViewed clears the viewed marks of files in one draft change (REQ-NAV-010). It leaves an
+// outdated mark as it is.
 func (s *Session) ClearViewed(files []int) error {
 	return s.mutate(func(next *state) error {
 		if err := s.checkFiles(files); err != nil {
 			return err
 		}
 		for _, i := range files {
-			delete(next.viewed, i)
+			if m, ok := next.viewed[i]; ok && !m.outdated(s.cur.snap.File(i)) {
+				delete(next.viewed, i)
+			}
 		}
 		return nil
 	})
@@ -798,6 +810,8 @@ type Draft struct {
 	Comments []Comment // result order
 	Summary  string
 	Viewed   []Mark // by file index, ascending
+	// Outdated holds the outdated marks, by file index, ascending.
+	Outdated []OutdatedMark
 	// HideWhitespace is the Hide whitespace setting.
 	HideWhitespace bool
 }
@@ -809,14 +823,28 @@ type Mark struct {
 	Whitespace bool
 }
 
+// OutdatedMark is a viewed mark set on a version of the file that a refresh replaced. The file is
+// not viewed.
+type OutdatedMark struct {
+	Version source.FileVersion
+	File    int
+	// Whitespace reports that whitespace was hidden when the mark was set.
+	Whitespace bool
+}
+
 // Draft returns the current draft.
 func (s *Session) Draft() Draft {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	v := Draft{Comments: sorted(s.state), Summary: s.state.summary, Viewed: []Mark{}, HideWhitespace: s.state.hideWhitespace}
 	for i := range s.cur.snap.FileCount() {
-		if ws, ok := s.state.viewed[i]; ok {
-			v.Viewed = append(v.Viewed, Mark{File: i, Whitespace: ws})
+		m, ok := s.state.viewed[i]
+		switch {
+		case !ok:
+		case !m.outdated(s.cur.snap.File(i)):
+			v.Viewed = append(v.Viewed, Mark{File: i, Whitespace: m.whitespace})
+		default:
+			v.Outdated = append(v.Outdated, OutdatedMark{File: i, Version: m.version, Whitespace: m.whitespace})
 		}
 	}
 	return v

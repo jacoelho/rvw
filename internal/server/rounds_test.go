@@ -18,7 +18,7 @@ import (
 	"github.com/jacoelho/rvw/internal/source"
 )
 
-// The wire side of review rounds (contract revision 3): round states, the Since last review view,
+// The wire side of review rounds (contract revision 3): round states, the Since previous view choice,
 // whitespace-only hunks and files, batch viewed marks and Still applies. Each round is a real
 // session; a round is recorded in a real ledger with real retention refs, as rvw records it after
 // a delivered finish.
@@ -212,7 +212,7 @@ var branchUncommitted = func() source.Source {
 }()
 
 // TestRoundStatesAndSinceView covers AC-RND-003 at the HTTP API: round states, preset marks, the
-// interdiff under Since last review, the lines added since review under All changes, context of
+// interdiff under Since previous view, the lines added since review under All changes, context of
 // the interdiff, and a base change.
 func TestRoundStatesAndSinceView(t *testing.T) {
 	t.Parallel()
@@ -251,7 +251,7 @@ func TestRoundStatesAndSinceView(t *testing.T) {
 		t.Errorf("round 2 preset viewed marks %v, want the reviewed-unchanged files %v", s.Viewed, wantViewed)
 	}
 
-	// Since last review: git diff-pairs -p of round 1's a.txt against round 2's, by hand.
+	// Since previous view: git diff-pairs -p of round 1's a.txt against round 2's, by hand.
 	since := r2.roundFile(fmt.Sprintf("i=%d&scope=since", ia))
 	wantSince := "@@ -22,7 +22,7 @@\n" +
 		" 22/22 22 a\n 23/23 23 a\n 24/24 24 a\n" +
@@ -892,5 +892,85 @@ func TestFileServedWhenRoundDecorationsFail(t *testing.T) {
 				t.Errorf("earlier %+v, want the comments' real placements", got.Earlier)
 			}
 		})
+	}
+}
+
+// TestSincePreviousViewAcrossRefresh covers AC-RND-004 at the HTTP API.
+func TestSincePreviousViewAcrossRefresh(t *testing.T) {
+	t.Parallel()
+	repo := roundsRepo(t)
+	f := newFixture(t, repo, fixtureOptions{src: branchUncommitted})
+	f.serveRun()
+	s := f.roundSession()
+	f.mustStatus(f.markViewed(true, s.index(t, "a.txt"), s.index(t, "b.txt")), http.StatusNoContent, "mark a.txt and b.txt")
+
+	repo.write("a.txt", digitLines("a", 30, map[int]string{5: "05 a r1", 25: "25 a r2"}))
+	f.refresh()
+	s = f.roundSession()
+	ia, ib := s.index(t, "a.txt"), s.index(t, "b.txt")
+	if s.LastReviewAt != nil || !slices.Equal(s.Viewed, []int{ib}) || s.Files[ib].Round != nil || s.Files[s.index(t, "c.txt")].Round != nil {
+		t.Fatalf("after the edit: last_review_at %v, viewed %v, files %+v; want only b.txt viewed and a round only on a.txt",
+			s.LastReviewAt, s.Viewed, s.Files)
+	}
+	if got := s.Files[ia].Round; got == nil || got.State != "changed" || !got.ReviewedAt.IsZero() {
+		t.Fatalf("a.txt round = %+v; want changed, with no delivery time", got)
+	}
+	const edit25 = "@@ -22,7 +22,7 @@\n" +
+		" 22/22 22 a\n 23/23 23 a\n 24/24 24 a\n" +
+		"-25 25 a\n+25 25 a r2\n" +
+		" 26/26 26 a\n 27/27 27 a\n 28/28 28 a\n"
+	since := func(what, want string) {
+		t.Helper()
+		if d := f.roundFile(fmt.Sprintf("i=%d&scope=since", ia)); d.Scope != "since" || renderHunks(d.Hunks) != want {
+			t.Errorf("%s: scope %q, hunks\n%s\nwant since,\n%s", what, d.Scope, renderHunks(d.Hunks), want)
+		}
+	}
+	since("after the edit", edit25)
+
+	if d := round.Delivered(f.sess.Snapshot(), f.sess.Draft(), time.Now()); len(d.Reviewed) != 1 {
+		t.Errorf("a finished review records %+v; want only b.txt", d.Reviewed)
+	}
+
+	f.mustStatus(f.markViewed(true, ia), http.StatusNoContent, "mark a.txt again")
+	if got := f.refresh(); !got.Unchanged {
+		t.Fatalf("refresh with nothing changed = %+v; want unchanged", got)
+	}
+	since("marked again, after a refresh that found nothing", edit25)
+
+	repo.write("a.txt", digitLines("a", 30, map[int]string{5: "05 a r1", 15: "15 a r3", 25: "25 a r2"}))
+	f.refresh()
+	since("after an edit of the version marked again", "@@ -12,7 +12,7 @@\n"+
+		" 12/12 12 a\n 13/13 13 a\n 14/14 14 a\n"+
+		"-15 15 a\n+15 15 a r3\n"+
+		" 16/16 16 a\n 17/17 17 a\n 18/18 18 a\n")
+}
+
+// TestPresetMarkKeepsItsReviewTime covers REQ-RND-011.
+func TestPresetMarkKeepsItsReviewTime(t *testing.T) {
+	t.Parallel()
+	repo := roundsRepo(t)
+	r1 := newFixture(t, repo, fixtureOptions{src: branchUncommitted})
+	r1.serveHandler()
+	s := r1.roundSession()
+	r1.mustStatus(r1.markViewed(true, s.index(t, "b.txt")), http.StatusNoContent, "mark b.txt")
+	ledger := newLedger(t, r1)
+	at := time.Now().UTC().Truncate(time.Second)
+	r1.recordRound(ledger, at)
+
+	r2 := newFixture(t, repo, fixtureOptions{src: branchUncommitted, ledger: ledger})
+	r2.serveRun()
+	repo.write("b.txt", "1 b r2\n")
+	r2.refresh()
+	s = r2.roundSession()
+	ib := s.index(t, "b.txt")
+	if got := s.Files[ib].Round; got == nil || got.State != "changed" || !got.ReviewedAt.Equal(at) {
+		t.Fatalf("b.txt round = %+v; want changed, reviewed at %v", got, at)
+	}
+	r2.mustStatus(r2.markViewed(true, ib), http.StatusNoContent, "mark b.txt again")
+	repo.write("b.txt", "1 b r3\n")
+	r2.refresh()
+	s = r2.roundSession()
+	if got := s.Files[ib].Round; got == nil || got.State != "changed" || !got.ReviewedAt.IsZero() {
+		t.Errorf("b.txt round = %+v; want changed, with no delivery time", got)
 	}
 }

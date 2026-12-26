@@ -47,7 +47,7 @@ func TestValidate(t *testing.T) {
 		if _, ok := logRecord(p.stderr.String(), "the seed is valid"); !ok {
 			t.Errorf("validate %q did not say the seed is valid; stderr:\n%s", src, p.stderr)
 		}
-		if _, ok := logRecord(p.stderr.String(), "review at"); ok {
+		if _, ok := logRecord(p.stderr.String(), "review started"); ok {
 			t.Errorf("validate %q served a review; stderr:\n%s", src, p.stderr)
 		}
 	}
@@ -90,7 +90,7 @@ func TestValidateBesideASession(t *testing.T) {
 	t.Parallel()
 	w := featureWorld(t)
 	s := w.start(procOptions{}, "branch", "main")
-	s.waitURL()
+	s.waitServing()
 	s.must(http.MethodPut, "/api/summary", `{"summary":"kept"}`, http.StatusNoContent)
 
 	stale := w.seedFile("stale.json", `{"steps":[{"title":"Feature","files":["a.go","gone.go"]}],

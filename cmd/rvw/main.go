@@ -1,6 +1,6 @@
 //go:build darwin
 
-// Command rvw is the human checkpoint in an agent loop: it serves a review UI for one change and
+// Command rvw is the human checkpoint in an agent loop: it shows one change in a terminal UI and
 // prints the human's review on stdout when they finish.
 package main
 
@@ -13,7 +13,6 @@ import (
 	"log/slog"
 	"net"
 	"os"
-	"os/exec"
 	"os/signal"
 	"sync"
 	"sync/atomic"
@@ -25,7 +24,6 @@ import (
 	"github.com/jacoelho/rvw/internal/round"
 	"github.com/jacoelho/rvw/internal/server"
 	"github.com/jacoelho/rvw/internal/source"
-	"github.com/jacoelho/rvw/web"
 )
 
 // Exit statuses.
@@ -34,13 +32,11 @@ const (
 	exitFailure   = 1
 	exitUsage     = 2
 	exitCancelled = 3
-	// exitPageClosed: the review page was closed; the saved draft is kept (REQ-SES-012).
-	exitPageClosed = 4
-	exitSIGINT     = 130
-	exitSIGTERM    = 143
+	// exitClosed: every terminal UI was closed; the saved draft is kept (REQ-SES-023).
+	exitClosed  = 4
+	exitSIGINT  = 130
+	exitSIGTERM = 143
 )
-
-const openTimeout = 10 * time.Second
 
 // recordTimeout bounds recording a round after delivery: the ledger lock wait and the git calls
 // that keep and prune retention refs.
@@ -285,13 +281,13 @@ func session(ctx context.Context, msg *slog.Logger, notes *held, cmd command, st
 	if expireErr := review.ExpireDrafts(dir, time.Now()); expireErr != nil {
 		msg.Warn("expire drafts", "err", expireErr)
 	}
-	// A held lock fails here too; LockedError carries the other session's URL.
+	// A held lock fails here too; LockedError carries the other session's worktree.
 	store, err := review.OpenStore(dir, review.DraftKey(snap))
 	if err != nil {
 		return fail(err)
 	}
 	ledgerStore, ledger := openLedger(msg, snap)
-	prior := round.NewPrior(snap, ledger)
+	prior := round.NewPrior(snap, ledger, nil)
 	// The session owns the store from here, failed or not; main only records the URL in it below,
 	// before serving.
 	sess, opening, err := review.Start(ctx, store, snap, review.Fresh{
@@ -326,37 +322,34 @@ func session(ctx context.Context, msg *slog.Logger, notes *held, cmd command, st
 		return fail(fmt.Errorf("listen: %w", err))
 	}
 	token := rand.Text()
-	url := server.URL(ln.Addr().String(), token)
-	running := review.Running{ID: rand.Text(), URL: url, Worktree: repo.TopLevel(), Source: src.String(), Started: time.Now(), Build: buildVersion()}
+	running := review.Running{ID: rand.Text(), URL: server.URL(ln.Addr().String(), token), Worktree: repo.TopLevel(), Source: src.String(), Started: time.Now(), Build: buildVersion()}
 	if err = store.SetRunning(running); err != nil {
 		return fail(errors.Join(err, ln.Close()))
 	}
 	drafts := &drafts{repo: repo, sess: sess, src: src, dir: dir, running: running, msg: msg}
 	var terminal *startTerminal
-	if !cmd.web {
-		if t, ok := findStartTerminal(notes, stdout); ok {
-			terminal = t
-			if isTerminal(stdout) {
-				stdout = t.result
-				sess.HoldDraft()
-			}
+	if t, ok := findStartTerminal(notes, stdout); ok {
+		terminal = t
+		if isTerminal(stdout) {
+			stdout = t.result
+			sess.HoldDraft()
 		}
 	}
 	srv := server.New(server.Config{
-		Session: sess, Ledger: ledger, Token: token, Assets: web.Assets(), Log: msg,
+		Session: sess, Ledger: ledger, Token: token, Log: msg,
 		Deliver:   func(r review.Result) error { return deliver(stdout, r, cmd.format) },
 		Refresh:   drafts.refresh,
 		Extractor: interfaces.Extractor{},
 	})
 	l := &live{srv: srv, sess: sess, terminal: terminal}
 	current.Store(l)
-	msg.Info("review at", "url", url)
+	msg.Info("review started", "id", running.ID)
 	serving, stopServing := context.WithCancel(ctx)
 	defer stopServing()
 	opened := make(chan struct{})
 	go func() {
 		defer close(opened)
-		o := opener{msg: msg, terminal: terminal, attached: srv.Held(), running: running, web: cmd.web}
+		o := opener{msg: msg, terminal: terminal, attached: srv.Held(), running: running}
 		o.open(ctx, serving)
 	}()
 	outcome, err := srv.Run(ctx, ln)
@@ -521,9 +514,9 @@ func exitFor(msg *slog.Logger, outcome server.Outcome, draft string) int {
 	case server.Interrupted:
 		msg.Info("interrupted; the draft is kept", "draft", draft)
 		return exitInterrupted
-	case server.PageClosed:
-		msg.Info("the review page was closed; saved draft changes are kept", "draft", draft)
-		return exitPageClosed
+	case server.Closed:
+		msg.Info("the terminal UI was closed; saved draft changes are kept", "draft", draft)
+		return exitClosed
 	default:
 		msg.Error("internal error: unexpected outcome; the draft is kept", "outcome", int(outcome), "draft", draft)
 		return exitFailure
@@ -572,27 +565,6 @@ func deliver(stdout io.Writer, r review.Result, f format) error {
 				return fmt.Errorf("write stdout: %w", err)
 			}
 		}
-	}
-	return nil
-}
-
-// openBrowser asks macOS to open url. Failure is reported and the session keeps serving.
-func openBrowser(ctx context.Context, msg *slog.Logger, url string) {
-	if err := openURL(ctx, url); err != nil && ctx.Err() != context.Canceled {
-		msg.Warn("could not open the browser; open the URL yourself", "url", url, "err", err)
-	}
-}
-
-// openURL runs macOS's open.
-func openURL(ctx context.Context, url string) error {
-	ctx, cancel := context.WithTimeout(ctx, openTimeout)
-	defer cancel()
-	// G204: the executable is fixed and url is the session URL rvw built.
-	cmd := exec.CommandContext(ctx, "open", url) //nolint:gosec // see above
-	// A killed open's children could hold its output pipe; do not wait on them.
-	cmd.WaitDelay = time.Second
-	if out, err := cmd.CombinedOutput(); err != nil {
-		return errWithOutput(err, out)
 	}
 	return nil
 }

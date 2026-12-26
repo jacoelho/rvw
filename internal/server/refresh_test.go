@@ -119,7 +119,7 @@ func TestChangeCheckFailureKeepsStatusWorking(t *testing.T) {
 
 // TestRefreshCarriesTheDraftToANewGeneration covers REQ-SES-013, REQ-SES-015 and REQ-DRF-006 over
 // HTTP: the refresh moves the review to generation 2; a line comment whose line changed becomes
-// a file comment and is listed as moved; one whose line only shifted follows it; a page still
+// a file comment and is listed as moved; one whose line only shifted follows it; a client still
 // naming generation 1 is told to reload.
 func TestRefreshCarriesTheDraftToANewGeneration(t *testing.T) {
 	t.Parallel()
@@ -167,7 +167,7 @@ func TestRefreshCarriesTheDraftToANewGeneration(t *testing.T) {
 	if st := f.checkStatus(); st.Generation != 2 || st.Changed {
 		t.Errorf("status after refresh: generation %d, changed %v; want 2, false", st.Generation, st.Changed)
 	}
-	// A later refresh to the same trees keeps the list, so a page loaded after it still shows it.
+	// A later refresh to the same trees keeps the list, so a client loaded after it still shows it.
 	if again := f.refresh(); !again.Unchanged || again.Generation != 2 {
 		t.Fatalf("second refresh: unchanged %v, generation %d; want true, 2", again.Unchanged, again.Generation)
 	}
@@ -204,7 +204,7 @@ func TestRefreshCarriesTheDraftToANewGeneration(t *testing.T) {
 }
 
 // TestRefreshToTheSameTrees: a refresh that finds nothing changed keeps the generation, the draft
-// and its versions, so open pages keep working.
+// and its versions, so open clients keep working.
 func TestRefreshToTheSameTrees(t *testing.T) {
 	t.Parallel()
 	repo := uncommittedRepo(t)

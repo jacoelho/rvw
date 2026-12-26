@@ -59,7 +59,7 @@ type Graph struct {
 	Imports  []Import
 }
 
-// Start returns the packages a client shows at first (REQ-PKG-005): those with a change and both ends of
+// Start returns the packages a client shows at first (REQ-PKG-006): those with a change and both ends of
 // each changed import. Those with a changed import come first.
 func (g Graph) Start() []int {
 	atChangedImport := make([]bool, len(g.Packages))

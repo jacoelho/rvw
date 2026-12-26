@@ -1,30 +1,18 @@
 //go:build darwin
 
-// Package ranking_test checks that the server ranks the changed files for a file search, and that
-// the web page shows them in the server's order.
+// Package ranking_test checks that the server ranks the changed files for a file search.
 package ranking_test
 
 import (
 	"encoding/json/v2"
 	"fmt"
-	"maps"
 	"net/http"
 	"net/url"
-	"os"
 	"slices"
 	"testing"
-	"time"
 
 	"github.com/jacoelho/rvw/acceptance/support"
 )
-
-const waitLimit = 10 * time.Second
-
-func TestMain(m *testing.M) {
-	code := m.Run()
-	support.StopSharedChrome()
-	os.Exit(code)
-}
 
 func TestFileSearchRanking(t *testing.T) {
 	const renamedText = "one\ntwo\nthree\nfour\nfive\nsix\n"
@@ -69,23 +57,6 @@ func TestFileSearchRanking(t *testing.T) {
 			}
 		})
 	}
-	t.Run("page", func(t *testing.T) {
-		page := p.OpenPage(t)
-		page.OpenSearch()
-		for _, tc := range searches {
-			if tc.query != "" {
-				page.Search(tc.query)
-			}
-			expectFound(t, page, tc.name, tc.query, tc.want)
-		}
-	})
-	t.Run("page with a reply in reverse order", func(t *testing.T) {
-		page := p.OpenPage(t)
-		page.Eval(reverseFilesReplies, nil)
-		page.OpenSearch()
-		page.Search("apits")
-		expectFound(t, page, "reversed reply", "apits", []string{"internal/api/tests.go", "web/src/api.ts"})
-	})
 }
 
 func searchFiles(t *testing.T, p *support.Process, query string) ([]string, error) {
@@ -125,49 +96,4 @@ func getJSON(p *support.Process, path string, out any) error {
 		return fmt.Errorf("GET %s: %w; body %s", path, err, reply.Body)
 	}
 	return nil
-}
-
-const reverseFilesReplies = `(() => {
-	const real = window.fetch;
-	window.fetch = async (input, init) => {
-		const reply = await real(input, init);
-		const url = new URL(input instanceof Request ? input.url : String(input), location.href);
-		if (url.pathname !== "/api/files" || !reply.ok) return reply;
-		const body = await reply.json();
-		body.files.reverse();
-		return new Response(JSON.stringify(body), { status: reply.status, headers: reply.headers });
-	};
-})()`
-
-// expectFound waits until the palette lists want, and reports the files it last listed when it does
-// not. The palette mounts only the rows near its scroll position, so the rows are read at both ends.
-func expectFound(t *testing.T, page *support.Page, name, query string, want []string) {
-	t.Helper()
-	var got []string
-	for deadline := time.Now().Add(waitLimit); ; {
-		rows := map[int]string{}
-		for _, scrollTo := range []string{"list.scrollHeight", "0"} {
-			var mounted map[int]string
-			page.Eval(`(() => {
-				const list = document.querySelector(".pal-list");
-				const rows = Object.fromEntries([...list.querySelectorAll(".pal-row")].map((r) =>
-					[r.dataset.row, r.querySelector(".pal-path:not(.old)")?.textContent ?? r.textContent]));
-				list.scrollTop = `+scrollTo+`;
-				return rows;
-			})()`, &mounted)
-			maps.Copy(rows, mounted)
-			time.Sleep(20 * time.Millisecond)
-		}
-		got = got[:0]
-		for _, i := range slices.Sorted(maps.Keys(rows)) {
-			got = append(got, rows[i])
-		}
-		if slices.Equal(got, want) {
-			return
-		}
-		if time.Now().After(deadline) {
-			t.Errorf("page, %s: files for %q = %q, want %q", name, query, got, want)
-			return
-		}
-	}
 }

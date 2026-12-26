@@ -325,16 +325,18 @@ func TestStoreLock(t *testing.T) {
 	first := openStore(t, dir, "k")
 
 	_, err := review.OpenStore(dir, "k")
-	if le, ok := errors.AsType[*review.LockedError](err); !ok || le.URL != "" {
-		t.Fatalf("second OpenStore while starting: err = %v; want a LockedError without URL", err)
+	if le, ok := errors.AsType[*review.LockedError](err); !ok || le.Worktree != "" {
+		t.Fatalf("second OpenStore while starting: err = %v; want a LockedError without a worktree", err)
 	}
-	const url = "http://127.0.0.1:41234/#token"
-	if err := first.SetRunning(review.Running{ID: "a", URL: url}); err != nil {
+	if err := first.SetRunning(review.Running{ID: "a", URL: "http://127.0.0.1:41234/#token=secret", Worktree: "/w"}); err != nil {
 		t.Fatal(err)
 	}
 	_, err = review.OpenStore(dir, "k")
-	if le, ok := errors.AsType[*review.LockedError](err); !ok || le.URL != url {
-		t.Fatalf("second OpenStore while serving: err = %v; want a LockedError with %s", err, url)
+	if le, ok := errors.AsType[*review.LockedError](err); !ok || le.Worktree != "/w" {
+		t.Fatalf("second OpenStore while serving: err = %v; want a LockedError with /w", err)
+	}
+	if strings.Contains(err.Error(), "secret") {
+		t.Errorf("the error shows the session token: %v", err)
 	}
 	openStore(t, dir, "other") // another snapshot is independent
 
@@ -406,22 +408,22 @@ func TestHoldLockHelper(t *testing.T) {
 	_, _ = io.Copy(io.Discard, os.Stdin) // hold the lock until killed
 }
 
-// TestKilledSessionLeavesNoStaleURL checks that a killed session's URL is not reported by later
+// TestKilledSessionLeavesNoStaleRecord checks that a killed session's record is not reported by later
 // sessions.
-func TestKilledSessionLeavesNoStaleURL(t *testing.T) {
+func TestKilledSessionLeavesNoStaleRecord(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()
 	kill := holdLock(t, dir)
 	_, err := review.OpenStore(dir, "k")
-	if le, ok := errors.AsType[*review.LockedError](err); !ok || le.URL != "http://127.0.0.1:1/#stale" {
-		t.Errorf("OpenStore while the helper serves: err = %v; want its URL", err)
+	if le, ok := errors.AsType[*review.LockedError](err); !ok || le.Worktree != "/w" {
+		t.Errorf("OpenStore while the helper serves: err = %v; want its worktree", err)
 	}
 	kill()
 
 	openStore(t, dir, "k")
 	_, err = review.OpenStore(dir, "k")
-	if le, ok := errors.AsType[*review.LockedError](err); !ok || le.URL != "" {
-		t.Fatalf("OpenStore after a killed session: err = %v; want a LockedError without URL", err)
+	if le, ok := errors.AsType[*review.LockedError](err); !ok || le.Worktree != "" {
+		t.Fatalf("OpenStore after a killed session: err = %v; want a LockedError without a worktree", err)
 	}
 }
 

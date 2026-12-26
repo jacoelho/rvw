@@ -153,10 +153,21 @@ Contract revision: 25, 2026-12-23, against workspace `main` at 59d9ce9. Accepted
 Go package definition, which revision 24 accepted**. Without a `go.mod`, a directory stands in for its import path only when its first
 element has a dot, because other import paths name the standard library (Q-73, AC-PKG-001).
 
+Contract revision: 26, 2026-12-26, against workspace `main` at 49b9224. Accepted by the repository owner on
+2026-12-26: it makes the terminal UI the only review UI (Q-75), lets a file that changed after the human viewed it
+show only what changed since (Q-74), and tells the agent to ask questions (Q-76). Removed: REQ-SES-002, REQ-SES-012,
+REQ-SEC-003, REQ-PKG-005, AC-SES-002 and the `--web` option. New: AC-RND-004 and the Review UI, Outdated mark and
+Previously viewed version definitions. **It changes these clauses, which earlier revisions accepted**: REQ-SES-001,
+REQ-SES-008, REQ-SES-010, REQ-SES-014, REQ-SES-015, REQ-SES-020, REQ-SES-021, REQ-SES-023, REQ-OUT-005, REQ-CMT-015,
+REQ-DRF-006, REQ-DIFF-007, REQ-NAV-011, REQ-NAV-012, REQ-NAV-013, REQ-NAV-014, REQ-NAV-015, REQ-NAV-017, REQ-NAV-018,
+REQ-NAV-020, REQ-NAV-022, REQ-PKG-004, REQ-PKG-006, REQ-PKG-007, REQ-PERF-001, REQ-SEC-001. It also changes clauses
+that revisions 2, 3 and 13 proposed, and accepts those clauses as they stand now. The other clauses of those
+revisions, and revision 21, remain proposed.
+
 ## Intent and boundary
 
 A coding agent finishes a change and needs a human decision before it continues. The agent runs one `rvw` command.
-The human reviews the change in a browser or in a terminal, leaves line, range, file and summary comments, and finishes the review.
+The human reviews the change in a terminal, leaves line, range, file and summary comments, and finishes the review.
 The command then exits and prints the review on stdout, so the agent can act on it. Usefulness is observed as an agent
 receiving a complete, machine-readable review from a single blocking command.
 
@@ -165,8 +176,8 @@ Included:
 - three review sources: the last commit, the commits on the current branch since a base ref, by default origin/HEAD's
   target, and uncommitted changes, alone or on top of the branch commits;
 - an immutable snapshot of the reviewed change;
-- a local browser UI with a project-owned diff renderer, file tree, comment editor and syntax highlighting;
-- a terminal UI for the same review, and `rvw attach` to open it on a running one (Q-72);
+- a terminal UI with a project-owned diff renderer, file tree, comment editor and syntax highlighting, and `rvw attach` to
+  open it on a running review (Q-72);
 - the review result on stdout, its exit status, and draft persistence across interruptions;
 - seeding agent-authored comments, an agent's review steps that order the changed files, an agent's diagrams of the
   change, and an agent's list of interface changes anchored to the lines the change removes or adds, from a file or
@@ -183,6 +194,7 @@ Excluded:
 - placing an earlier comment by searching for its text, carrying comments for more than one round, and listing files
   reviewed earlier that are no longer changed (Q-49);
 - treating formatting that moves code across lines, such as `gofmt` joining lines, as whitespace-only (Q-49);
+- a browser UI (Q-75);
 - Linux, Windows and WebAssembly (Q-14);
 - an MCP server (Q-05);
 - symbol search; regular-expression, fuzzy or Unicode case-folding content search; searching removed lines (Q-47);
@@ -257,9 +269,12 @@ two and INV-PLAT-005 clears the environment.
 - **Unresolvable source**: any of these: the current directory is not inside a Git worktree; `git` is older than 2.50;
   the base ref is omitted and origin/HEAD is not set; the base ref does not resolve; no merge base exists; `HEAD` is unborn for a source that needs a commit; the snapshot has no changed files.
 - **Session**: one run of `rvw` from start until exit.
-- **Viewed mark**: a per-file flag set by the human, or pre-set when a draft is created (REQ-RND-009). It is keyed by the file's old and new paths, which are unique
-  within the snapshot; the draft's key already fixes the snapshot's trees and so the files' blobs. A mark also
-  records whether whitespace was hidden when it was set.
+- **Review UI**: the terminal UI, which `rvw` opens or `rvw attach` opens on a running review. Several can show one session.
+- **Viewed mark**: a file's record that the human viewed it, set by the human or pre-set when a draft is created
+  (REQ-RND-009). It holds the file version it was set on and whether whitespace was hidden then, and is keyed by the file's
+  old and new paths, which are unique within the snapshot. It is *set* while its version is the file's version in the
+  snapshot, and otherwise an **outdated mark**, which shows as not viewed. "The viewed mark is set" and "is clear" in this
+  contract treat an outdated mark as clear.
 - **File key**: a changed file's old path and new path, either absent for an added or deleted file.
 - **File version**: a changed file's old mode and blob ID and new mode and blob ID, either side absent for an added or
   deleted file.
@@ -294,18 +309,20 @@ two and INV-PLAT-005 clears the environment.
   version; the earlier comments; and the Hide whitespace setting of the last recorded round.
 - **Reviewed version**: for one file key, the file version whose viewed mark was set when a review result carrying it
   was delivered, with that mark's whitespace flag, the delivery time, and the snapshot's base and head tree IDs.
-- **Round state**: a changed file's relation to the reviewed version under its file key:
-  - *unreviewed*: there is no reviewed version;
-  - *reviewed unchanged*: the file version equals the reviewed version, and the reviewed version's whitespace flag is
+- **Previously viewed version**: for a changed file, fixed when the snapshot is served: the version and whitespace flag of its
+  outdated mark if it has one whose version differs from the reviewed version, otherwise the reviewed version under its file key.
+- **Round state**: a changed file's relation to its previously viewed version:
+  - *unreviewed*: there is no previously viewed version;
+  - *reviewed unchanged*: the file version equals the previously viewed version, and that version's whitespace flag is
     clear or whitespace is hidden;
-  - *changed since review*: the new side's mode or blob ID differs from the reviewed version's;
-  - *base changed*: the new side equals the reviewed version's and the old side differs;
-  - *reviewed with whitespace hidden*: the file version equals the reviewed version, the reviewed version's whitespace
+  - *changed since previous view*: the new side's mode or blob ID differs from the previously viewed version's;
+  - *base changed*: the new side equals the previously viewed version's and the old side differs;
+  - *reviewed with whitespace hidden*: the file version equals the previously viewed version, that version's whitespace
     flag is set, and whitespace is shown.
-  A file can be both changed since review and base changed when both sides differ.
-- **Interdiff**: for a file changed since review whose current and reviewed new sides both exist and are text that
+  A file can be both changed since previous view and base changed when both sides differ.
+- **Interdiff**: for a file changed since previous view whose current and previously viewed new sides both exist and are text that
   is not over a large-file limit, of one kind (both symbolic links or both files), the hunks that `git diff-pairs -z -p`, with the snapshot diff
-  command's `-c` settings and output options, reports for a raw record pairing the reviewed version's new side, as the
+  command's `-c` settings and output options, reports for a raw record pairing the previously viewed version's new side, as the
   old side, with the file's new side, under the file's new path.
 - **Whitespace-only hunk**: a hunk of a shown diff none of whose added or deleted lines `git diff-pairs -w -p`, fed
   the same record, reports as added or deleted, matched by side and line number, in a diff where every line the `-w`
@@ -409,20 +426,14 @@ Basis: Proposed (Q-08). An empty review gives the human nothing to decide.
 #### REQ-SES-001 — Serve and open
 
 Status: accepted
-Statement: When a snapshot is ready, the rvw command shall listen on a random port of 127.0.0.1, write the review URL to stderr, and, when REQ-SES-020 or REQ-SES-021 chooses the browser, ask macOS to open that URL in the default browser.
-Basis: Proposed (Q-12).
-
-#### REQ-SES-002 — Browser open failure
-
-Status: accepted
-Statement: If the default browser cannot be opened, then the rvw command shall keep serving and write the review URL and the failure to stderr.
-Basis: Proposed. Sandboxed agents may be unable to run `open`, and the human can still paste the URL (Q-15).
+Statement: When a snapshot is ready, the rvw command shall listen on a random port of 127.0.0.1, write the review's ID to stderr, and open the terminal UI as REQ-SES-020 states.
+Basis: Proposed (Q-12). Revision 26 removes the browser UI (Q-75). The address and the token stand only in the running record, which the terminal UI reads.
 
 #### REQ-SES-003 — Block until the human decides
 
-Status: proposed
-Statement: While a session has not been finished, cancelled, interrupted or ended by closing the review page, the rvw command shall keep running and write nothing to stdout.
-Basis: Blocking return path, repository owner, 2026-11-05 (Q-05). Revision 2 adds the page close (REQ-SES-012, Q-42).
+Status: accepted
+Statement: While a session has not been finished, cancelled, interrupted or ended by closing the last terminal UI, the rvw command shall keep running and write nothing to stdout.
+Basis: Blocking return path, repository owner, 2026-11-05 (Q-05). Revision 2 adds the close (Q-42), which REQ-SES-023 states.
 
 #### REQ-SES-004 — Finish
 
@@ -451,38 +462,38 @@ Basis: Proposed (Q-10). The human's work survives a broken pipe.
 #### REQ-SES-008 — One session per snapshot
 
 Status: accepted
-Statement: If another session holds the draft lock of the same snapshot, then the rvw command shall exit with status 1 and write the other session's review URL to stderr.
+Statement: If another session holds the draft lock of the same snapshot, then the rvw command shall exit with status 1 and say on stderr that `rvw attach` in the worktree opens the other session.
 Basis: Proposed (Q-13). A draft has one writer.
 
 #### REQ-SES-010 — Change notice
 
 Status: accepted
-Statement: While a session is open and a review page is visible, the review UI shall show a notice within 20 seconds after `HEAD` resolves to a different commit than when the snapshot was taken, the base ref of a `branch` source resolves to a different commit or to none, or, for a source with uncommitted changes, a worktree file's content differs from the uncommitted tree or an untracked, unignored file is added, or a worktree file that the index tracked and that was missing when the snapshot was taken exists again, ignored or not, or a changed file that had a blob absent from the local object database when the snapshot was taken has every blob present, since the changed-file list then differs (REQ-SES-013).
-Basis: Proposed (Q-17, Q-57). Revision 1 accepted a moved-`HEAD` notice within 10 s. Revision 10, which the owner accepted on 2026-11-07, adds the base ref and worktree edits, which the repository owner asked for on 2026-11-07, and widens the bound to fit a check that runs at most every 10 s (REQ-SES-014). A change to the index alone, or to ignore rules outside the worktree, is not detected (Q-57). Revision 11, which the owner accepted on 2026-11-07, adds a file's absent blobs all arriving (Q-58). Revision 22, which the owner accepted on 2026-12-22, adds a missing tracked file that comes back; one whose entry was unmerged with no version from the current branch, or that was deleted while the snapshot was being taken, is not detected (Q-71).
+Statement: While a session is open and a terminal UI shows it, the review UI shall show a notice within 20 seconds after `HEAD` resolves to a different commit than when the snapshot was taken, the base ref of a `branch` source resolves to a different commit or to none, or, for a source with uncommitted changes, a worktree file's content differs from the uncommitted tree or an untracked, unignored file is added, or a worktree file that the index tracked and that was missing when the snapshot was taken exists again, ignored or not, or a changed file that had a blob absent from the local object database when the snapshot was taken has every blob present, since the changed-file list then differs (REQ-SES-013).
+Basis: Proposed (Q-17, Q-57). Revision 1 accepted a moved-`HEAD` notice within 10 s. Revision 10, which the owner accepted on 2026-11-07, adds the base ref and worktree edits, which the repository owner asked for on 2026-11-07, and widens the bound to fit a check that runs at most every 10 s (REQ-SES-014). A change to the index alone, or to ignore rules outside the worktree, is not detected (Q-57). Revision 11, which the owner accepted on 2026-11-07, adds a file's absent blobs all arriving (Q-58). Revision 22, which the owner accepted on 2026-12-22, adds a missing tracked file that comes back; one whose entry was unmerged with no version from the current branch, or that was deleted while the snapshot was being taken, is not detected (Q-71). Revision 26 removes the browser UI (Q-75).
 
 #### REQ-SES-011 — Finish acknowledgement
 
 Status: accepted
 Statement: When the review UI requests finish, the rvw command shall write the review result to stdout and only then reply to that request, stating whether the write succeeded and, if it did, including the Markdown review result.
-Basis: Proposed (Q-20). The human must not see "Review sent" when the agent got nothing (REQ-SES-007), and the page after Finish needs the Markdown once the server has stopped. The server stops after this reply is flushed.
+Basis: Proposed (Q-20). The human must not see "Review sent" when the agent got nothing (REQ-SES-007), and the screen after Finish needs the Markdown once the server has stopped. The server stops after this reply is flushed.
 
 #### REQ-SES-013 — Refresh
 
 Status: accepted
 Statement: When the human asks the review UI to refresh, the rvw command shall resolve the session's source again as at start and, if the new snapshot's draft key or changed-file list differs, serve the review from the new snapshot with the draft carried over (REQ-DRF-006); otherwise the rvw command shall keep the snapshot's draft unchanged and the review UI shall say that nothing changed.
-Basis: The repository owner asked for a notice and a manual refresh, for all sources, 2026-11-07 (Q-57). If the source cannot be resolved again, or another session holds the new snapshot's draft lock, the refresh is refused with the reason and the session keeps its snapshot. Round facts (REQ-RND-008 to REQ-RND-014) are derived again for the new snapshot. Revision 11, which the owner accepted on 2026-11-07, adds the changed-file list, which in a partial clone can differ for the same trees (Q-58).
+Basis: The repository owner asked for a notice and a manual refresh, for all sources, 2026-11-07 (Q-57). If the source cannot be resolved again, or another session holds the new snapshot's draft lock, the refresh is refused with the reason and the session keeps its snapshot. Round facts (REQ-RND-008 to REQ-RND-014) are derived again for the new snapshot. Revision 11, which the owner accepted on 2026-11-07, adds the changed-file list, which in a partial clone can differ for the same trees (Q-58). Revision 26 keeps outdated marks (REQ-DRF-006, Q-74).
 
 #### REQ-SES-014 — Change check bounds
 
 Status: accepted
-Statement: The rvw command shall run the change check of REQ-SES-010 only for a status request from a visible review page, at most one at a time, at most once per 10 seconds per snapshot, never while a refresh runs, and without writing objects or changing the repository; once the check finds a change, the rvw command shall report it until a refresh.
-Basis: Proposed (Q-57). Checking only for a visible page costs nothing while the human is away; reporting a change until a refresh keeps the notice from flickering when an edit is undone, since the human cannot tell an undo from a different edit.
+Statement: The rvw command shall run the change check of REQ-SES-010 only for a status request that asks for it, at most one at a time, at most once per 10 seconds per snapshot, never while a refresh runs, and without writing objects or changing the repository; once the check finds a change, the rvw command shall report it until a refresh.
+Basis: Proposed (Q-57). Without a terminal UI nobody asks, so waiting costs nothing; reporting a change until a refresh keeps the notice from flickering when an edit is undone, since the human cannot tell an undo from a different edit. Revision 26 removes the browser UI (Q-75).
 
 #### REQ-SES-015 — Snapshot generation
 
 Status: accepted
-Statement: If a request that reads or changes the review names a different snapshot generation than the one served, then the rvw command shall refuse it and name the served generation, and the review UI shall reload, or, while an editor or the Finish dialog is open, offer to reload.
-Basis: Proposed (Q-57). File indices, line numbers and comment versions belong to one snapshot; a page showing another must not write against the current one. A refresh that finds the same trees and the same file list keeps the generation, so open pages keep working; revision 11, which the owner accepted on 2026-11-07, adds the file list (Q-58).
+Statement: If a request that reads or changes the review names a different snapshot generation than the one served, then the rvw command shall refuse it and name the served generation, and the review UI shall reload, keeping the text of an open editor or the Finish screen.
+Basis: Proposed (Q-57). File indices, line numbers and comment versions belong to one snapshot; a client showing another must not write against the current one. A refresh that finds the same trees and the same file list keeps the generation, so open clients keep working (Q-58). Revision 26 removes the browser UI (Q-75).
 
 #### REQ-SES-016 — Review steps across a refresh
 
@@ -508,23 +519,17 @@ Status: accepted
 Statement: When a refresh serves a new snapshot, the rvw command shall discard the derived interface changes of the earlier snapshot and derive them again for the new one as REQ-API-001 to REQ-API-004 state, and shall not carry a derived change across the refresh.
 Basis: Accepted (Q-65). Derived changes are a projection of the snapshot; recomputing them keeps one source, where carrying them would let a stale row outlive the lines it describes.
 
-#### REQ-SES-012 — Page closed
-
-Status: proposed
-Statement: When the review page sends a close notice and no review page of the session makes an authenticated request within 10 seconds, the page that sent the notice not counting and a page restored from the back/forward cache counting as another page, the rvw command shall keep the saved draft, write nothing to stdout, write to stderr that the review page was closed and the saved draft changes are kept, and exit with status 4.
-Basis: Proposed (Q-42). A human who closes the tab has left the review; the agent should not wait until someone notices. A reload or another open tab makes a request within the grace and keeps the session. Revision 12, which the owner accepted on 2026-11-07, leaves out the closing page's own requests, such as a poll in flight when it closed.
-
 #### REQ-SES-020 — Where the review opens
 
 Status: accepted
-Statement: When the rvw command starts a review, it shall open the terminal UI in its controlling terminal if it runs in that terminal's foreground and the terminal can draw, otherwise in a new pane to the right of the agent's pane if herdr or, failing that, Rex is around it, leaving the focus where it is, and otherwise the browser; with `--web` it shall open the browser.
-Basis: Repository owner, 2026-12-22 (Q-72). A terminal with TERM unset or `dumb` cannot draw.
+Statement: When the rvw command starts a review, it shall open the terminal UI in its controlling terminal if it runs in that terminal's foreground and the terminal can draw, and otherwise in a new pane to the right of the agent's pane if herdr or, failing that, Rex is around it, leaving the focus where it is; if neither holds, it shall keep serving and say on stderr that `rvw attach` in the worktree opens the review.
+Basis: Repository owner, 2026-12-22 (Q-72). A terminal with TERM unset or `dumb` cannot draw. Revision 26 removes the browser UI (Q-75).
 
 #### REQ-SES-021 — Pane that does not show the review
 
 Status: accepted
-Statement: If a pane cannot be opened, or no terminal UI is connected 10 seconds after it opened, then the rvw command shall open the browser and write the reason to stderr.
-Basis: Repository owner, 2026-12-22 (Q-72). The agent must not wait for a review that nobody can see.
+Statement: If a pane cannot be opened, or no terminal UI is connected 10 seconds after it opened, then the rvw command shall keep serving and write to stderr the reason and that `rvw attach` in the worktree opens the review.
+Basis: Proposed (Q-75). The agent sees the message in the diagnostics and can pass it on; ending the review would lose the seed and the agent's place.
 
 #### REQ-SES-022 — Attach
 
@@ -532,11 +537,11 @@ Status: accepted
 Statement: When `rvw attach` starts, the rvw command shall open the terminal UI on the review of the worktree that is running, let the human choose when several run, and exit with status 0 when the human sends the review or quits; if none runs, the named one does not run, or the review was started by a build of another commit, then it shall exit with status 1 and say so.
 Basis: Repository owner, 2026-12-22 (Q-72). Both ends share no other version check.
 
-#### REQ-SES-023 — Closing the terminal UI
+#### REQ-SES-023 — Closing the last terminal UI
 
 Status: accepted
-Statement: When a terminal UI quits or its connection is lost, the rvw command shall treat it as a review page that sent a close notice (REQ-SES-012).
-Basis: Repository owner, 2026-12-22 (Q-72). A killed process cannot send a notice, so the lost connection is the notice.
+Statement: When the last connected terminal UI has quit or lost its connection and none connects within 10 seconds, the rvw command shall keep the saved draft, write nothing to stdout, write to stderr that the review was closed and the saved draft changes are kept, and exit with status 4; before the first terminal UI connects, it shall wait without limit.
+Basis: Proposed (Q-42, Q-72, Q-75). A human who closes the terminal has left the review; the agent should not wait until someone notices. A killed process cannot send a notice, so the lost connection is the notice. Revision 26 states here the close that revision 2 stated for a browser page.
 
 #### REQ-SES-024 — Result in the terminal of the terminal UI
 
@@ -585,7 +590,7 @@ Basis: Proposed (Q-16). A new-side line matches the current files only if the ag
 #### REQ-OUT-005 — Stderr carries everything else
 
 Status: accepted
-Statement: The rvw command shall write the chosen source description, the review URL, progress and diagnostics to stderr only.
+Statement: The rvw command shall write the chosen source description, the review's ID, progress and diagnostics to stderr only.
 Basis: Proposed (Q-16). Stdout is reserved for the result an agent parses.
 
 #### REQ-OUT-007 — Copy as Markdown
@@ -596,9 +601,9 @@ Basis: Proposed (Q-20). The human gets a copy for a ticket or chat without a new
 
 #### REQ-OUT-008 — Copy and send
 
-Status: proposed
-Statement: When the human chooses Copy and send, the review UI shall save every pending draft change, put the Markdown review result for the saved draft on the clipboard, and only after the clipboard write succeeds finish the review (REQ-SES-004); if the clipboard write is refused, the review UI shall not finish and shall show the failure with the text selectable; if saving fails, the review UI shall neither copy nor finish and shall show the save failure.
-Basis: Proposed (Q-43). The human who wants a copy and a finished review gets both from one click, and never a finished review without the copy the click promised.
+Status: accepted
+Statement: When the human chooses Copy and send, the review UI shall save every pending draft change, put the Markdown review result for the saved draft on the clipboard, and only after the clipboard write succeeds finish the review (REQ-SES-004); if the clipboard write fails, the review UI shall not finish and shall show the failure; if saving fails, the review UI shall neither copy nor finish and shall show the save failure.
+Basis: Proposed (Q-43). The human who wants a copy and a finished review gets both from one action, and never a finished review without the copy it promised.
 
 ### Comments
 
@@ -634,9 +639,9 @@ Basis: Proposed. These are the current product's limits, and they bound draft an
 
 #### REQ-CMT-006 — Comment overview
 
-Status: proposed
-Statement: When the human opens the Finish dialog, the review UI shall list every comment in the result's comment order with its author, target, the quoted code lines of REQ-OUT-006 for a line or range target, and body, offer a filter that shows only `agent` comments, and let the human edit or delete each one without leaving the dialog.
-Basis: Proposed (Q-20). Revision 2 shows the quoted code and edits in place instead of showing the comment in its file, which closed the dialog (Q-32). Agent and human comments, scattered across files, must be curated as a whole before the agent receives them.
+Status: accepted
+Statement: When the human opens the Finish screen, the review UI shall list every comment in the result's comment order with its author, target and the first line of its body, offer a filter that shows only `agent` comments, and let the human edit or delete each one without leaving the screen.
+Basis: Proposed (Q-20). Revision 2 shows the quoted code and edits in place instead of showing the comment in its file, which closed the dialog (Q-32). Agent and human comments, scattered across files, must be curated as a whole before the agent receives them. Revision 26: the list does not show the quoted code of REQ-OUT-006, which the browser UI showed (Q-75).
 
 #### REQ-CMT-007 — Authorship on edit
 
@@ -646,14 +651,14 @@ Basis: Proposed (Q-18). The author tells the agent whose words a comment holds (
 
 #### REQ-CMT-008 — Line selection
 
-Status: proposed
-Statement: When the human clicks a line number, the review UI shall select that line and open a comment editor on the selection; when the human shift-clicks a line number on the same side as the selected lines, it shall extend the selection to include that line and open the editor on the extended selection; while the human drags from a line number with no modifier key held, it shall select the lines from the pressed line to the line under the pointer, on the pressed side only, keeping the last line while the pointer is over a row without a line on that side, and scroll the diff while the pointer is held at its top or bottom edge; on release, inside or outside the diff, it shall open one comment editor on that selection; and a press and release on one line shall act as a click. Opening an editor on a selection while a new comment's editor is open shall move that editor, its text kept, to the selection, or, if the move is refused, say why and keep the editor's own lines; while another comment is being edited, opening one leaves that edit first, and while a save or leave is pending nothing opens (Q-46).
-Basis: The repository owner asked for drag-select for multi-line ranges, 2026-11-06 (Q-48). Click and shift-click predate it and are recorded here with it.
+Status: accepted
+Statement: When the human starts a comment, the review UI shall open a comment editor on the line at the cursor or on the selected lines; the human shall select lines of one side with the keyboard, or by dragging from a line number, which keeps the selection on the pressed side and scrolls the diff at its top and bottom edge.
+Basis: The repository owner asked for drag-select for multi-line ranges, 2026-11-06 (Q-48). Revision 26 removes the browser UI (Q-75).
 
 #### REQ-CMT-013 — Delete shown comments
 
-Status: proposed
-Statement: When the human confirms Delete all in the Finish dialog, the rvw command shall delete, in one draft change, every comment the dialog lists under its filter at the version the page shows, or, if any of them was saved since, delete none and the review UI shall show the comments as stored.
+Status: accepted
+Statement: When the human confirms Delete all in the Finish screen, the rvw command shall delete, in one draft change, every comment the screen lists under its filter at the version it shows, or, if any of them was saved since, delete none and the review UI shall show the comments as stored.
 Basis: The repository owner asked for a way to delete all comments after a review copied without finishing was addressed and the refresh carried its comments over, 2026-11-18 (Q-59). The summary, viewed marks and earlier comments are not comments of the draft's list and stay; the Agent filter narrows the delete to `agent` comments.
 
 #### REQ-CMT-014 — Review steps in the seed
@@ -665,7 +670,7 @@ Basis: Proposed (Q-61). Steps are optional and partial, so an agent need not lis
 #### REQ-CMT-015 — Seed validation
 
 Status: accepted
-Statement: When `rvw validate --seed <file|-> <source>` starts, where `<source>` is any source form REQ-SRC-001 to REQ-SRC-004 accept, the rvw command shall resolve the snapshot as a review of that source would, validate the seed as REQ-CMT-003, REQ-CMT-004, REQ-CMT-014, REQ-CMT-017 and REQ-CMT-018 do when no draft is restored, and exit with status 0 when the seed is valid, or with status 1 and REQ-CMT-004's stderr message when it is not, without taking the session lock, reading or writing a draft, reading or writing the review ledger, listening on a port, opening a browser or writing to stdout.
+Statement: When `rvw validate --seed <file|-> <source>` starts, where `<source>` is any source form REQ-SRC-001 to REQ-SRC-004 accept, the rvw command shall resolve the snapshot as a review of that source would, validate the seed as REQ-CMT-003, REQ-CMT-004, REQ-CMT-014, REQ-CMT-017 and REQ-CMT-018 do when no draft is restored, and exit with status 0 when the seed is valid, or with status 1 and REQ-CMT-004's stderr message when it is not, without taking the session lock, reading or writing a draft, reading or writing the review ledger, listening on a port, opening a review or writing to stdout.
 Basis: Proposed (Q-62). An agent can check a seed while it is still working and fix it before a human is waiting. The fresh-start rules are the strict ones, so a seed that passes is accepted by any start. Leaving out the lock, the draft and the ledger keeps the check read-only and lets it run beside a session on the same snapshot. Validating a seed costs what a start's validation costs (REQ-PERF-001). Revision 16 adds diagrams (Q-63); the repository owner accepted that change on 2026-12-10. Revision 17 adds interface changes (Q-64); the repository owner accepted that change on 2026-12-10.
 
 #### REQ-CMT-016 — Validation with a saved draft
@@ -690,12 +695,12 @@ Basis: Accepted (Q-64). The agent names what changed in the interface and where;
 
 Status: proposed
 Statement: When a changed file is shown, the review UI shall show each of its earlier comments read-only with its author, body and status, a current line or range comment at its placed lines while its side's snapshot lines are shown, an outdated one with its target's lines read from its blob and cut as REQ-OUT-006 states, and any other at the top of the file.
-Basis: The repository owner asked to keep comments where they hold and mark the rest outdated, like GitHub, 2026-11-06 (Q-49). Placement follows Git's own diff between the comment's blob and the snapshot's (Earlier comment status), not a text search, so a comment is never placed on the wrong line. Under Since last review the old side shown is the reviewed version, so an old-side comment is shown at the top of the file.
+Basis: The repository owner asked to keep comments where they hold and mark the rest outdated, like GitHub, 2026-11-06 (Q-49). Placement follows Git's own diff between the comment's blob and the snapshot's (Earlier comment status), not a text search, so a comment is never placed on the wrong line. Under Since previous view the old side shown is the previously viewed version, so an old-side comment is shown at the top of the file.
 
-#### REQ-CMT-010 — Earlier comments in the Finish dialog
+#### REQ-CMT-010 — Earlier comments in the Finish screen
 
-Status: proposed
-Statement: When the human opens the Finish dialog, the review UI shall list the earlier review comments and the earlier comments whose file key is not a changed file, read-only with their author, target, body and status, apart from the draft's comments.
+Status: accepted
+Statement: When the human opens the Finish screen, the review UI shall list the earlier review comments and the earlier comments whose file key is not a changed file, read-only with their author, target, body and status, apart from the draft's comments.
 Basis: Proposed (Q-49). These have no file to be shown in; listing them keeps them from vanishing silently.
 
 #### REQ-CMT-011 — Still applies
@@ -737,8 +742,8 @@ Basis: Proposed (Q-13). An atomic rename would replace a locked draft file, so t
 #### REQ-DRF-006 — Draft carried over by a refresh
 
 Status: accepted
-Statement: When a refresh serves a new snapshot, the rvw command shall carry every comment over with its ID, author, body and order: a review comment as it is; a file comment to the file with the same path, else to the file with its new or old path, else to the review; a line or range comment to the same lines of the file with the same path on its side when the diff between the two versions of that side leaves them unchanged, else to that file as a file comment, else to the review; it shall keep the summary, the Hide whitespace setting and each viewed mark whose file has the same paths, modes and blobs, save the draft under the new key, moving any draft already there aside as REQ-DRF-005 does, delete the replaced draft, and list the comments moved to a wider target on the review page until the human dismisses the list.
-Basis: The repository owner chose that a comment whose lines changed becomes a file comment, or a review comment if its file left the change, keeping body and author, and that the page lists the moved comments, 2026-11-07 (Q-57). Nothing the human wrote is lost or silently reattached to different code. The draft already under the new key belonged to an earlier session; restoring it (REQ-DRF-003) would drop this session's work, so it is moved aside.
+Statement: When a refresh serves a new snapshot, the rvw command shall carry every comment over with its ID, author, body and order: a review comment as it is; a file comment to the file with the same path, else to the file with its new or old path, else to the review; a line or range comment to the same lines of the file with the same path on its side when the diff between the two versions of that side leaves them unchanged, else to that file as a file comment, else to the review; it shall keep the summary, the Hide whitespace setting and each viewed mark, with the version it was set on, whose file has the same paths, save the draft under the new key, moving any draft already there aside as REQ-DRF-005 does, delete the replaced draft, and list the comments moved to a wider target in the review UI until the human dismisses the list.
+Basis: The repository owner chose that a comment whose lines changed becomes a file comment, or a review comment if its file left the change, keeping body and author, and that the review UI lists the moved comments, 2026-11-07 (Q-57). Nothing the human wrote is lost or silently reattached to different code. The draft already under the new key belonged to an earlier session; restoring it (REQ-DRF-003) would drop this session's work, so it is moved aside. Revision 26 keeps the mark of a file that changed, as an outdated mark, so the file shows what changed since the human viewed it; a mark whose version comes back is set again (Q-74).
 
 #### REQ-DRF-005 — Unrestorable draft
 
@@ -758,7 +763,7 @@ Basis: The repository owner asked to hide what was already reviewed and show wha
 
 Status: proposed
 Statement: When the review result has been written to stdout, the rvw command shall record in the review ledger before exiting the file version of each changed file whose viewed mark is set as its file key's reviewed version, the result's comments as the earlier comments in place of the ledger's, and the draft's Hide whitespace setting.
-Basis: The repository owner chose "files marked viewed" as what counts as reviewed, 2026-11-06 (Q-49). Recording only a delivered result means a cancelled, interrupted, closed or undelivered review records nothing, and a mark cleared before Finish does not count. A file whose mark is clear keeps its earlier reviewed version, so its next round still compares against what the human last saw. Copy and send delivers through the same finish (REQ-OUT-008).
+Basis: The repository owner chose "files marked viewed" as what counts as reviewed, 2026-11-06 (Q-49). Recording only a delivered result means a cancelled, interrupted, closed or undelivered review records nothing, and a mark cleared before Finish does not count. A file whose mark is clear or outdated keeps its earlier reviewed version, so the next round compares against what the human last delivered as viewed (Q-74). Copy and send delivers through the same finish (REQ-OUT-008).
 
 #### REQ-RND-003 — Ledger lock and merge
 
@@ -792,9 +797,9 @@ Basis: Proposed (Q-49), following unrestorable drafts (REQ-DRF-005).
 
 #### REQ-RND-008 — Round states
 
-Status: proposed
-Statement: When a session starts, the rvw command shall give each changed file its round state from the review ledger and the changed-file list, without reading file contents.
-Basis: Proposed (Q-49). The changed-file list already carries every file's modes and blob IDs, so the comparison costs no Git work (REQ-PERF-004).
+Status: accepted
+Statement: When a session starts or a refresh serves a new snapshot, the rvw command shall give each changed file its round state from the review ledger, the draft's outdated marks and the changed-file list, without reading file contents, and keep it until the next new snapshot.
+Basis: Proposed (Q-49). The changed-file list already carries every file's modes and blob IDs, so the comparison costs no Git work (REQ-PERF-004). Revision 26 adds the outdated marks and fixes the states per snapshot, so marking a file viewed changes no shown diff (Q-74).
 
 #### REQ-RND-009 — Pre-set viewed marks
 
@@ -802,35 +807,35 @@ Status: proposed
 Statement: When a session starts without a restorable draft, the rvw command shall set in the new draft the viewed mark of each reviewed-unchanged file, with its reviewed version's whitespace flag.
 Basis: Proposed (Q-49). GitHub's "Viewed" semantics: a mark stays until the file changes. Finishing again records the file again, which renews it within REQ-RND-004's 30 days.
 
-#### REQ-RND-010 — Since last review
+#### REQ-RND-010 — Since previous view
 
-Status: proposed
-Statement: While at least one changed file is changed since review, the review UI shall offer a choice between All changes and Since last review, starting at Since last review, under which each file changed since review that has an interdiff is shown as its interdiff, with context expansion as REQ-DIFF-004 states, its old-side draft comments at the top of the file, and only its new-side lines that REQ-CMT-001 accepts as targets offering a comment.
-Basis: The repository owner asked to see what changed since the last review as a subset, through a toggle or dropdown, 2026-11-06 (Q-49). The interdiff's new side is the snapshot's new side, so its comments are ordinary snapshot targets (REQ-OUT-004); its old side is the reviewed version, which is not in the snapshot. Other files, including a file deleted since the review or added since a review of its deletion, show their snapshot hunks under either choice; a file changed since review whose versions are binary, large or of different kinds does so with a note that its changes since review cannot be shown as lines. The choice is transient UI state, not part of the draft.
+Status: accepted
+Statement: While at least one changed file is changed since previous view, the review UI shall offer a choice between All changes and Since previous view, starting at Since previous view, under which each such file that has an interdiff is shown as its interdiff, with context expansion as REQ-DIFF-004 states, its old-side draft comments at the top of the file, and only its new-side lines that REQ-CMT-001 accepts as targets offering a comment.
+Basis: The repository owner asked to see what changed since the last review as a subset, through a toggle or dropdown, 2026-11-06 (Q-49). The interdiff's new side is the snapshot's new side, so its comments are ordinary snapshot targets (REQ-OUT-004); its old side is the previously viewed version, which is not in the snapshot. Other files, including a file deleted since the review or added since a review of its deletion, show their snapshot hunks under either choice; a file changed since previous view whose versions are binary, large or of different kinds does so with a note that its changes since the previous view cannot be shown as lines. The choice is transient UI state, not part of the draft. Revision 26 compares with the previously viewed version, not the reviewed version alone, and names the choice after it (Q-74).
 
 #### REQ-RND-011 — Round labels
 
-Status: proposed
-Statement: The review UI shall label each file changed since review, each base-changed file and each file reviewed with whitespace hidden as such in the file tree and in its diff header.
+Status: accepted
+Statement: The review UI shall label each file changed since previous view, each base-changed file and each file reviewed with whitespace hidden as such in the file tree and in its diff header.
 Basis: Proposed (Q-49). After a rebase onto a moved base, an interdiff can include upstream edits; the base-changed label says so.
 
-#### REQ-RND-012 — Reviewed version unavailable
+#### REQ-RND-012 — Previously viewed version unavailable
 
-Status: proposed
-Statement: If the reviewed version's new-side blob of a file changed since review is missing from the local object database, then the review UI shall show that file's snapshot hunks under Since last review and state that the reviewed version is unavailable.
-Basis: Proposed (Q-49). A retention ref can fail to be written (REQ-RND-006) or be deleted by hand, and `git gc` then prunes the blob.
+Status: accepted
+Statement: If the previously viewed version's new-side blob of a file changed since previous view is missing from the local object database, then the review UI shall show that file's snapshot hunks under Since previous view and state that the previously viewed version is unavailable.
+Basis: Proposed (Q-49). A retention ref can fail to be written (REQ-RND-006) or be deleted by hand, and `git gc` then prunes the blob. No ref keeps the version of an outdated mark; Git prunes an unreachable object only after two weeks by default, and the review falls back to the whole diff (Q-74).
 
-#### REQ-RND-013 — Changes since review in All changes
+#### REQ-RND-013 — Changes since previous view in All changes
 
-Status: proposed
-Statement: While All changes is chosen, the review UI shall mark each new-side line of a shown file changed since review that the file's interdiff reports as added.
+Status: accepted
+Statement: While All changes is chosen, the review UI shall mark each new-side line of a shown file changed since previous view that the file's interdiff reports as added.
 Basis: Proposed (Q-49), after lgtm's mark: the full diff stays, and the lines new since the review stand out. A failed computation marks no lines.
 
-#### REQ-RND-014 — Old-side navigation under Since last review
+#### REQ-RND-014 — Old-side navigation under Since previous view
 
-Status: proposed
-Statement: While Since last review is chosen, when a navigation targets an old-side line or old-side comment of a file shown as its interdiff, the review UI shall switch to All changes and then show the target.
-Basis: Proposed (Q-49). The interdiff's old side is the reviewed version, so the snapshot's old-side lines are not in it; next and previous comment, the Finish dialog, the search palette and content search can all target them.
+Status: accepted
+Statement: While Since previous view is chosen, when a navigation targets an old-side line or old-side comment of a file shown as its interdiff, the review UI shall switch to All changes and then show the target.
+Basis: Proposed (Q-49). The interdiff's old side is the previously viewed version, so the snapshot's old-side lines are not in it; next and previous comment, the Finish screen, the search palette and content search can all target them.
 
 ### Diff presentation
 
@@ -885,14 +890,14 @@ Basis: Proposed (Q-06). Executed observation by the critic review on Apple Git 2
 #### REQ-DIFF-007 — Viewed marks
 
 Status: accepted
-Statement: When the human marks a file as viewed, the review UI shall show the mark in the file tree and the diff header until the human clears it.
-Basis: Proposed. The mark is part of the draft (REQ-DRF-001).
+Statement: When the human marks a file as viewed, the review UI shall show the mark in the file tree and the diff header until the human clears it or a refresh serves another version of the file; clearing it shall delete the mark, and nothing in the review UI shall clear an outdated mark except setting it again.
+Basis: Proposed. The mark is part of the draft (REQ-DRF-001). Revision 26 adds outdated marks (Q-74).
 
 #### REQ-DIFF-010 — Stable view
 
 Status: proposed
 Statement: When the diff's rows change while a file stays shown, such as a comment deleted, an editor saved into its comment, a draft moved or context shown, the review UI shall keep the topmost row in view that is still shown at the same place on screen, unless the change itself reveals a row the human asked for: an opened comment editor, a toggled view (REQ-DIFF-002) or a revealed line; when another file is shown, it shall show that file from its first row, unless the navigation targets a line or a comment in it, which is then revealed; and when the open comment editor has the focus, a re-render the human did not start in that editor shall leave its focus, text, caret and selection unchanged.
-Basis: The repository owner asked to fix the scroll jump, 2026-11-06 (Q-48). A shifting view loses the human's place, and an editor losing focus sends the next keys to the page shortcuts.
+Basis: The repository owner asked to fix the scroll jump, 2026-11-06 (Q-48). A shifting view loses the human's place, and an editor losing focus sends the next keys to the shortcuts.
 
 #### REQ-DIFF-011 — Hide whitespace
 
@@ -910,13 +915,13 @@ Basis: Proposed (Q-49). The human who hides whitespace in one round usually want
 
 Status: accepted
 Statement: The review UI shall offer a Wrap lines setting which, while on, wraps each shown line's code text within its column in the unified and split views, shows its line number and change mark on its first visual line only, and keeps the same file and the nearest line in view when it is toggled.
-Basis: The repository owner asked for wrapping after comparing rvw with diffshub, 2026-11-06 (Q-51). Q-11 deferred wrapping until rows could be measured; the virtual list has measured rows since Finish-dialog comments needed them. The setting is a presentation choice kept in the browser, like the diff view, not in the draft.
+Basis: The repository owner asked for wrapping after comparing rvw with diffshub, 2026-11-06 (Q-51). Q-11 deferred wrapping until rows could be measured; the virtual list has measured rows since the comments of the Finish screen needed them. The setting is a presentation choice, like the diff view, and not part of the draft. The browser UI that kept the setting is gone (Q-75); the terminal UI starts each time with wrapping off.
 
 #### REQ-DIFF-014 — Hidden characters
 
 Status: accepted
 Statement: Wherever the review UI displays text from the snapshot, a comment or a seed, other than in a text field, the review UI shall show each hidden character as its code point in the form `<U+202E>`, where a hidden character is a Unicode default-ignorable code point, a bidirectional control, a line or paragraph separator, an interlinear annotation character or a control character other than tab and line feed; it shall leave unmarked a carriage return that ends a line, a variation selector directly after a visible character outside ASCII, and a joiner directly after such a character or after that character's variation selector. In the diff, it shall also underline each line of code that holds a hidden character. The review result, search and comment targets shall use the original text.
-Basis: Accepted in revision 22 (Q-70). A bidirectional control can make code read differently from what the compiler sees, and a zero-width character can make two different names look equal. The human approves what the page shows. Emoji and several scripts need joiners and variation selectors, but never a run of them, which could carry hidden data.
+Basis: Accepted in revision 22 (Q-70). A bidirectional control can make code read differently from what the compiler sees, and a zero-width character can make two different names look equal. The human approves what the review UI shows. Emoji and several scripts need joiners and variation selectors, but never a run of them, which could carry hidden data.
 
 ### File navigation
 
@@ -936,7 +941,7 @@ Basis: Proposed (Q-04).
 
 Status: proposed
 Statement: The review UI shall support moving to the next and previous file, next and previous hunk, next and previous comment, starting a comment on the current line, toggling the viewed mark, toggling the diff view, focusing the file filter, opening the search palette and finishing the review from the keyboard.
-Basis: Proposed (Q-04). Opening the search palette is proposed in revision 2 (Q-47). The key list is in [the README](../README.md#in-the-browser).
+Basis: Proposed (Q-04). Opening the search palette is proposed in revision 2 (Q-47). The key list is in [the README](../README.md#in-the-terminal).
 
 #### REQ-NAV-004 — Vendored directories
 
@@ -952,9 +957,9 @@ Basis: The repository owner asked that well-formed generated Go files be hidden 
 
 #### REQ-NAV-006 — Search palette
 
-Status: proposed
-Statement: When the human presses ⌘K outside a comment editor or text area, the review UI shall open a search palette, which lists changed files regardless of the file filter, in which: empty input lists the first 50 changed files in shown order; other text lists up to 50 changed files whose path, or old path of a rename, fuzzy-matches it, best first; `<path>:<n>`, with n a positive decimal without leading zeros, opens the best-matching file at line n of its new side, or of its old side for a deleted file, so a path ending in `:<digits>` is read as a line; `:<n>` goes to line n of the shown file without reloading it; a line between hunks is shown by expanding context, and a line that cannot be shown opens the file with a notice saying so; choosing a result first leaves the open comment editor as any other navigation does (Q-46), and goes nowhere if that is refused; and Enter while results for a newer query are pending is ignored.
-Basis: The repository owner asked for a ⌘K search palette for files, lines and text, 2026-11-05/06 (Q-47). Its query and results are transient UI state, not part of the draft.
+Status: accepted
+Statement: When the human presses Ctrl+K outside a comment editor or text field, the review UI shall open a search palette, which lists changed files regardless of the file filter, in which: empty input lists the first 50 changed files in shown order; other text lists up to 50 changed files whose path, or old path of a rename, fuzzy-matches it, best first; `<path>:<n>`, with n a positive decimal without leading zeros, opens the best-matching file at line n of its new side, or of its old side for a deleted file, so a path ending in `:<digits>` is read as a line; `:<n>` goes to line n of the shown file without reloading it; a line between hunks is shown by expanding context, and a line that cannot be shown opens the file with a notice saying so; choosing a result first leaves the open comment editor as any other navigation does (Q-46), and goes nowhere if that is refused; and Enter while results for a newer query are pending is ignored.
+Basis: The repository owner asked for a search palette for files, lines and text, 2026-11-05/06 (Q-47). Its query and results are transient UI state, not part of the draft.
 
 #### REQ-NAV-007 — Content search
 
@@ -983,32 +988,32 @@ Basis: The repository owner asked for an easier way to mark files reviewed, "per
 #### REQ-NAV-011 — Agent order
 
 Status: accepted
-Statement: While the session has review steps, the review UI shall be able to show the changed files in Agent order, labelled as chosen by the agent, with each step as a row bearing its title, its note on one line with the full note on hover, and the files it shows in the step's order, each by its full displayed path with the facts REQ-NAV-001 lists; a step shows only the files it names that the tree shows outside a vendored, generated, reviewed-unchanged or whitespace-only row, those files staying in such rows under "Other changes"; a step that shows no file is not shown; step rows do not collapse; and under a file filter a step shows its matching files and is not shown when none match.
+Statement: While the session has review steps, the review UI shall be able to show the changed files in Agent order, labelled as chosen by the agent, with each step as a row bearing its title, its note, and the files it shows in the step's order, each by its full displayed path with the facts REQ-NAV-001 lists; a step shows only the files it names that the tree shows outside a vendored, generated, reviewed-unchanged or whitespace-only row, those files staying in such rows under "Other changes"; a step that shows no file is not shown; step rows do not collapse; and under a file filter a step shows its matching files and is not shown when none match.
 Basis: Proposed (Q-61). Vendored and reviewed-unchanged files are hidden by the owner's decisions (Q-23, Q-49), and the agent cannot know round state, so rvw's grouping wins over a step. Generated and whitespace-only marks arrive after the UI is served (REQ-NAV-005, REQ-NAV-009), so a named file may leave its step then, as files regroup in the tree. Titles and notes are set as text; "Other changes" is told apart from an agent's step by its mark, not its title.
 
 #### REQ-NAV-012 — Order choice
 
 Status: accepted
-Statement: While the session has review steps, the review UI shall open in Agent order, let the human switch between Agent order and the tree, and keep the choice for the browser tab across reloads within the session.
-Basis: Proposed (Q-61). A refresh reloads the page (REQ-SES-015), and losing the choice then would undo the human's switch to the tree, the main check on an order that steers attention. The listener's port changes every session, so the choice never crosses sessions.
+Statement: While the session has review steps, the review UI shall open in Agent order, let the human switch between Agent order and the tree, and keep the choice across refreshes until the terminal UI closes.
+Basis: Proposed (Q-61). Losing the choice at a refresh would undo the human's switch to the tree, the main check on an order that steers attention. Revision 26 removes the browser UI (Q-75).
 
 #### REQ-NAV-013 — Navigation follows the shown order
 
 Status: accepted
-Statement: Wherever the review UI lists or moves through changed files in tree order, namely the first file shown, moving to the next or previous file, to the next unviewed file or to the next or previous comment in another file, the review strip and the search palette's empty list and ties, it shall use the shown order; the Finish dialog and content search keep the result order (REQ-OUT-003).
-Basis: Proposed (Q-61). One order per page, so the keys move through files as the list shows them.
+Statement: Wherever the review UI lists or moves through changed files in tree order, namely the first file shown, moving to the next or previous file, to the next unviewed file or to the next or previous comment in another file, and the search palette's empty list and ties, it shall use the shown order; the Finish screen and content search keep the result order (REQ-OUT-003).
+Basis: Proposed (Q-61). One order per review UI, so the keys move through files as the list shows them.
 
 #### REQ-NAV-014 — Diagram view
 
 Status: accepted
-Statement: While the session has diagrams, the review UI shall list each diagram by title in the Diagrams view of the sidebar (REQ-NAV-020), labelled as drawn by the agent, open on the first diagram, show a selected diagram with its title and note in the place of the file view, and let the human reach each diagram and return to the file last shown from the keyboard as well as the pointer.
-Basis: Accepted (Q-63, Q-67). A diagram is the change's overview, so the page opens on it; a view of their own keeps diagrams reachable whichever order the human chose (REQ-NAV-012). The agent's mark tells the human that the picture is the agent's account of the change, not a fact rvw checked.
+Statement: While the session has diagrams, the review UI shall offer a Diagrams view (REQ-NAV-020), labelled as drawn by the agent, open on the first diagram, show a selected diagram with its title and note, and let the human reach each diagram and return to the file last shown from the keyboard.
+Basis: Accepted (Q-63, Q-67). A diagram is the change's overview, so the review opens on it. The agent's mark tells the human that the picture is the agent's account of the change, not a fact rvw checked. Revision 26 removes the browser UI (Q-75).
 
 #### REQ-NAV-015 — Diagram drawing
 
 Status: accepted
-Statement: The review UI shall draw each diagram from its nodes and edges alone as a left-to-right flowchart with the pele renderer bundled in the UI, links and images disabled: every node's label shown whole, each node with files showing their count, each edge drawn from its `from` node to its `to` node with an arrowhead and its label, an edge that closes a cycle drawn, notes shown on hover, and a diagram wider or taller than the view scrolling; every character of seed text reaches the renderer as a character entity, so no seed text is read as diagram syntax or markup.
-Basis: Accepted (Q-63). rvw, not the agent, owns the layout, so diagrams look alike and a seed cannot misplace a box; pele draws Mermaid flowcharts without a runtime dependency or network access, so rvw writes no layout of its own. Encoding every character keeps seed text out of Mermaid's syntax whatever it holds. REQ-CMT-017's limits bound the drawing work.
+Statement: The review UI shall draw each diagram from its nodes and edges alone, from left to right where its panel is wide enough and downward or scrolling otherwise, beside a list of its nodes: each node with files showing their count, each edge drawn from its `from` node to its `to` node with an arrowhead and its label, an edge that closes a cycle drawn, and the selected node's note shown; seed text is never read as terminal control sequences or as markup.
+Basis: Accepted (Q-63, Q-72). rvw, not the agent, owns the layout, so diagrams look alike and a seed cannot misplace a box. REQ-CMT-017's limits bound the drawing work. Revision 26 removes the browser UI (Q-75).
 
 #### REQ-NAV-016 — Diagram nodes open files
 
@@ -1019,8 +1024,8 @@ Basis: Accepted (Q-63). The diagram is a map into the review, not a picture besi
 #### REQ-NAV-017 — Interface changes view
 
 Status: accepted
-Statement: While the session has interface changes, the review UI shall offer an Interface changes view in the sidebar (REQ-NAV-020), labelled as the agent's list, whose panel lists each row below by name and status in the rows' order, a name showing its row when activated, and show the view, when chosen, in the place of the file view: first the number of entries of each status in words, then the number of entries and of each impact, labelled as the agent's; then one row per interface change in seed order with its name, its status as a word, each range's lines quoted from the snapshot with the patch's removed and added marks, its impact and note labelled as the agent's, and a control per range that shows that file at that range; rows are rendered as REQ-PERF-001 requires, and a row's quotes are read only when the row is shown. The human shall reach the view's tab, each name, each row and each range's control from the keyboard as well as the pointer.
-Basis: Accepted (Q-64, Q-67). One list answers what changed for the code's callers before the human reads the files. Counts and quotes come from the snapshot and carry no agent label; the name, note, impact and the list's completeness are the agent's claims and say so. Status is a word and a line mark, never colour alone.
+Statement: While the session has interface changes, the review UI shall offer an Interface changes view (REQ-NAV-020), labelled as the agent's list, with one row per interface change by name and status in seed order; it shall show for the selected one its name, its status as a word, each range's lines quoted from the snapshot with the patch's removed and added marks, and its impact and note labelled as the agent's; it shall state the number of entries and how many are breaking, labelled as the agent's; and it shall let the human open the file at each range. A row's quotes are read only when the row is shown.
+Basis: Accepted (Q-64, Q-67). One list answers what changed for the code's callers before the human reads the files. Counts and quotes come from the snapshot and carry no agent label; the name, note, impact and the list's completeness are the agent's claims and say so. Status is a word and a line mark, never colour alone. Revision 26 removes the browser UI (Q-75).
 
 **Proposed revision 21 amendment.** Keep the seed order and claims in Agent, including during analysis or failure.
 Count each entry once. Retain the initial landing view. Name agent-authored diagrams, steps and
@@ -1030,17 +1035,17 @@ comments or changes the delivered review.
 #### REQ-NAV-018 — Diagram change marks
 
 Status: accepted
-Statement: When a diagram node or edge has a `change`, the review UI shall draw it in that change's style, a removed element dashed, include the change's word in the element's accessible name, and show under the diagram a legend of the styles that diagram uses, labelled as the agent's.
-Basis: Accepted (Q-64). A diagram of a change reads faster when its new and removed parts stand out. A node is a concept, not a file, so the mark is the agent's claim; the node's files and their statuses remain the facts rvw shows.
+Statement: When a diagram node or edge has a `change`, the review UI shall draw it in that change's style, give a changed node a sign besides its colour, and show under the diagram a legend of the styles that diagram uses.
+Basis: Accepted (Q-64). A diagram of a change reads faster when its new and removed parts stand out. A node is a concept, not a file, so the mark is the agent's claim; the node's files and their statuses remain the facts rvw shows. Revision 26 removes the browser UI (Q-75).
 
-#### REQ-NAV-020 — Sidebar views
+#### REQ-NAV-020 — Views
 
 Status: accepted
-Statement: While the session has diagrams or interface changes, the review UI shall show in the sidebar a column of tabs, one per view in the order Diagrams, Interface changes and Files, each with its icon and count and named on hover and to assistive technology, beside the chosen view's panel alone; the chosen view is the one listing what the place of the file view shows: Diagrams for a diagram, Interface changes for that view, Files for a file; choosing Diagrams shows the diagram shown last, Interface changes its view, and Files the file shown last, or the first file when none was; the Files panel holds the file filter, the order choice (REQ-NAV-012) and the file list; and the human shall reach each tab from the keyboard as well as the pointer.
-Basis: Accepted (Q-67). Above the file list, the diagrams and the Interface changes entry did not read as places the human could go, and they pushed the files down. One view per panel gives each list the sidebar's height, and a tab that follows what the sheet shows keeps the two from disagreeing. Without diagrams or interface changes the sidebar holds the files alone, as before.
+Statement: While the session has diagrams or interface changes, the review UI shall offer the views Diagrams, Interface changes and Files, name the shown one and the key of each, and show one at a time; choosing Diagrams shows the diagram shown last, Interface changes its view, and Files the file shown last, or the first file when none was.
+Basis: Accepted (Q-67). One view at a time gives each list the full height. Revision 26 removes the browser UI (Q-75).
 
 **Revision 24 amendment.** Packages (REQ-PKG-004) is a fourth view, between Interface changes and Files, and the
-sidebar also shows its tabs while that view is offered. The view the session opens on does not change.
+views are also offered while that view is. The view the session opens on does not change.
 
 #### REQ-NAV-019 — Derived rows in the Interface changes view
 
@@ -1063,10 +1068,8 @@ on return. Discard stale deliveries. Offer manual retry of a failed read.
 #### REQ-NAV-022 — Terminal UI
 
 Status: accepted
-Statement: The terminal UI shall offer what the review UI offers for files, diffs, comments, viewed marks, search, diagrams, interface changes, review rounds, refresh and finishing, by the keys in [the README](../README.md#in-the-terminal); show each comment saved in another client within 5 seconds; and tell every state apart without colour.
-Basis: Repository owner, 2026-12-22 (Q-72).
-
-**Revision 24 amendment.** The terminal UI also offers the Packages view (REQ-PKG-004, REQ-PKG-006).
+Statement: The review UI shall offer everything it offers by the keys in [the README](../README.md#in-the-terminal), show each comment saved in another terminal UI within 5 seconds, and tell every state apart without colour.
+Basis: Repository owner, 2026-12-22 (Q-72). Revision 26 removes the browser UI (Q-75).
 
 #### REQ-NAV-021 — Changed symbols
 
@@ -1215,25 +1218,19 @@ Basis: Accepted (Q-73). The graph is a projection of the snapshot, as derived in
 #### REQ-PKG-004 — Packages view
 
 Status: accepted
-Statement: While the snapshot meets the condition of REQ-PKG-001, the review UI and the terminal UI shall offer a Packages view that says while derivation runs that it is running, lists the changed, added and removed packages and the added and removed imports, labels the graph as derived by rvw, marks each listed or drawn package and import as added, removed or changed by a sign besides its colour, and describes the whole snapshot also while Since last review is shown.
+Statement: While the snapshot meets the condition of REQ-PKG-001, the review UI shall offer a Packages view that says while derivation runs that it is running, lists the changed, added and removed packages and the added and removed imports, labels the graph as derived by rvw, marks each listed or drawn package and import as added, removed or changed by a sign besides its colour, and describes the whole snapshot also while Since previous view is shown.
 Basis: Accepted (Q-73). The label separates a fact that rvw derived from an agent diagram, which is a claim (REQ-NAV-018). Imports of one round alone would need a third tree.
 
-#### REQ-PKG-005 — Change graph in the browser
+#### REQ-PKG-006 — Drawing of one package
 
 Status: accepted
-Statement: The review UI shall draw the change graph with arrows from importer to imported package: at first the changed, added and removed packages, both ends of each added or removed import, and every package import between them; at most 150 packages at a time, those with an added or removed import first, saying how many are not drawn; on each package the number of its importers and of its imports that are not drawn, where activating a number of at most 20 adds those packages and a larger number lists them to choose from; and shall let the human zoom, move, fit and reset the graph, find any package of the graph by name and add it, and select a package to see its importers and imports, from the keyboard as well as the pointer.
-Basis: Accepted (Q-73). The owner chose this form on 2026-12-23 over a graph of all packages and a graph of folders. Starting from the change keeps the first picture small: 7 of 1,158 packages for a cockroach commit. One cockroach package has 274 imports outside that picture, so adding all of them at once would hide the change.
-
-#### REQ-PKG-006 — One package in the terminal
-
-Status: accepted
-Statement: The terminal UI shall list the packages REQ-PKG-005 draws at first, open on a package that has an added or removed import when there is one, and draw the selected package with its importers on the left and its imports on the right, at most 7 on each side, those with an added or removed import first, then changed packages, then the others by path; name the number of the others on that side; and let the human list all importers and imports of the selected package and select any of them.
-Basis: Accepted (Q-73). The owner chose this form on 2026-12-23. A layered graph of 12 packages was already wider than a terminal of 197 columns, while this one stays the same size in a repository of any size.
+Statement: The review UI shall list the changed, added and removed packages and both ends of each added or removed import, those with an added or removed import first; open on a package that has an added or removed import when there is one; and draw the selected package with its importers on the left and its imports on the right, at most 7 on each side, those with an added or removed import first, then changed packages, then the others by path; name the number of the others on that side; and let the human list all importers and imports of the selected package and select any of them.
+Basis: Accepted (Q-73). The owner chose this form on 2026-12-23. A layered graph of 12 packages was already wider than a terminal of 197 columns, while this one stays the same size in a repository of any size. Revision 26 states the list here, which REQ-PKG-005 stated for the browser UI (Q-75).
 
 #### REQ-PKG-007 — From a package to its files
 
 Status: accepted
-Statement: When the human opens a changed, added or removed package, the review UI and the terminal UI shall show its changed file, or list its changed files, tests included, by full displayed path in shown order when it has several; a package without changed files opens nothing.
+Statement: When the human opens a changed, added or removed package, the review UI shall show its changed file, or list its changed files, tests included, by full displayed path in shown order when it has several; a package without changed files opens nothing.
 Basis: Accepted (Q-73). It is the rule of REQ-NAV-016, with the files taken from the snapshot instead of the seed.
 
 ### Performance
@@ -1241,11 +1238,11 @@ Basis: Accepted (Q-73). It is the rule of REQ-NAV-016, with the files taken from
 #### REQ-PERF-001 — Viewport-bounded rendering
 
 Status: accepted
-Statement: The review UI shall keep the number of diff rows, file tree rows and Finish-dialog comment rows in the document at most the visible rows plus 50 overscan rows per scrolling region.
-Basis: Proposed. AGENTS.md requires presentation work proportional to the viewport. While lines are not wrapped, diff and file tree rows have a fixed height (Q-11); Finish-dialog comment rows and wrapped diff rows (REQ-DIFF-013, Q-51) vary with their text and use measured heights.
+Statement: The review UI shall draw only the visible rows of a diff, a file tree and the Finish screen, and keep the rows of at most one file.
+Basis: Proposed. AGENTS.md requires presentation work proportional to the viewport. Revision 26 removes the browser UI (Q-75).
 
 **Proposed revision 21 amendment.** Apply the same bound to interface indexes, details, diagnostics,
-expanded associations and Changed symbols. Keep one page and one quote batch in flight per view.
+expanded associations and Changed symbols. Keep one page of entries and one quote batch in flight per view.
 Evict detached rows and quotes.
 
 #### REQ-PERF-002 — Large-file limit
@@ -1284,8 +1281,8 @@ Basis: Proposed (Q-49). Each costs `git diff-pairs` runs per file, so computing 
 #### REQ-SEC-001 — Session token
 
 Status: accepted
-Statement: When a session starts, the rvw command shall generate a 128-bit random token, put it only in the URL fragment of the review URL, and reject every API request that lacks it as a bearer token.
-Basis: Proposed (Q-12). The fragment never reaches the server or its logs. A cookie is rejected because browsers share cookies across loopback ports.
+Statement: When a session starts, the rvw command shall generate a 128-bit random token, write it only to the session's running record, a file only its user can read, and reject every request that lacks it as a bearer token.
+Basis: Proposed (Q-12, Q-75). The terminal UI reads the record; stderr, command lines and logs never hold the token.
 
 #### REQ-SEC-004 — Token of a pane
 
@@ -1297,21 +1294,15 @@ Basis: Repository owner, 2026-12-22 (Q-72). Other processes of the user can read
 
 Status: proposed
 Statement: If a request's Host header differs from the listener's address, or a state-changing request is marked as cross-site or cross-origin by its Sec-Fetch-Site header or, without Sec-Fetch-Site, carries an Origin header whose host differs from the listener's address, then the rvw command shall reject the request without effect.
-Basis: Proposed (Q-12). This prevents DNS rebinding and cross-site request forgery. Revision 2 follows the browser's Sec-Fetch-Site header and accepts a request that carries neither header; the session token (REQ-SEC-001), which only the page holds, blocks forged requests (Q-44).
-
-#### REQ-SEC-003 — Content security policy
-
-Status: accepted
-Statement: The rvw command shall serve the review UI with a content security policy that allows scripts and connections only from the review UI's own origin.
-Basis: Proposed (Q-12). Repository content and comment bodies are rendered only as text.
+Basis: Proposed (Q-12). This prevents DNS rebinding and cross-site request forgery. A web page open in the human's browser can still send requests to the loopback listener (Q-44). A request that carries neither header is accepted; the session token (REQ-SEC-001) blocks forged ones.
 
 ### Agent integration
 
 #### REQ-AGT-001 — Agent skill
 
-Status: proposed
-Statement: The rvw repository shall provide one agent skill that tells an agent when to request human review, to name the source explicitly, to run `rvw` as a background command with stdout redirected to a file and wait for it to exit, to address every comment in the review result read from that file, treating `human` comments as the human's instructions and `agent` comments as its own findings that the human kept, to treat exit status 3 as a cancelled review, to treat exit status 4 as the page closed with the saved draft kept, and to check a seed with `rvw validate` before starting the review.
-Basis: Proposed (Q-05, Q-15). The Claude Code foreground Bash timeout is at most 10 minutes, so a blocking review must run in the background. Revision 2 adds exit status 4 (Q-42). Revision 15 adds the seed check (Q-62); the repository owner accepted that change on 2026-12-10.
+Status: accepted
+Statement: The rvw repository shall provide one agent skill that tells an agent when to request human review, to name the source explicitly, to run `rvw` as a background command with stdout redirected to a file and wait for it to exit, to address every comment in the review result read from that file, treating `human` comments as the human's instructions and `agent` comments, apart from its questions, as its own findings that the human kept, to treat exit status 3 as a cancelled review, to treat exit status 4 as the review closed with the saved draft kept, to report each of its seeded questions that the human left unanswered instead of taking it as accepted, and to check a seed with `rvw validate` before starting the review.
+Basis: Proposed (Q-05, Q-15). The Claude Code foreground Bash timeout is at most 10 minutes, so a blocking review must run in the background. Revision 2 adds exit status 4 (Q-42). Revision 15 adds the seed check (Q-62); the repository owner accepted that change on 2026-12-10. Revision 26 adds questions (Q-76).
 
 ### Formats
 
@@ -1456,85 +1447,79 @@ Verification: Planned process test.
 
 ### AC-SES-001 — Exit status distinguishes the outcomes
 
-Covers: REQ-SES-003, REQ-SES-004, REQ-SES-005, REQ-SES-006, REQ-SES-007, REQ-SES-010, REQ-SES-012
-Expected: Finish exits 0 with the result on stdout. Cancel exits 3 with empty stdout. SIGINT exits 130 and SIGTERM 143, each with empty stdout and the draft kept. A closed stdout exits 1 and keeps the draft. Closing the only review page exits 4 after the 10-second grace, with empty stdout, the page-closed line and the draft path on stderr, and the saved draft resumed by a rerun. Reloading the page, or closing one of two open pages, keeps the session running. Before any of these, stdout is empty. A commit made during the session shows the notice within 20 seconds.
+Covers: REQ-SES-003, REQ-SES-004, REQ-SES-005, REQ-SES-006, REQ-SES-007, REQ-SES-010, REQ-SES-023
+Expected: Finish exits 0 with the result on stdout. Cancel exits 3 with empty stdout. SIGINT exits 130 and SIGTERM 143, each with empty stdout and the draft kept. A closed stdout exits 1 and keeps the draft. Closing the only terminal UI exits 4 after the 10-second grace, with empty stdout, the closed line on stderr, and the saved draft resumed by a rerun. Attaching again within the grace, or closing one of two terminal UIs, keeps the session running. Before any of these, stdout is empty. A commit made during the session shows the notice within 20 seconds.
 Verification: Planned process test that drives the HTTP API.
 Counterexample: Exiting 0 on cancel fails.
 
 ### AC-SES-004 — Change notice and refresh
 
 Covers: REQ-SES-010, REQ-SES-013, REQ-SES-014, REQ-SES-015, REQ-SES-016, REQ-SES-017, REQ-SES-018, REQ-DRF-006, REQ-SRC-005
-Expected: For `rvw uncommitted`, editing a tracked file, adding an untracked file, deleting an untracked file or committing shows the notice within 20 seconds; touching a file without changing it, adding an ignored file or staging a file unchanged does not, and no check writes an object. A missing ignored file that the index tracks causes no notice while it stays missing, and shows it when the file exists again. After any worktree edits the fuzz test makes, a check that finds no change means that resolving again gives the same trees. For `rvw last` and `rvw branch`, only a new commit or a moved or deleted base ref shows it. A status request without the visible flag never runs the check; a failing check leaves the status working and is logged once. After a worktree edit that inserts a line above a line comment and changes the line of another, Refresh moves the first down one line, makes the second a file comment with its body and author, lists it on the page, keeps the summary, saves the new draft and deletes the old one; a request naming the old generation is refused with the new one, and a second open page reloads by itself. Refresh with nothing changed keeps the page and the draft. After a refresh, Finish delivers the carried comments with the new snapshot's code. In a partial clone, the last missing blob of a changed file arriving shows the notice without fetching anything, and Refresh then advances the generation with the same trees, and comments keep their paths and quote their own file's lines. With review steps, a refresh after renaming a stepped file keeps it in its step, one after deleting it drops it, and a step left with no file is not shown. With a diagram, a refresh after renaming a node's file keeps it in its node, and one after deleting a node's only file keeps the node, its label and its edges, with no file. With interface changes, a refresh after inserting a line above one entry's range moves the range down one line and keeps the entry; one after reverting the lines of another entry's `new` range drops that entry and names it on stderr.
-Verification: Go tests in `internal/source`, `internal/review` and `internal/server`; browser tests in `cmd/rvw`.
+Expected: For `rvw uncommitted`, editing a tracked file, adding an untracked file, deleting an untracked file or committing shows the notice within 20 seconds; touching a file without changing it, adding an ignored file or staging a file unchanged does not, and no check writes an object. A missing ignored file that the index tracks causes no notice while it stays missing, and shows it when the file exists again. After any worktree edits the fuzz test makes, a check that finds no change means that resolving again gives the same trees. For `rvw last` and `rvw branch`, only a new commit or a moved or deleted base ref shows it. A status request that does not ask for it never runs the check; a failing check leaves the status working and is logged once. After a worktree edit that inserts a line above a line comment and changes the line of another, Refresh moves the first down one line, makes the second a file comment with its body and author, lists it in the review UI, keeps the summary, saves the new draft and deletes the old one; a request naming the old generation is refused with the new one, and a second terminal UI reloads by itself. Refresh with nothing changed keeps the generation and the draft. After a refresh, Finish delivers the carried comments with the new snapshot's code. In a partial clone, the last missing blob of a changed file arriving shows the notice without fetching anything, and Refresh then advances the generation with the same trees, and comments keep their paths and quote their own file's lines. With review steps, a refresh after renaming a stepped file keeps it in its step, one after deleting it drops it, and a step left with no file is not shown. With a diagram, a refresh after renaming a node's file keeps it in its node, and one after deleting a node's only file keeps the node, its label and its edges, with no file. With interface changes, a refresh after inserting a line above one entry's range moves the range down one line and keeps the entry; one after reverting the lines of another entry's `new` range drops that entry and names it on stderr.
+Verification: Go tests in `internal/source`, `internal/review` and `internal/server`; process tests in `cmd/rvw` and `acceptance`.
 Counterexample: Moving a comment by searching for its original text reattaches it to a duplicated line and fails the line check.
-
-### AC-SES-002 — Browser open failure is not fatal
-
-Covers: REQ-SES-001, REQ-SES-002
-Expected: With the browser opener replaced by a failing one, the session keeps serving and stderr contains the URL.
-Verification: Planned process test. Whether `open` works under Claude Code sandbox mode is a manual check (Q-15).
 
 ### AC-SES-005 — Terminal UI
 
-Covers: REQ-SES-020, REQ-SES-021, REQ-SES-022, REQ-SES-023, REQ-SES-024, REQ-NAV-022, REQ-SEC-004
-Expected: `rvw last` typed in a terminal shows the review there, and the result prints after it closes; with `--web` the browser opens. Under a fake Rex and a fake herdr the pane command holds the review's id and not the token, and a pane whose command never runs leads to the browser. `rvw attach` opens the one running review, lists several, and exits 1 when none runs. Killing the terminal UI ends the session with status 4 and keeps the draft. A comment saved in the page shows in the terminal within 5 seconds, and the reverse. A review done only in the terminal, with comments, viewed marks and a summary, gives the same result as one done in the page.
+Covers: REQ-SES-001, REQ-SES-020, REQ-SES-021, REQ-SES-022, REQ-SES-023, REQ-SES-024, REQ-NAV-022, REQ-SEC-004
+Expected: `rvw last` typed in a terminal shows the review there, and the result prints after it closes. Under a fake Rex and a fake herdr the pane command holds the review's id and not the token. Without a terminal, with a terminal that cannot draw, with a pane that cannot be split and with a pane whose command never runs, the review keeps serving and stderr names `rvw attach` and the worktree. `rvw attach` opens the one running review, lists several, and exits 1 when none runs. Killing the last terminal UI ends the session with status 4 and keeps the draft. A comment saved in one terminal UI shows in another within 5 seconds. A review with comments, viewed marks and a summary gives the result that the same calls to the HTTP API give.
 Verification: Process tests with a pseudo-terminal in `acceptance`; unit tests in `internal/tui`.
 
 ### AC-SES-002B — Second session on the same snapshot
 
 Covers: REQ-SES-008, REQ-DRF-004
-Expected: While one session runs, a second start for the same snapshot exits 1 and prints the first session's URL. A start for a different snapshot succeeds.
+Expected: While one session runs, a second start for the same snapshot exits 1 and names `rvw attach` and the worktree. A start for a different snapshot succeeds.
 Verification: Planned process test.
 
 ### AC-OUT-001 — Result content
 
 Covers: REQ-OUT-001, REQ-OUT-002, REQ-OUT-003, REQ-OUT-004, REQ-OUT-005, REQ-OUT-006
-Expected: For a fixture review with each target type and both authors, the Markdown and JSON results contain every comment in the stated order, with the code lines that `git show <tree>:<path>` gives for each target. A 30-line range quotes 20 lines and states that 10 were omitted. A path containing a backtick renders inside a longer code span. Stderr holds the URL and source description.
+Expected: For a fixture review with each target type and both authors, the Markdown and JSON results contain every comment in the stated order, with the code lines that `git show <tree>:<path>` gives for each target. A 30-line range quotes 20 lines and states that 10 were omitted. A path containing a backtick renders inside a longer code span. Stderr holds the review's ID and source description.
 Verification: Planned Go test with expectations written by hand from the fixture.
 
 ### AC-CMT-001 — Comment validation, seeding and limits
 
 Covers: REQ-CMT-001, REQ-CMT-002, REQ-CMT-003, REQ-CMT-004, REQ-CMT-005, REQ-CMT-007, REQ-CMT-017, REQ-CMT-018
 Expected: A whitespace-only body, a line beyond the side's file length, a line outside the hunks of a large file and a range with start not before end are rejected. A valid seed adds `agent` comments that the human can edit and delete. Editing an `agent` comment's body makes its author `human`; saving it unchanged keeps `agent`. An invalid or oversized seed fails before serving. A line comment outside the hunks is accepted and shown with expanded context. A file with a non-UTF-8 path accepts no file or line comment. The 4,097th comment is rejected and the existing 4,096 are unchanged. A seed holding only steps is accepted. A seed is refused with exit 1, each rejected step named by its position, for empty `steps`, a blank title, a title or note over 500 bytes or holding a CR, empty `files`, an unknown path, a renamed file's old path (the message names the new path), a path whose file cannot take a file comment, a file named in two steps, and 501 steps. A seed holding only diagrams is accepted. A seed is refused with exit 1, each rejected element named by its diagram's and its own position, for empty `diagrams`, empty `nodes`, 11 diagrams, 61 nodes, 151 edges, a node ID with a space or over 64 bytes, two nodes with one ID, a blank label, a label over 100 bytes, an edge naming an unknown node, an edge from a node to itself, two edges with the same `from` and `to`, a node naming one file twice, an unknown node path, and a node `change` or edge `change` outside its values, including an edge marked `modified`; a file named by two nodes is accepted. A seed holding only interface changes is accepted. A seed is refused with exit 1, each rejected interface change named by its position, for empty `interface`, 501 entries, a blank name, a name over 200 bytes, two entries with one name, an entry with neither `old` nor `new`, a range of 21 lines, a range with `start` after `end`, an unknown path, an `old` range alone holding a context line, a `new` range alone holding a context line, two ranges holding only context lines, `impact` `additive` without `new`, and an unknown `impact`; an entry whose `old` range loses one line and whose `new` range is unchanged context is accepted.
-Verification: Planned Go tests plus a browser test for editing; the step cases are a table in `internal/review` and one process test.
+Verification: Go tests, the step cases as a table in `internal/review` and one process test; tests of editing in `internal/tui`.
 
 ### AC-CMT-002 — Comment overview and copy
 
 Covers: REQ-CMT-006, REQ-OUT-007, REQ-OUT-008
-Expected: For a draft with review, file, line and range comments by both authors, the Finish dialog lists them in the order of AC-OUT-001. Each line or range comment shows the code lines the result quotes for it. Editing or deleting one there changes the same comment in its file, and the draft, and leaves the dialog open at the same scroll position. Copying puts on the clipboard text equal to the stdout that finishing then produces without `--json`. The Agent filter shows only `agent` comments. A summary typed but not yet saved appears in the copied text. Copying writes nothing to stdout and leaves the session open. Copy succeeds in Safari and Chrome, and a refused clipboard write shows a failure with the text selectable. Copy and send puts on the clipboard text equal to the stdout that finishing produces without `--json` and exits 0; a refused write or a failed save keeps the session open.
-Verification: Planned browser test in Safari and Chrome.
+Expected: For a draft with review, file, line and range comments by both authors, the Finish screen lists them in the order of AC-OUT-001. Editing or deleting one there changes the same comment in its file, and the draft, and leaves the screen open. Copying puts on the clipboard text equal to the stdout that finishing then produces without `--json`. The agent filter shows only `agent` comments. A summary typed but not yet saved appears in the copied text. Copying writes nothing to stdout and leaves the session open. Copy and send puts the same text on the clipboard and exits 0; a failed clipboard write or a failed save keeps the session open and shows the failure.
+Verification: Tests of the terminal UI in `internal/tui`.
 
 ### AC-CMT-003 — Line selection
 
 Covers: REQ-CMT-008
-Expected: Dragging across line numbers highlights the lines from the pressed line to the line under the pointer, on the pressed side only, keeps the last line while the pointer is over a row without one on that side, and opens one editor on that range on release; the click the release produces opens nothing else, and the next click is an ordinary one, also after a release outside the diff. A press and release on one line with the pointer jittering is a click, or with Shift an extension of the selection. A drag with Shift, ⌘, Ctrl or Alt held highlights nothing, opens no editor and leaves an open editor, its text and its highlighted lines unchanged. Holding a drag at the diff's bottom or top edge scrolls it, and the range extends to the lines scrolled into view without the pointer moving; the scrolling stops on release. Dragging upwards with a draft open moves the draft, its text kept, to the range from the lower line to the higher; a drag that cannot move the editor says why and shows the editor's own lines highlighted again.
-Verification: Browser tests in `cmd/rvw`.
+Expected: Dragging across line numbers selects the lines from the pressed line to the line under the pointer, on the pressed side only; above and below the view the drag scrolls it. The keyboard selects the same ranges. A comment started on a selection takes its lines.
+Verification: Tests of the terminal UI in `internal/tui`.
 
 ### AC-CMT-004 — Earlier comments
 
 Covers: REQ-CMT-009, REQ-CMT-010, REQ-CMT-011, REQ-CMT-012, REQ-PERF-005
-Expected: Round 1 delivers a line comment on `a.go:10`, a range comment on `a.go:20-22`, an old-side comment, a file comment, a review comment and a line comment on `gone.go`. Before round 2 the agent inserts 3 lines above line 10, edits line 21, and reverts `gone.go`. Round 2 shows the line comment as current at line 13, the range comment as outdated with its round 1 lines, the old-side comment as current, and the file comment at the top of the file; the Finish dialog lists the review comment as current and the `gone.go` comment as unplaced. None can be edited. With round 1's blob pruned, the line comment is unplaced. Still applies on the current line comment adds a draft comment at line 13 with the same author and body; on the outdated one, a file comment; choosing it again adds nothing. The round 2 result contains only the draft's comments. Round 3, after round 2 delivered only the copied comment, shows that one alone. Opening the session reads no blob for earlier comments; opening `a.go` runs the mapping.
-Verification: Go tests for status and placement with expectations written by hand; planned browser test.
+Expected: Round 1 delivers a line comment on `a.go:10`, a range comment on `a.go:20-22`, an old-side comment, a file comment, a review comment and a line comment on `gone.go`. Before round 2 the agent inserts 3 lines above line 10, edits line 21, and reverts `gone.go`. Round 2 shows the line comment as current at line 13, the range comment as outdated with its round 1 lines, the old-side comment as current, and the file comment at the top of the file; the Finish screen lists the review comment as current and the `gone.go` comment as unplaced. None can be edited. With round 1's blob pruned, the line comment is unplaced. Still applies on the current line comment adds a draft comment at line 13 with the same author and body; on the outdated one, a file comment; choosing it again adds nothing. The round 2 result contains only the draft's comments. Round 3, after round 2 delivered only the copied comment, shows that one alone. Opening the session reads no blob for earlier comments; opening `a.go` runs the mapping.
+Verification: Go tests for status and placement with expectations written by hand; tests of the terminal UI in `internal/tui`.
 Counterexample: Placing by searching for the original text puts a comment on a duplicated line and fails the placement check.
 
 ### AC-CMT-005 — Delete shown comments
 
 Covers: REQ-CMT-013
-Expected: With two human comments, Delete all asks to delete 2 comments; confirming deletes both in one request, and the draft file holds neither. If another page edited one after this page loaded it, confirming deletes neither, the dialog shows the edited text and says nothing was deleted. With the Agent filter on, only `agent` comments are deleted. A comment the page did not list, such as one another page created, is kept. The summary and viewed marks are unchanged. Delete all is disabled while an editor is open in the dialog and hidden while no comment is shown.
-Verification: Go tests in `internal/review` and `internal/server`; browser test in `cmd/rvw`.
+Expected: With two human comments, Delete all asks to delete 2 comments; confirming deletes both in one request, and the draft file holds neither. If another terminal UI edited one after this one loaded it, confirming deletes neither and the screen shows the edited text and says nothing was deleted. With the agent filter on, only `agent` comments are deleted. A comment the screen did not list is kept. The summary and viewed marks are unchanged.
+Verification: Go tests in `internal/review`, `internal/server` and `internal/tui`.
 
 ### AC-CMT-006 — Seed validation
 
 Covers: REQ-CMT-015, REQ-CMT-016, REQ-SES-009
-Expected: For each of `last`, `branch` and `uncommitted`, a valid seed exits 0 with empty stdout, and an invalid one exits 1 with the same stderr lines a start with that seed gives, naming each rejected comment, step, diagram element and interface change; neither listens on a port nor opens a browser. A step path, diagram node path or interface change range that names no changed line exits 1 even when a draft exists for the snapshot, and stderr then also says the draft would be restored and the seed's comments ignored. While a review session runs on the same snapshot, validation succeeds and leaves the session, its draft and its lock as they were. No draft file, ledger file or ref is created or changed, and for `uncommitted` the index and worktree are unchanged. An unresolvable source exits 1. `rvw validate` without `--seed`, without a source, or with `--json` exits 2.
+Expected: For each of `last`, `branch` and `uncommitted`, a valid seed exits 0 with empty stdout, and an invalid one exits 1 with the same stderr lines a start with that seed gives, naming each rejected comment, step, diagram element and interface change; neither listens on a port nor opens a review. A step path, diagram node path or interface change range that names no changed line exits 1 even when a draft exists for the snapshot, and stderr then also says the draft would be restored and the seed's comments ignored. While a review session runs on the same snapshot, validation succeeds and leaves the session, its draft and its lock as they were. No draft file, ledger file or ref is created or changed, and for `uncommitted` the index and worktree are unchanged. An unresolvable source exits 1. `rvw validate` without `--seed`, without a source, or with `--json` exits 2.
 Verification: Process tests in `cmd/rvw`.
 Counterexample: Validating with the restored-draft rules passes a seed whose stale step path a fresh start refuses.
 
 ### AC-SES-003 — Finish acknowledgement
 
 Covers: REQ-SES-011, REQ-SES-007
-Expected: Finishing with stdout redirected to a file shows "Review sent", and the page's Copy gives the file's contents after the process has exited. Finishing with stdout closed shows that the result was not delivered and the draft was kept, and the process exits 1.
-Verification: Planned process test with a browser.
+Expected: Finishing with stdout redirected to a file shows that the review was sent. Finishing with stdout closed shows that the result was not delivered and the draft was kept, offers to copy the review, and the process exits 1.
+Verification: Process tests in `cmd/rvw`; tests of the terminal UI in `internal/tui`.
 
 ### AC-DRF-001 — Draft survives interruption
 
@@ -1545,7 +1530,7 @@ Verification: Planned process test.
 ### AC-RND-001 — Recording rounds in the ledger
 
 Covers: REQ-RND-001, REQ-RND-002, REQ-RND-003, REQ-RND-004, REQ-RND-006, REQ-RND-007
-Expected: Finishing a review with two of three files marked viewed records exactly those two file versions, the result's comments and the Hide whitespace setting; Copy and send records the same. Cancel, SIGINT, a closed page and a closed stdout record nothing. A mark set and then cleared before Finish records nothing for that file, and a file whose mark is clear keeps its earlier reviewed version. Two sessions on different snapshots of one worktree that finish in turn both leave their reviewed versions, the later one winning for a shared file key, and the earlier comments are the later delivery's. A second worktree of the same repository sees an empty ledger. With a fixed clock, reviewed versions and earlier comments 31 days old are dropped when the ledger is next read or written, and the 257th snapshot's write drops the oldest snapshot's versions. A ledger directory that cannot be written gives a stderr line and exit 0 with the result delivered. A ledger replaced by invalid JSON is moved aside on the next start, stderr names the moved file, and the session starts with no round states.
+Expected: Finishing a review with two of three files marked viewed records exactly those two file versions, the result's comments and the Hide whitespace setting; Copy and send records the same. Cancel, SIGINT, a closed terminal and a closed stdout record nothing. A mark set and then cleared before Finish records nothing for that file, and a file whose mark is clear keeps its earlier reviewed version. Two sessions on different snapshots of one worktree that finish in turn both leave their reviewed versions, the later one winning for a shared file key, and the earlier comments are the later delivery's. A second worktree of the same repository sees an empty ledger. With a fixed clock, reviewed versions and earlier comments 31 days old are dropped when the ledger is next read or written, and the 257th snapshot's write drops the oldest snapshot's versions. A ledger directory that cannot be written gives a stderr line and exit 0 with the result delivered. A ledger replaced by invalid JSON is moved aside on the next start, stderr names the moved file, and the session starts with no round states.
 Verification: Planned Go tests in the owning package and a process test driving the HTTP API.
 Counterexample: Recording at the time a mark is set records the cleared mark and fails.
 
@@ -1559,8 +1544,15 @@ Counterexample: Writing under `refs/worktree/rvw/` loses the blob to the main wo
 ### AC-RND-003 — Round states and the Since view
 
 Covers: REQ-RND-008, REQ-RND-009, REQ-RND-010, REQ-RND-011, REQ-RND-012, REQ-RND-013, REQ-RND-014, REQ-NAV-008, REQ-NAV-005
-Expected: Round 1 marks files `a`, `b`, `c` and `g` (generated) viewed and finishes. Before round 2 the agent edits `a`, leaves `b`, `g` and `c` unchanged, and comments are on `c` from round 1. Round 2: `b` and `g` are in the reviewed-unchanged row, viewed, and `g` is in no generated row; `c` is outside the row; `a` is labelled changed since review, the view starts at Since last review, and `a`'s hunks equal `git diff-pairs -p` fed a raw record from round 1's blob to round 2's, written by hand in the test. Commenting a new-side line in `a`'s interdiff gives a new-side target equal to the same line in All changes; old-side lines offer no comment; next comment onto an old-side draft comment of `a` switches to All changes and shows it. In All changes, the lines the agent added are marked. After the base ref moves to a commit that changes `b`'s old side only, `b` is labelled base changed and outside the row. With round 1's retention ref deleted and `git gc --prune=now` run, `a` shows its snapshot hunks with the unavailable notice. With no ledger, the choice is not offered.
-Verification: Go tests for round states and the interdiff at the HTTP API; planned browser test for the tree, labels and view.
+Expected: Round 1 marks files `a`, `b`, `c` and `g` (generated) viewed and finishes. Before round 2 the agent edits `a`, leaves `b`, `g` and `c` unchanged, and comments are on `c` from round 1. Round 2: `b` and `g` are in the reviewed-unchanged row, viewed, and `g` is in no generated row; `c` is outside the row; `a` is labelled changed since previous view, the view starts at Since previous view, and `a`'s hunks equal `git diff-pairs -p` fed a raw record from round 1's blob to round 2's, written by hand in the test. Commenting a new-side line in `a`'s interdiff gives a new-side target equal to the same line in All changes; old-side lines offer no comment; next comment onto an old-side draft comment of `a` switches to All changes and shows it. In All changes, the lines the agent added are marked. After the base ref moves to a commit that changes `b`'s old side only, `b` is labelled base changed and outside the row. With round 1's retention ref deleted and `git gc --prune=now` run, `a` shows its snapshot hunks with the unavailable notice. With no ledger, the choice is not offered.
+Verification: Go tests for round states and the interdiff at the HTTP API; tests of the terminal UI in `internal/tui`.
+
+### AC-RND-004 — Changed since previous view across a refresh
+
+Covers: REQ-DRF-006, REQ-RND-002, REQ-RND-008, REQ-RND-010, REQ-RND-012, REQ-DIFF-007
+Expected: The human marks `a` and `b` viewed; the agent edits `a`; Refresh. `b` stays viewed; `a` is not, is labelled changed since previous view, and its hunks are the agent's last edit alone. A second edit and refresh without marking `a` again shows both edits. Marking `a` viewed changes no shown line, and an unchanged refresh keeps the same diff. Undoing the edit and refreshing shows `a` viewed again. A restart on the same snapshot gives the same states. A review finished while `a` is outdated leaves `a`'s reviewed version in the ledger as it was. With the blob of the previously viewed version missing, `a` shows its snapshot hunks and says so. A draft whose outdated mark has an invalid blob ID, or a blob on a side the file does not have, is moved aside (REQ-DRF-005).
+Verification: Go tests in `internal/round`, `internal/review` and `internal/server`; an end-to-end test of the terminal UI in `acceptance`.
+Counterexample: Taking the marks at request time instead of when the snapshot is served empties the diff the moment the human marks it viewed.
 
 ### AC-DIFF-001 — Rendered hunks match git
 
@@ -1571,90 +1563,90 @@ Verification: Planned Go test at the HTTP API.
 ### AC-DIFF-002 — Presentation behaviour
 
 Covers: REQ-DIFF-002, REQ-DIFF-003, REQ-DIFF-004, REQ-DIFF-007, REQ-NAV-001, REQ-NAV-002, REQ-NAV-003
-Expected: Toggling the view keeps the same line in view. A one-word edit highlights only that word. Expanding context shows lines that match the file contents. Each key in [the README](../README.md#in-the-browser)'s key list performs its action. The filter `TEST` matches `pkg/test_util.go`.
-Verification: Planned browser test on a fixture session.
+Expected: Toggling the view keeps the same line in view. A one-word edit highlights only that word. Expanding context shows lines that match the file contents. Each key in [the README](../README.md#in-the-terminal)'s key list performs its action. The filter `TEST` matches `pkg/test_util.go`.
+Verification: Tests of the terminal UI in `internal/tui`.
 
 ### AC-DIFF-003 — Stable view
 
 Covers: REQ-DIFF-010
-Expected: With the view scrolled into a file, deleting a comment above the view, showing context above it, saving an editor above it into a shorter comment and moving a partly hidden draft to a line below each leave the topmost line wholly in view at the same place on screen. Moving to another file from the tree shows it from its first row, wherever the previous one was scrolled. More context arriving or another comment being deleted while an editor is open leaves its text, caret and selection, and a bare `j` then types a letter rather than moving to the next file.
-Verification: Browser tests in `cmd/rvw`.
+Expected: Deleting a comment above the view, showing context above it and saving an editor above it each keep the cursor on its line in view. Moving to another file shows it from its first row. A refresh of the shown rows while an editor is open leaves its text and cursor.
+Verification: Tests of the terminal UI in `internal/tui`.
 
 ### AC-DIFF-004 — Hidden whitespace
 
 Covers: REQ-DIFF-001, REQ-DIFF-011, REQ-DIFF-012, REQ-NAV-009, REQ-RND-008
 Expected: With whitespace hidden, a hunk that only reindents is replaced by one row that shows it when activated; a hunk mixing reindentation with a changed token is shown whole; a whitespace-only hunk with a comment on one of its lines is shown; a palette `path:n` into a hidden hunk shows it; in a file whose old side is an indented `x` followed by ten `x` lines and whose new side is ten `x` lines, no hunk is hidden; every shown line's text and numbers equal the snapshot diff command's. A file changed only in indentation is in the whitespace-only row once it is found; a whitespace-only rename, a mode change plus reindentation, a binary file and a file whose lines are joined by reformatting are not. Showing whitespace removes the row. A new draft takes the setting of the last recorded round. A file marked viewed with whitespace hidden is reviewed unchanged in the next round while whitespace is hidden, and reviewed with whitespace hidden, labelled so and outside the reviewed-unchanged row, while it is shown.
-Verification: Go tests for whitespace-only hunks and files at the HTTP API; planned browser test.
+Verification: Go tests for whitespace-only hunks and files at the HTTP API; tests of the terminal UI in `internal/tui`.
 Counterexample: Showing the `git diff-pairs -w -p` patch puts new-side text on old-side context lines and fails the line-text check.
 
 ### AC-DIFF-005 — Line wrapping
 
 Covers: REQ-DIFF-013, REQ-PERF-001
-Expected: With Wrap lines on, a 2,000-character line shows whole without horizontal scrolling in the unified and split views, its number and change mark on its first visual line only, and a split row is as tall as its taller half. Toggling Wrap lines, and toggling the view while it is on, keeps the nearest line in view. In a 10,000-line file of long lines, the document holds at most the visible rows plus 50 overscan rows, and jumping to the last hunk and back leaves the first row in place. The setting survives a reload.
-Verification: Browser tests in `cmd/rvw`.
+Expected: With wrapping on, a 2,000-character line shows whole without sideways scrolling in the unified and split views, its number and change mark on its first visual line only, and a split row is as tall as its taller half. Toggling wrapping, and toggling the view while it is on, keeps the nearest line in view.
+Verification: Tests of the terminal UI in `internal/tui`.
 
 ### AC-DIFF-006 — Hidden characters
 
 Covers: REQ-DIFF-014
-Expected: A changed line holding U+202E, U+2066 and U+2069, a changed line holding U+200B, a path holding U+202E and a comment holding U+202E each show the marks, in the diff, the file list, the file header, search results and the Finish dialog, and none of those characters remains in the page's text or attributes. In the diff, only the lines that hold a hidden character are underlined. The result holds the original characters and no mark. An emoji built with a joiner and a line ending in a carriage return show no mark. After a character outside ASCII, a second variation selector or joiner in a row is marked.
-Verification: Unit tests in `web/test`; browser test in `cmd/rvw`.
+Expected: A changed line holding U+202E, U+2066 and U+2069, a changed line holding U+200B, a path holding U+202E and a comment holding U+202E each show the marks, in the diff, the file list, the file header, search results and the Finish screen, and none of those characters reaches the terminal. In the diff, only the lines that hold a hidden character are underlined. The result holds the original characters and no mark. An emoji built with a joiner and a line ending in a carriage return show no mark. After a character outside ASCII, a second variation selector or joiner in a row is marked.
+Verification: Unit tests in `internal/visible`; tests of the terminal UI in `internal/tui`.
 Counterexample: Marking the text on the server puts the marks in the result's quoted code and fails the original-text check.
 
 ### AC-NAV-001 — Vendored directories
 
 Covers: REQ-NAV-001, REQ-NAV-004
-Expected: In a fixture with `vendor/` beside a `go.sum`, a second module's `vendor/` beside its own `go.sum`, a `vendor/` with no `go.sum` beside it, nested `node_modules/`, a file named `vendor` replacing a `vendor/` directory, renames into and out of `vendor/`, and an escaped path below a `vendor/` directory, the session lists every changed file, names each vendored file's vendored directory as a prefix of its displayed path, and reports line counts only for files that are not vendored, also with a blob missing. In the UI, the vendored rows start collapsed, expand on click and while filtering, and `j`/`k` skip their files.
-Verification: Go HTTP tests for the session and counts; planned browser test for the tree.
+Expected: In a fixture with `vendor/` beside a `go.sum`, a second module's `vendor/` beside its own `go.sum`, a `vendor/` with no `go.sum` beside it, nested `node_modules/`, a file named `vendor` replacing a `vendor/` directory, renames into and out of `vendor/`, and an escaped path below a `vendor/` directory, the session lists every changed file, names each vendored file's vendored directory as a prefix of its displayed path, and reports line counts only for files that are not vendored, also with a blob missing. In the UI, the vendored rows start collapsed, expand on Enter and while filtering, and `j`/`k` skip their files.
+Verification: Go HTTP tests for the session and counts; tests of the terminal UI in `internal/tui`.
 
 ### AC-NAV-002 — Generated Go files
 
 Covers: REQ-NAV-001, REQ-NAV-005
-Expected: In a fixture with Go files whose marker precedes the package clause (also after a `//go:build` line and with CRLF line ends), a marker after the package clause, a near-miss marker, a deleted generated file, a renamed generated file, a generated file under `vendor/`, a non-Go file carrying the marker and a missing blob, the server reports exactly the generated Go files that are not vendored, before any line count, and reports line counts only for files that are neither vendored nor generated. If finding them fails, it reports the failure, groups nothing and counts every file that is not vendored. In the UI, generated rows appear once the marks arrive, each directory's generated row starts collapsed, expands on click and while filtering, shows the number of comments on its hidden files while collapsed, `j`/`k` skip its files, a file the human selected or interacted with stays shown, and a generated file shown at load and not yet interacted with is replaced by the first file outside a collapsed group, or, when every file is folded, stays shown with its row revealed.
-Verification: Go tests for detection and the status stream; planned browser test for the tree.
+Expected: In a fixture with Go files whose marker precedes the package clause (also after a `//go:build` line and with CRLF line ends), a marker after the package clause, a near-miss marker, a deleted generated file, a renamed generated file, a generated file under `vendor/`, a non-Go file carrying the marker and a missing blob, the server reports exactly the generated Go files that are not vendored, before any line count, and reports line counts only for files that are neither vendored nor generated. If finding them fails, it reports the failure, groups nothing and counts every file that is not vendored. In the UI, generated rows appear once the marks arrive, each directory's generated row starts collapsed, expands on Enter and while filtering, shows the number of comments on its hidden files while collapsed, `j`/`k` skip its files, a file the human selected or interacted with stays shown, and a generated file shown at load and not yet interacted with is replaced by the first file outside a collapsed group, or, when every file is folded, stays shown with its row revealed.
+Verification: Go tests for detection and the status stream; tests of the terminal UI in `internal/tui`.
 
 ### AC-NAV-003 — Search palette
 
 Covers: REQ-NAV-003, REQ-NAV-006, REQ-NAV-007, REQ-PERF-003
-Expected: ⌘K opens the palette with its input focused, and does nothing in a comment editor; Esc closes it, gives the focus back and leaves an editor behind it open. `util` lists `internal/util.go` before `pkg/test_util.go` before `pkg/util/other.go`; a camelCase query finds its file; a rename is found and highlighted through its old path; equal scores keep the shown order; at most 50 rows show; a query matching nothing says so; an empty query lists the first files in shown order; a vendored or generated file opens with its group expanded; with the filter `long` applied, the empty palette lists the full tree order and a file hidden by the filter can be opened through it, and the filter is kept. `docs/a b:c.md` is a files query; `x:0`, `x:007`, `x:-1` and `x:1.5` are files queries; `long.txt:300` and `:12` are line queries. `long.txt:10` selects and centres the line; `long.txt:200` expands it as context; `long.txt:9999` and a large file's line outside its hunks open the file with a notice, also before the line counts arrive; `deleted.txt:3` selects the old side; an unknown path gives a message and Enter goes nowhere; `c` after a reveal comments on that line. `:N` in the shown file keeps context expanded earlier and does not reload the file. `#needle` rows each mark one match, and choosing a row shows its line, also outside hunks and on a deleted file's old side. Search requests wait 200 ms after the last keystroke, are aborted when superseded, and a superseded or late reply is never shown, nor is a reply after close-and-reopen or after switching to a files query; Enter while a reply is pending goes nowhere; short, over-long and files-mode queries send nothing; refused, unavailable, failed and malformed replies are shown inline and the palette stays usable. A search over a 600-line match file says it stopped early, and the rows in the document stay at most the visible rows plus 50. File text and paths with markup render as text. On the server, a search reads the snapshot trees, not the worktree, skips binary, symlink, missing, submodule and over-1 MiB sides and regular files that change only their mode, so a mode-only file never uses up the 500-line cap, folds ASCII case only, replaces invalid UTF-8, never sends a raw path, takes a file slot after validating its text, and its `git` process stops when the client goes away or the session ends.
-Verification: Go tests in `internal/source` and `internal/server`; browser tests in `cmd/rvw`.
+Expected: Ctrl+K opens the palette with its input focused, and does nothing in a comment editor; Esc closes it. `util` lists `internal/util.go` before `pkg/test_util.go` before `pkg/util/other.go`; a camelCase query finds its file; a rename is found and highlighted through its old path; equal scores keep the shown order; at most 50 rows show; a query matching nothing says so; an empty query lists the first files in shown order; a vendored or generated file opens with its group expanded; with the filter `long` applied, the empty palette lists the full tree order and a file hidden by the filter can be opened through it, and the filter is kept. `docs/a b:c.md` is a files query; `x:0`, `x:007`, `x:-1` and `x:1.5` are files queries; `long.txt:300` and `:12` are line queries. `long.txt:10` selects and centres the line; `long.txt:200` expands it as context; `long.txt:9999` and a large file's line outside its hunks open the file with a notice, also before the line counts arrive; `deleted.txt:3` selects the old side; an unknown path gives a message and Enter goes nowhere; `c` after a reveal comments on that line. `:N` in the shown file keeps context expanded earlier and does not reload the file. `#needle` rows each mark one match, and choosing a row shows its line, also outside hunks and on a deleted file's old side. Search requests wait 200 ms after the last keystroke, are aborted when superseded, and a superseded or late reply is never shown, nor is a reply after close-and-reopen or after switching to a files query; Enter while a reply is pending goes nowhere; short, over-long and files-mode queries send nothing; refused, unavailable, failed and malformed replies are shown inline and the palette stays usable. A search over a 600-line match file says it stopped early. On the server, a search reads the snapshot trees, not the worktree, skips binary, symlink, missing, submodule and over-1 MiB sides and regular files that change only their mode, so a mode-only file never uses up the 500-line cap, folds ASCII case only, replaces invalid UTF-8, never sends a raw path, takes a file slot after validating its text, and its `git` process stops when the client goes away or the session ends.
+Verification: Go tests in `internal/source`, `internal/server` and `internal/tui`.
 
 ### AC-NAV-004 — Viewed marks on rows that hold files
 
 Covers: REQ-NAV-010, REQ-DIFF-007
 Expected: Toggling a directory with one of three files viewed marks all three in one draft write; toggling it again clears all three; the directory shows viewed exactly while all files below it are viewed, also after one is cleared from its own row. Toggling a collapsed vendored row marks its files without expanding it. Toggling a review step row marks the files it shows in one draft write. A directory of 1,000 files is marked by one request.
-Verification: Planned Go test of the draft write and browser test of the tree.
+Verification: Go tests in `internal/review`, `internal/server` and `internal/tui`.
 
 ### AC-NAV-005 — Agent order
 
 Covers: REQ-NAV-011, REQ-NAV-012, REQ-NAV-013
-Expected: In a fixture of 9 changed files whose seed steps name 6 (a rename by its new path, a deletion by its old path, a vendored file and a generated Go file), with one generated and one vendored file not named and a title and a note holding markup, the page opens in Agent order labelled as the agent's; the steps show in seed order with their one-line notes, and the markup renders as text; the named vendored file shows in its vendored row under "Other changes", not in its step; once the generated marks arrive, the named generated file is in its generated row, its step shows the rest, and the selected file keeps its place; `j`/`k`, `v`, `]`/`[` into another file, the review strip and the empty palette follow Agent order, also under a filter; a filter matching no file of a step hides that step; switching to the tree shows the tree and survives a refresh's reload, and a new session opens in Agent order; a step titled "Other changes" still carries the agent's mark; without steps the page shows no order switch.
-Verification: Browser test in `cmd/rvw`.
+Expected: In a fixture of 9 changed files whose seed steps name 6 (a rename by its new path, a deletion by its old path, a vendored file and a generated Go file), with one generated and one vendored file not named, the review UI opens in Agent order labelled as the agent's; the steps show in seed order with their notes; the named vendored file shows in its vendored row under "Other changes", not in its step; once the generated marks arrive, the named generated file is in its generated row, its step shows the rest, and the selected file keeps its place; `j`/`k`, `v`, `]`/`[` into another file and the empty palette follow Agent order, also under a filter; a filter matching no file of a step hides that step; switching to the tree shows the tree and survives a refresh, and a new session opens in Agent order; a step titled "Other changes" still carries the agent's mark; without steps there is no other order.
+Verification: Tests of the terminal UI in `internal/tui`.
 
 ### AC-NAV-006 — Diagrams
 
 Covers: REQ-NAV-014, REQ-NAV-015, REQ-NAV-016, REQ-SES-017
-Expected: With a seed of two diagrams, the first with a cycle, a node with no file, a node naming one file, a node naming three files, and a label, note and edge label holding markup, the page opens on the first diagram, labelled as the agent's, with the Diagrams view chosen, and lists both diagrams in it; the markup renders as text and the page holds no element the seed's markup names; every node and edge is drawn with its label, and the cycle's closing edge is drawn; activating the one-file node shows its file, the three-file node lists its files in shown order and each opens its file, and the no-file node does nothing; the keyboard reaches each diagram, its nodes, and the file last shown; a diagram of 60 nodes and 150 edges draws within one second and scrolls; without diagrams no Diagrams view or diagram list shows.
-Verification: Browser test in `cmd/rvw`; flowchart-text unit tests with `node --test` in `web/test`.
+Expected: With a seed of two diagrams, the first with a cycle, a node with no file, a node naming one file and a node naming three files, and a label, note and edge label holding terminal control sequences, the review UI opens on the first diagram, labelled as the agent's; the control sequences show as marks and have no effect; every node and edge is drawn with its label, and the cycle's closing edge is drawn; activating the one-file node shows its file, the three-file node lists its files in shown order and each opens its file, and the no-file node does nothing; a diagram of 60 nodes and 150 edges does not hold up a key press; without diagrams no Diagrams view shows.
+Verification: Tests of the terminal UI in `internal/tui` and `internal/tui/diagramview`.
 
 ### AC-NAV-007 — Interface changes and diagram marks
 
 Covers: REQ-NAV-017, REQ-NAV-018
-Expected: With a seed of three interface changes, one with a new range alone, one with an old range alone and one with both, the first `additive` and the last `breaking`, the Interface changes tab follows Diagrams and precedes Files, its panel is labelled as the agent's and lists the three names, and activating a name shows and focuses its row; its view reads "1 added, 1 removed, 1 modified", then 3 listed, 1 breaking and 1 additive labelled as the agent's; each row shows its name, status word, quoted lines with `-` and `+` marks and its impact; activating a range's control shows its file at that range; the keyboard reaches the tab, each name, each row and each control. With 500 entries, only the shown rows are in the page and the view opens within one second. A diagram whose nodes are marked added, removed and modified and whose edges are marked added and removed draws each in its style, the removed ones dashed, names each mark in the element's accessible name, and shows a legend of the three node styles and two edge styles; a diagram without marks shows no legend.
-Verification: Browser test in `cmd/rvw`; Go tests for the changed-line rule in `internal/source` and `internal/review`.
+Expected: With a seed of three interface changes, one with a new range alone, one with an old range alone and one with both, the first `additive` and the last `breaking`, the Interface changes view is labelled as the agent's and lists the three names with their status; the selected one shows its quoted lines with `-` and `+` marks and its impact; activating a range shows its file at that range. With 500 entries, only the shown rows are drawn. A diagram whose nodes are marked added, removed and modified and whose edges are marked added and removed draws each in its style, gives each marked node a sign, and shows a legend; a diagram without marks shows no legend.
+Verification: Tests of the terminal UI in `internal/tui`, `internal/tui/ifaceview` and `internal/tui/diagramview`; Go tests for the changed-line rule in `internal/source` and `internal/review`.
 
 **Proposed revision 21 amendment.** A broad entry spanning two affected declarations yields two links and one entry. Opening the second filtered row reaches its original lines on either side. Returning restores the selection. Unchanged declarations have location text only.
 
 ### AC-NAV-008 — Sidebar views
 
 Covers: REQ-NAV-020
-Expected: With two diagrams and interface changes, the sidebar shows the tabs Diagrams, Interface changes and Files in that order, Diagrams chosen with its panel alone shown; showing a file chooses Files and shows the filter, order choice and file list; choosing Diagrams shows the diagram shown last; choosing Interface changes shows its view; Esc back to the file chooses Files; with neither diagrams nor interface changes no Diagrams tab shows.
-Verification: Browser test in `cmd/rvw`.
+Expected: With two diagrams and interface changes, the review UI names the views Diagrams, Interface changes and Files with their keys and shows Diagrams first; showing a file chooses Files; choosing Diagrams shows the diagram shown last; Esc goes back to the file; with neither diagrams nor interface changes no other view is offered.
+Verification: Tests of the terminal UI in `internal/tui`.
 
 ### AC-API-001 — Derived Go interface changes
 
 Covers: REQ-API-001 to REQ-API-006, REQ-SES-019, REQ-NAV-019
 Expected: With a change that adds a parameter to an exported function, removes an exported method, adds an exported type, adds a method to a struct embedded from an unchanged file of the same package, edits only a function body, edits a `_test.go` file and a `main` package, and breaks the new side of a second package so it does not type-check, and a seed listing the edited function as `additive`, the added type as `compatible` and a CLI flag: the view lists the function Modified and breaking with the agent's entry on it marked as disagreeing, the method Removed and breaking, the type Added and additive with the agent's entry on it not marked as disagreeing, the embedding type Modified and additive at its declaration, each not in the agent's list where it is not, the flag as an agent entry, nothing for the body edit, the test file or the `main` package, and names the second package as not derived with the type error; with `go` absent from `PATH`, every package is named as not derived; after a refresh that reverts the parameter edit the function row is gone; no network connection is opened, no temporary directory remains, and the repository's index, worktree, configuration and refs are unchanged.
-Verification: Go tests of the Go extractor over fixture modules, one with a `toolchain` line, a `go.work` and cgo files; a browser test in `cmd/rvw` that also checks the repository's state and the temporary directory after the session.
+Verification: Go tests of the Go extractor over fixture modules, one with a `toolchain` line, a `go.work` and cgo files; process tests in `acceptance` that also check the repository's state and the temporary directory after the session.
 
 **Proposed revision 21 amendment.** Replace additive derived labels with compatible by apidiff and disagreement and omission labels with the range and impact descriptions in REQ-NAV-019. A malformed sole source is unchecked, deletion is a removal and missing Go is unavailable. A test-only change schedules nothing. The main and test body edits remain navigable through Files. Finish with an edited comment also works on failure.
 
@@ -1667,25 +1659,25 @@ Verification: Go tests over fixture repositories (`internal/language/go/packages
 ### AC-PKG-002 — Packages view
 
 Covers: REQ-PKG-004 to REQ-PKG-007, REQ-NAV-020, REQ-NAV-022
-Expected: A change with an added and a removed import opens in the Packages view with exactly the changed packages and the ends of those imports drawn, each mark readable without colour. Activating a number of 20 adds 20 packages; a number of 21 lists 21 to choose from. A change of 151 packages draws 150 and says that 1 is not drawn. Find adds an unchanged package. Zooming and moving keep the selection. In the terminal, a package with 8 importers draws 7 and names 1 more, one with an added import is drawn among the 7, and selecting an importer shows that package. Opening a package with two changed files lists both, and one with a single changed file shows it. A change without non-test Go files offers no Packages view.
-Verification: browser tests (`cmd/rvw/packages_browser_test.go`) and tests of the terminal UI's screen (`internal/tui/packages_internal_test.go`).
+Expected: A change with an added and a removed import lists exactly the changed packages and the ends of those imports, each mark readable without colour. A package with 8 importers draws 7 and names 1 more, one with an added import is drawn among the 7, and selecting an importer shows that package. Opening a package with two changed files lists both, and one with a single changed file shows it. A change without non-test Go files offers no Packages view.
+Verification: Tests of the terminal UI (`internal/tui/packages_internal_test.go`).
 
 ### AC-HL-001 — Highlighting
 
 Covers: REQ-HL-001, REQ-HL-002
 Expected: A Go file whose hunk sits inside a multi-line raw string highlights the hunk lines as string. A Go fence in a Markdown file highlights its keywords, and a Markdown file's YAML front matter highlights its keys apart from its values; without a closing `---` or `...` line, the opening `---` stays a thematic break. A JSON or YAML key, and a TOML key and table header, are classed apart from string values. A Python triple-quoted string highlights every line it spans as string. A Dockerfile `RUN` instruction highlights its shell command, here-document bodies included, as shell, and its exec form as JSON. A CSS property inside a nested rule is classed apart from the nested rule's selector. A SQL keyword is highlighted in any case, but not after a dot. A file in another language is shown without highlighting and without an error. A line with more tokens than the bound gets at most 500 spans, the last one the plain rest of the line, and the next line is highlighted afresh. For each language, an adversarial file just under the large-file size limit is highlighted within 2 s.
-Verification: Go tests of the token API (`internal/highlight`) plus a browser check.
+Verification: Go tests of the token API (`internal/highlight`).
 
 ### AC-PERF-001 — Bounded work at the target workload
 
 Covers: REQ-PERF-001, REQ-PERF-002, REQ-PERF-003, REQ-PERF-004, REQ-PERF-005, REQ-RND-008
-Expected: On a synthetic fixture of 1,000 changed files of 10,000 lines each, the number of diff rows in the document never exceeds the visible rows plus 50 while scrolling. Server memory after viewing 100 files stays within a fixed bound. Startup reads no unchanged file content, also with a review ledger of 20,000 reviewed versions and 4,096 earlier comments, and runs no `git diff-pairs` before the UI is served. Latency figures are recorded as measurements, not pass/fail (Q-12).
-Verification: Planned benchmark and browser test; startup reads checked with `fs_usage`.
+Expected: On a synthetic fixture of 1,000 changed files of 10,000 lines each, only the visible diff rows are drawn while scrolling. Server memory after viewing 100 files stays within a fixed bound. Startup reads no unchanged file content, also with a review ledger of 20,000 reviewed versions and 4,096 earlier comments, and runs no `git diff-pairs` before the UI is served. Latency figures are recorded as measurements, not pass/fail (Q-12).
+Verification: Benchmarks and Go tests; startup reads checked with `fs_usage`.
 
 ### AC-SEC-001 — Local request protection
 
-Covers: REQ-SEC-001, REQ-SEC-002, REQ-SEC-003, INV-PLAT-003
-Expected: Requests without the token, with a foreign Host header, or with a foreign Origin on a state-changing request are rejected without effect. A state-changing request whose Sec-Fetch-Site is `cross-site` or `same-site` is rejected without effect, whatever its Origin. A state-changing request with the token and neither Sec-Fetch-Site nor Origin is accepted, and so is one whose Sec-Fetch-Site is `none`. The CSP header is present. During a full session the process and its `git` children connect only to the rvw listener.
+Covers: REQ-SEC-001, REQ-SEC-002, INV-PLAT-003
+Expected: Requests without the token, with a foreign Host header, or with a foreign Origin on a state-changing request are rejected without effect. A state-changing request whose Sec-Fetch-Site is `cross-site` or `same-site` is rejected without effect, whatever its Origin. A state-changing request with the token and neither Sec-Fetch-Site nor Origin is accepted, and so is one whose Sec-Fetch-Site is `none`. The token is on neither stderr nor a command line. During a full session the process and its `git` children connect only to the rvw listener.
 Verification: Planned Go HTTP tests. Network use checked manually with `nettop` across the process tree during a process test.
 
 ### AC-PLAT-001 — Platform and Git boundary
@@ -1702,9 +1694,8 @@ Verification: Planned manual run in Claude Code.
 
 ## Implementation discretion
 
-- The HTTP API shape, the frontend structure and whether a UI framework is used, as long as REQ-PERF-001 holds.
-- How the TypeScript is built and embedded, provided `go install` produces a working binary.
+- The HTTP API shape and the terminal UI's structure, as long as REQ-PERF-001 holds.
 - The word-diff algorithm, within REQ-DIFF-003's cap.
 - Visual design, colours and theme, provided both light and dark system appearances are readable.
 - The review ledger's file format, provided it carries a format version, and the retention commit's message.
-- The pele version, the flowchart text rvw generates for it, and the diagram view's keys and styling, within REQ-NAV-015.
+- The diagram layout module and the diagram view's keys and styling, within REQ-NAV-015.

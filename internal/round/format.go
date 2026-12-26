@@ -157,7 +157,7 @@ func decode(data []byte) (Ledger, error) {
 	}
 	for k, r := range f.Reviewed {
 		key := FileKey{OldPath: r.OldPath, NewPath: r.NewPath}
-		v := Version{Old: source.Blob{Mode: r.OldMode, ID: r.OldBlob}, New: source.Blob{Mode: r.NewMode, ID: r.NewBlob}}
+		v := source.FileVersion{Old: source.Blob{Mode: r.OldMode, ID: r.OldBlob}, New: source.Blob{Mode: r.NewMode, ID: r.NewBlob}}
 		snap := Snapshot{Base: r.Base, Head: r.Head}
 		err := errors.Join(checkKeyed(key, v), checkSnapshot(snap), checkAt(r.At, f.LastAt))
 		if err == nil {
@@ -282,24 +282,11 @@ func checkNoBlob(b source.Blob) error {
 }
 
 // checkKeyed checks that a version has exactly the sides its key has.
-func checkKeyed(k FileKey, v Version) error {
+func checkKeyed(k FileKey, v source.FileVersion) error {
 	if k == (FileKey{}) {
 		return errors.New("the file key is empty")
 	}
-	side := func(path string, b source.Blob) error {
-		if path == "" {
-			return checkAbsent(b)
-		}
-		return b.Validate()
-	}
-	return errors.Join(side(k.OldPath, v.Old), side(k.NewPath, v.New))
-}
-
-func checkAbsent(b source.Blob) error {
-	if b != (source.Blob{}) {
-		return errors.New("an absent side has a blob")
-	}
-	return nil
+	return v.Validate(k.OldPath, k.NewPath)
 }
 
 func checkSnapshot(s Snapshot) error {

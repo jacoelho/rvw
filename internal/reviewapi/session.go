@@ -10,15 +10,14 @@ type Session struct { //nolint:govet // fieldalignment: field order is the JSON 
 	Comments        []Comment       `json:"comments"`
 	Summary         string          `json:"summary"`
 	Viewed          []int           `json:"viewed"`
-	Quotes          QuoteLimits     `json:"quotes"`
 	Search          SearchLimits    `json:"search"`
-	// StatusIntervalMs is how often the UI polls GET /api/status, in milliseconds.
+	// StatusIntervalMs is how often a client polls GET /api/status, in milliseconds.
 	StatusIntervalMs int64 `json:"status_interval_ms"`
 	HideWhitespace   bool  `json:"hide_whitespace"`
 	// LastReviewAt is when the last round was delivered; absent when the ledger has none.
 	LastReviewAt time.Time        `json:"last_review_at,omitzero"`
 	Earlier      []EarlierComment `json:"earlier"`
-	// Generation is the generation this document shows; the page names it on every request.
+	// Generation is the generation this document shows; a client names it on every request.
 	Generation uint64 `json:"generation"`
 	// Moved lists the comments the refresh that made this generation moved (REQ-DRF-006).
 	Moved []Moved `json:"moved"`
@@ -90,7 +89,9 @@ const (
 type Round struct { //nolint:govet // fieldalignment: field order is the JSON member order.
 	State      RoundState `json:"state"`
 	ReviewedWs bool       `json:"reviewed_ws"`
-	ReviewedAt time.Time  `json:"reviewed_at"`
+	// ReviewedAt is when the version the state compares with was delivered; absent when it was
+	// viewed only in the review in progress.
+	ReviewedAt time.Time `json:"reviewed_at,omitzero"`
 }
 
 // RoundState says what changed in a file since it was reviewed.

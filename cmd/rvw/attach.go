@@ -82,7 +82,7 @@ func show(ctx context.Context, msg *slog.Logger, running []review.Running) (err 
 		}
 	}
 	if running[choice].Build != buildVersion() {
-		return errors.New("this review was started by another version of rvw; finish it in the browser, or start it again with this version")
+		return errors.New("this review was started by another version of rvw; attach with that version, or stop the running rvw, which keeps the draft, and start it again with this one")
 	}
 	_, err = runTUI(ctx, msg, file, running[choice].URL)
 	return err
@@ -97,15 +97,7 @@ func runTUI(ctx context.Context, msg *slog.Logger, file *os.File, url string) (t
 	if err != nil {
 		return tui.Quit, err
 	}
-	browse := func(ctx context.Context) error {
-		openErr := openURL(ctx, url)
-		if openErr != nil {
-			// The URL holds the session token, which must not reach the screen.
-			return errors.New(strings.ReplaceAll(openErr.Error(), url, "the review"))
-		}
-		return nil
-	}
-	outcome, err := tui.Run(ctx, tui.Config{Client: client, Copy: copyText, Browse: browse, Terminal: terminalOf(file)})
+	outcome, err := tui.Run(ctx, tui.Config{Client: client, Copy: copyText, Terminal: terminalOf(file)})
 	if errors.Is(err, tui.ErrNotSaved) {
 		msg.Warn("the terminal UI was closed", "err", err)
 		return outcome, nil

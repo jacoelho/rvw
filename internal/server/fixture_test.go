@@ -18,7 +18,6 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
-	"testing/fstest"
 	"time"
 
 	"github.com/jacoelho/rvw/internal/iface"
@@ -184,8 +183,6 @@ const testToken = "test-token-0123456789"
 // another parallel test's server that reuses a freed port.
 var fixtureSeq atomic.Int64
 
-const indexHTML = "<!doctype html><title>rvw test</title>"
-
 type fixtureOptions struct {
 	deliverErr  error
 	deliverHook func() error // see deliveries.hook
@@ -248,7 +245,7 @@ func newFixture(t *testing.T, repo *testRepo, opts fixtureOptions) *fixture {
 			t.Fatalf("load ledger: %v", err)
 		}
 	}
-	prior := round.NewPrior(snap, ledger)
+	prior := round.NewPrior(snap, ledger, nil)
 	fresh := review.Fresh{Seed: seedOf(t, opts.seed), Viewed: prior.PresetMarks(), HideWhitespace: prior.HideWhitespace()}
 	sess, _, err := review.Start(ctx, store, snap, fresh)
 	if err != nil {
@@ -267,7 +264,6 @@ func newFixture(t *testing.T, repo *testRepo, opts fixtureOptions) *fixture {
 		logOut = opts.log
 	}
 	f.srv = server.New(server.Config{
-		Assets:  fstest.MapFS{"index.html": {Data: []byte(indexHTML)}},
 		Session: sess, Ledger: ledger, Token: token, Deliver: f.delivered.deliver,
 		Log: slog.New(slog.NewTextHandler(logOut, nil)), FinishWait: opts.finishWait, CloseGrace: opts.closeGrace,
 		Refresh: refresher(t, r, src, sess, draftDir), CheckInterval: opts.checkInterval, Extractor: opts.extractor,
@@ -355,20 +351,6 @@ func waitRun(t *testing.T, done <-chan runResult) runResult {
 // reqOption adjusts a request before it is sent.
 type reqOption func(*http.Request)
 
-// testPage is the page id requests send unless withPage replaces it.
-const testPage = "page-a"
-
-// withPage sends the request as page id, or without a page id when id is empty.
-func withPage(id string) reqOption {
-	return func(r *http.Request) {
-		if id == "" {
-			r.Header.Del("Rvw-Page")
-			return
-		}
-		r.Header.Set("Rvw-Page", id)
-	}
-}
-
 func withoutToken() reqOption { return func(r *http.Request) { r.Header.Del("Authorization") } }
 
 func withToken(tok string) reqOption {
@@ -429,7 +411,6 @@ func (f *fixture) send(method, path, body string, opts ...reqOption) (response, 
 	}
 	req.Header.Set("Authorization", "Bearer "+f.token)
 	req.Header.Set("Rvw-Generation", fmt.Sprint(f.gen))
-	req.Header.Set("Rvw-Page", testPage)
 	if method != http.MethodGet && method != http.MethodHead {
 		req.Header.Set("Origin", "http://"+f.addr)
 	}

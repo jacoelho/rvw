@@ -9,7 +9,6 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
-	"time"
 )
 
 // RecordCalls puts a program first in the PATH of the world's processes that only records its calls for
@@ -31,17 +30,6 @@ func (w *World) Calls(name string) []string {
 		calls[i] = strings.TrimSuffix(call, "\n")
 	}
 	return calls
-}
-
-// WaitCall waits until the program that RecordCalls set up was called. It fails the test after 30 s.
-func (w *World) WaitCall(name string) {
-	w.t.Helper()
-	for deadline := time.Now().Add(waitLimit); time.Now().Before(deadline); time.Sleep(10 * time.Millisecond) {
-		if len(w.Calls(name)) > 0 {
-			return
-		}
-	}
-	w.t.Fatalf("nothing called %s within %v", name, waitLimit)
 }
 
 func (w *World) callLog(name string) string { return filepath.Join(w.Root, name+"-calls") }

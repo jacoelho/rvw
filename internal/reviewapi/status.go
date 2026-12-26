@@ -2,7 +2,7 @@ package reviewapi
 
 // Status is the reply of GET /api/status.
 type Status struct { //nolint:govet // fieldalignment: field order is the JSON member order.
-	// Generation is the review's current generation; a page showing another one reloads.
+	// Generation is the review's current generation; a client showing another one loads the session again.
 	Generation uint64 `json:"generation"`
 	// Changed reports that the change under review has changed since the snapshot (REQ-SES-010).
 	Changed        bool        `json:"changed"`

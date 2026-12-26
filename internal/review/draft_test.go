@@ -188,6 +188,7 @@ func TestUnusableDraftIsMovedAside(t *testing.T) {
 	for _, name := range []string{
 		"draft_line_beyond_file.json", "draft_binary_line.json", "draft_path_not_changed.json",
 		"draft_viewed_absent_file.json", "draft_viewed_wrong_pair.json", "draft_malformed_target.json",
+		"draft_viewed_bad_blob.json", "draft_viewed_absent_side.json",
 		"draft_unknown_author.json", "draft_bad_id.json",
 		"draft_empty_body.json", "draft_duplicate_id.json", "draft_duplicate_seq.json",
 		"draft_negative_seq.json", "draft_unknown_member.json", "draft_trailing_data.json",

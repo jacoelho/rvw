@@ -16,7 +16,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"regexp"
 	"strconv"
 	"strings"
 	"sync"
@@ -27,22 +26,8 @@ import (
 	"github.com/jacoelho/rvw/acceptance/support"
 )
 
-// Paths set by TestMain: the rvw binary under test and a directory holding the fake open.
-var (
-	rvwBin  string
-	fakeBin string
-)
-
-// fakeOpen stands in for macOS open: it records the URL, or fails when RVW_TEST_OPEN_FAIL is set.
-const fakeOpen = `#!/bin/sh
-if [ -n "$RVW_TEST_OPEN_FAIL" ]; then
-	echo "open-failed-marker" >&2
-	exit 1
-fi
-printf '%s\n' "$1" >> "$RVW_TEST_OPEN_LOG"
-`
-
-const openFailMarker = "open-failed-marker"
+// rvwBin is the rvw binary under test, which TestMain builds.
+var rvwBin string
 
 // waitLimit bounds every wait on a child process or its output.
 const waitLimit = 30 * time.Second
@@ -58,21 +43,11 @@ func runTests(m *testing.M) int {
 		return 1
 	}
 	defer os.RemoveAll(dir)
-	defer support.StopSharedChrome()
 	rvwBin = filepath.Join(dir, "rvw")
 	build := exec.CommandContext(context.Background(), "go", "build", "-o", rvwBin, ".")
 	build.Stdout, build.Stderr = os.Stderr, os.Stderr
 	if err := build.Run(); err != nil {
 		fmt.Fprintln(os.Stderr, "build rvw:", err)
-		return 1
-	}
-	fakeBin = filepath.Join(dir, "bin")
-	if err := os.Mkdir(fakeBin, 0o755); err != nil {
-		fmt.Fprintln(os.Stderr, err)
-		return 1
-	}
-	if err := os.WriteFile(filepath.Join(fakeBin, "open"), []byte(fakeOpen), 0o755); err != nil {
-		fmt.Fprintln(os.Stderr, err)
 		return 1
 	}
 	return m.Run()
@@ -92,20 +67,17 @@ var gitVars = []string{
 	"GIT_AUTHOR_DATE=2026-01-02T03:04:05Z", "GIT_COMMITTER_DATE=2026-01-02T03:04:05Z",
 }
 
-// world is one isolated environment: a HOME (so drafts land in a temp dir), a repository and
-// the log the fake open writes.
+// world is one isolated environment: a HOME (so drafts land in a temp dir) and a repository.
 type world struct {
-	t       *testing.T
-	home    string
-	repo    string
-	openLog string
+	t    *testing.T
+	home string
+	repo string
 }
 
 func newWorld(t *testing.T) *world {
 	t.Helper()
 	root := t.TempDir()
-	w := &world{t: t, home: filepath.Join(root, "home"), repo: filepath.Join(root, "repo"),
-		openLog: filepath.Join(root, "open.log")}
+	w := &world{t: t, home: filepath.Join(root, "home"), repo: filepath.Join(root, "repo")}
 	for _, d := range []string{w.home, w.repo} {
 		if err := os.Mkdir(d, 0o755); err != nil {
 			t.Fatal(err)
@@ -115,21 +87,20 @@ func newWorld(t *testing.T) *world {
 	return w
 }
 
-// env is the child environment: inherited variables minus anything that redirects git, HOME or
-// PATH, plus the isolated values.
+// env is the child environment: inherited variables minus anything that redirects git or HOME, plus the isolated values.
 func (w *world) env(extra ...string) []string {
 	var env []string
 	for _, kv := range os.Environ() {
 		k, _, _ := strings.Cut(kv, "=")
-		if strings.HasPrefix(k, "GIT_") || strings.HasPrefix(k, "RVW_TEST_") ||
-			k == "HOME" || k == "PATH" || k == "XDG_CONFIG_HOME" ||
+		if strings.HasPrefix(k, "GIT_") ||
+			k == "HOME" || k == "XDG_CONFIG_HOME" ||
 			k == "REX_BLOCK" || k == "HERDR_ENV" || k == "HERDR_PANE_ID" {
 			continue
 		}
 		env = append(env, kv)
 	}
 	env = append(env, gitVars...)
-	env = append(env, "HOME="+w.home, "PATH="+fakeBin+":"+os.Getenv("PATH"), "RVW_TEST_OPEN_LOG="+w.openLog)
+	env = append(env, "HOME="+w.home)
 	return append(env, extra...)
 }
 
@@ -196,11 +167,11 @@ func (b *lockedBuffer) String() string {
 // proc is one running rvw.
 type proc struct {
 	t      *testing.T
+	home   string
 	cmd    *exec.Cmd
 	stderr *lockedBuffer
 	stdout *lockedBuffer // nil when the caller supplied stdout
 	done   chan struct{}
-	url    string
 	addr   string
 	token  string
 }
@@ -218,7 +189,7 @@ func (w *world) start(opts procOptions, args ...string) *proc {
 	cmd.Env = w.env(opts.extra...)
 	// Without a session of its own, rvw would take over the terminal that runs the tests.
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
-	p := &proc{t: w.t, cmd: cmd, stderr: &lockedBuffer{}, done: make(chan struct{})}
+	p := &proc{t: w.t, home: w.home, cmd: cmd, stderr: &lockedBuffer{}, done: make(chan struct{})}
 	cmd.Stderr = p.stderr
 	if opts.stdout != nil {
 		cmd.Stdout = opts.stdout
@@ -252,8 +223,6 @@ func (w *world) run(args ...string) *proc {
 	return p
 }
 
-var urlPattern = regexp.MustCompile(`msg="review at" url="(http://(127\.0\.0\.1:\d+)/#token=([^"\s]+))"`)
-
 // waitFor polls until cond holds, the process exits, or the deadline passes.
 func (p *proc) waitFor(what string, cond func() bool) {
 	p.t.Helper()
@@ -275,15 +244,13 @@ func (p *proc) waitFor(what string, cond func() bool) {
 	}
 }
 
-// waitURL waits for the review URL on stderr and records its address and token.
-func (p *proc) waitURL() {
+func (p *proc) waitServing() {
 	p.t.Helper()
-	var m []string
-	p.waitFor("the review URL", func() bool {
-		m = urlPattern.FindStringSubmatch(p.stderr.String())
-		return m != nil
+	p.waitFor("the review is served", func() bool {
+		addr, token, found := support.FindReview(p.home, p.stderr.String())
+		p.addr, p.token = addr, token
+		return found
 	})
-	p.url, p.addr, p.token = m[1], m[2], m[3]
 }
 
 func (p *proc) exitCode() int {
@@ -323,7 +290,6 @@ func (p *proc) holdShutdown() {
 		"Authorization: Bearer " + p.token + "\r\n" +
 		"Origin: http://" + p.addr + "\r\n" +
 		"Rvw-Generation: 1\r\n" +
-		"Rvw-Page: " + testPage + "\r\n" +
 		"Content-Type: application/json\r\n" +
 		"Expect: 100-continue\r\n" +
 		"Content-Length: 100\r\n\r\n"
@@ -404,9 +370,6 @@ func (p *proc) createComment(id, body string) {
 	}
 }
 
-// testPage is the page id the test client sends on every request.
-const testPage = "test-client"
-
 func (p *proc) doWith(method, path, body string, header http.Header) (int, []byte) {
 	p.t.Helper()
 	var rd io.Reader
@@ -418,10 +381,8 @@ func (p *proc) doWith(method, path, body string, header http.Header) (int, []byt
 		p.t.Fatal(err)
 	}
 	req.Header.Set("Authorization", "Bearer "+p.token)
-	// Requests name the first generation: these tests refresh only through a page.
+	// Requests name the first generation: these tests refresh only through a terminal UI.
 	req.Header.Set("Rvw-Generation", "1")
-	// The test client is one page; tests of page presence go through Chrome.
-	req.Header.Set("Rvw-Page", testPage)
 	if method != http.MethodGet {
 		req.Header.Set("Origin", "http://"+p.addr)
 	}
@@ -547,7 +508,7 @@ func stderrSays(stderr, s string) bool {
 func (w *world) inspectDraft(args ...string) (resumed bool, s sessionView) {
 	w.t.Helper()
 	p := w.start(procOptions{}, args...)
-	p.waitURL()
+	p.waitServing()
 	s = p.session()
 	p.signal(syscall.SIGINT)
 	if code := p.exitCode(); code != 130 {

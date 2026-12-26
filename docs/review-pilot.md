@@ -1,5 +1,9 @@
 # Local review trials
 
+This record belongs to the browser UI, which
+[Q-75](decisions.md#q-75--terminal-ui-only) removes. Its browser tests and page steps no longer exist; the pilot
+needs a new protocol before it can run on the terminal UI.
+
 Revision 20 remains accepted. The Go review candidate implements the amendments in
 [Q-69](decisions.md#q-69--evidence-for-go-review). No human timing sample is available.
 Keep consumer roots, reference and implementation scans, cross-file imports and module

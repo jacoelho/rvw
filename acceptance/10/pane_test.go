@@ -1,7 +1,7 @@
 //go:build darwin
 
 // Package pane_test checks where an agent's review opens inside Rex and herdr: in a new pane beside the
-// agent, which keeps the focus, or in the browser when the pane or the terminal UI does not start. The fakes
+// agent, which keeps the focus. When the pane or the terminal UI does not start, the review waits for rvw attach. The fakes
 // of both programs record their calls, and the tests run the pane's command as those programs do.
 package pane_test
 
@@ -62,12 +62,7 @@ func TestReviewInARexPane(t *testing.T) {
 	pane := startIn(w, split.values["--cwd"], "/bin/zsh", "-l", "-c", commandLine(split.rest))
 	comment(t, pane)
 	checkTokenHidden(t, w, p, "rex")
-	for time.Since(opened) < sendAfter {
-		if got := w.Calls("open"); len(got) > 0 {
-			t.Fatalf("rvw called open with %q %v after rex split, with the review open in the pane", got, time.Since(opened))
-		}
-		time.Sleep(50 * time.Millisecond)
-	}
+	time.Sleep(time.Until(opened.Add(sendAfter)))
 	send(pane)
 
 	if code := p.WaitExit(); code != 0 {
@@ -80,7 +75,6 @@ func TestReviewInARexPane(t *testing.T) {
 	if got := w.Arguments("rex"); countCalls(got, "split") != 1 {
 		t.Errorf("rvw called rex with %q, want one split", got)
 	}
-	checkNotCalled(t, w, "open")
 }
 
 func TestReviewInAHerdrPaneInsideRex(t *testing.T) {
@@ -127,30 +121,34 @@ func TestReviewInAHerdrPaneInsideRex(t *testing.T) {
 		t.Errorf("stdout = %q, want %q; stderr:\n%s", got, want, p.Stderr())
 	}
 	waitPaneClosed(t, w, pane)
-	checkNotCalled(t, w, "rex", "open")
+	checkNotCalled(t, w, "rex")
 }
 
-func TestBrowserOpensWhenRexCannotSplit(t *testing.T) {
+func TestReviewWaitsForAttachWhenRexCannotSplit(t *testing.T) {
 	t.Parallel()
-	// pastTheFallback is longer than the 10 s after which rvw opens the browser for a pane without a terminal UI.
-	const pastTheFallback = 12 * time.Second
+	// pastTheGrace is longer than the 10 s that rvw gives a pane or a closed terminal UI.
+	const pastTheGrace = 12 * time.Second
 	w := changedWorld(t)
 	w.RecordArguments("rex", "echo 'no such block' >&2; exit 1")
 	w.Env = []string{insideRex}
-	p := w.Start(support.BuildCurrent(t), "uncommitted")
+	binary := support.BuildCurrent(t)
+	p := w.Start(binary, "uncommitted")
 	w.WaitArguments("rex", "split")
-	w.WaitCall("open")
-	time.Sleep(pastTheFallback)
-	post(t, p, "/api/finish")
+	time.Sleep(pastTheGrace)
+	checkStderr(t, p, "no such block", "rvw attach")
+	terminal := w.StartTerminal(support.TerminalOptions{}, binary, "attach")
+	comment(t, terminal)
+	send(terminal)
 
 	if code := p.WaitExit(); code != 0 {
 		t.Errorf("rvw exited %d after the review was finished, want 0", code)
 	}
-	checkOpenedOnce(t, w, p)
-	checkStderr(t, p, "no such block", "rvw attach")
+	if got, want := p.Stdout(), result(w); got != want {
+		t.Errorf("stdout = %q, want %q", got, want)
+	}
 }
 
-func TestBrowserOpensWhenTheTerminalUIDoesNotStart(t *testing.T) {
+func TestReviewWaitsForAttachWhenTheTerminalUIDoesNotStart(t *testing.T) {
 	t.Parallel()
 	const earliest, latest = 9 * time.Second, 15 * time.Second
 	w := changedWorld(t)
@@ -160,25 +158,21 @@ func TestBrowserOpensWhenTheTerminalUIDoesNotStart(t *testing.T) {
 	p := w.Start(support.BuildCurrent(t), "uncommitted")
 	w.WaitArguments("herdr", "pane", "run")
 	pane := time.Now()
-	w.WaitCall("open")
+	for !strings.Contains(p.Stderr(), "rvw attach") && time.Since(pane) < latest {
+		time.Sleep(10 * time.Millisecond)
+	}
 	if waited := time.Since(started); waited < earliest {
-		t.Errorf("rvw called open %v after its start, want no call in the first %v", waited, earliest)
+		t.Errorf("rvw gave up on the pane %v after its start, want at least %v", waited, earliest)
 	}
-	if waited := time.Since(pane); waited > latest {
-		t.Errorf("rvw called open %v after it started the pane, want a call within %v", waited, latest)
-	}
+	checkStderr(t, p, "did not start", "rvw attach")
 	post(t, p, "/api/cancel")
 	p.WaitExit()
-
-	checkOpenedOnce(t, w, p)
-	checkStderr(t, p, "did not start", "rvw attach")
 }
 
-// changedWorld has an uncommitted change to one file. Its fake open records its calls.
+// changedWorld has an uncommitted change to one file.
 func changedWorld(t *testing.T) *support.World {
 	t.Helper()
 	w := support.NewWorld(t)
-	w.RecordCalls("open")
 	w.Write("kettle.txt", "water\nboils slowly\nsteam\n")
 	w.Commit("base")
 	w.Write("kettle.txt", "water\n"+changedLine+"\nsteam\n")
@@ -379,13 +373,6 @@ func checkNotCalled(t *testing.T, w *support.World, programs ...string) {
 		if got := w.Calls(program); len(got) != 0 {
 			t.Errorf("rvw called %s with %q, want no call", program, got)
 		}
-	}
-}
-
-func checkOpenedOnce(t *testing.T, w *support.World, p *support.Process) {
-	t.Helper()
-	if got, want := w.Calls("open"), "http://"+p.Address+"/#token="+p.Token; !slices.Equal(got, []string{want}) {
-		t.Errorf("rvw called open with %q, want one call with the review URL %q", got, want)
 	}
 }
 

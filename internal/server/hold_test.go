@@ -12,8 +12,8 @@ import (
 	"github.com/jacoelho/rvw/internal/server"
 )
 
-// hold opens a presence connection for page and returns it once the server counts it.
-func (f *fixture) hold(page string) net.Conn {
+// hold opens a presence connection and returns it once the server counts it.
+func (f *fixture) hold() net.Conn {
 	f.t.Helper()
 	conn, err := (&net.Dialer{}).DialContext(f.t.Context(), "tcp", f.addr)
 	if err != nil {
@@ -29,7 +29,6 @@ func (f *fixture) hold(page string) net.Conn {
 		f.t.Fatal(err)
 	}
 	req.Header.Set("Authorization", "Bearer "+f.token)
-	req.Header.Set("Rvw-Page", page)
 	if err := req.Write(conn); err != nil {
 		f.t.Fatal(err)
 	}
@@ -53,16 +52,16 @@ func closeConn(t *testing.T, conn net.Conn) {
 	}
 }
 
-func TestHeldConnectionKeepsSessionAfterAnotherPageCloses(t *testing.T) {
+func TestHeldConnectionKeepsSessionAfterAnotherClientCloses(t *testing.T) {
 	t.Parallel()
 	f := newFixture(t, smallRepo(t), fixtureOptions{closeGrace: shortGrace})
 	done, _ := f.serveRun()
-	conn := f.hold("terminal")
-	f.postPageClosed()
+	conn := f.hold()
+	f.openAndClose()
 	assertStillRunning(t, done, 5*shortGrace, "a client held a connection")
 	closeConn(t, conn)
-	if res := waitRun(t, done); res.outcome != server.PageClosed || res.err != nil {
-		t.Errorf("Run after the held connection closed = %v, %v; want PageClosed", res.outcome, res.err)
+	if res := waitRun(t, done); res.outcome != server.Closed || res.err != nil {
+		t.Errorf("Run after the held connection closed = %v, %v; want Closed", res.outcome, res.err)
 	}
 }
 
@@ -70,27 +69,27 @@ func TestHeldReportsTheFirstHeldConnection(t *testing.T) {
 	t.Parallel()
 	f := newFixture(t, smallRepo(t), fixtureOptions{closeGrace: longGrace})
 	f.serveRun()
-	f.postPageClosed()
+	f.mustStatus(f.do(http.MethodGet, "/api/status", ""), http.StatusOK, "status")
 	select {
 	case <-f.srv.Held():
 		t.Fatal("Held is closed before a client held a connection")
 	default:
 	}
-	closeConn(t, f.hold("pane"))
+	closeConn(t, f.hold())
 	select {
 	case <-f.srv.Held():
 	default:
 		t.Error("Held is open after a client held a connection")
 	}
-	f.hold("terminal")
+	f.hold()
 }
 
 func TestReconnectKeepsSession(t *testing.T) {
 	t.Parallel()
 	f := newFixture(t, smallRepo(t), fixtureOptions{closeGrace: longGrace})
 	done, _ := f.serveRun()
-	closeConn(t, f.hold("terminal"))
-	f.hold("terminal")
+	closeConn(t, f.hold())
+	f.hold()
 	assertStillRunning(t, done, 3*longGrace, "the client connected again")
 }
 
@@ -103,7 +102,6 @@ func TestSessionEndEndsHeldReplyCleanly(t *testing.T) {
 		t.Fatal(err)
 	}
 	req.Header.Set("Authorization", "Bearer "+f.token)
-	req.Header.Set("Rvw-Page", "terminal")
 	resp, err := http.DefaultClient.Do(req)
 	if err != nil {
 		t.Fatal(err)

@@ -18,7 +18,7 @@ type Facts struct {
 	Counts   map[int]reviewapi.FileCount
 	Comments map[int]int // the number of comments
 	Viewed   map[int]bool
-	Tags     map[int]string // a few characters on what happened since the last review
+	Tags     map[int]string // a few characters on what happened since the previous view
 	Files    []reviewapi.File
 }
 

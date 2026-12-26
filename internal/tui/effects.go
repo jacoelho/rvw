@@ -122,7 +122,6 @@ type (
 	loadingShown struct{ request int }
 	statusDue    struct{}
 	holdEnded    struct{ err error }
-	browsed      struct{ err error }
 )
 
 func (m *root) hold() tea.Cmd {
@@ -248,9 +247,4 @@ func (m *root) loadChanges() tea.Cmd {
 		}
 	}
 	return tea.Batch(page, quote)
-}
-
-func (m *root) openBrowser() tea.Cmd {
-	browse := m.browse
-	return func() tea.Msg { return browsed{browse(m.reads)} }
 }

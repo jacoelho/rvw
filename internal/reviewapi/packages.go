@@ -8,7 +8,7 @@ type PackageGraph struct {
 	Error    string          `json:"error,omitzero"`
 	Packages []GoPackage     `json:"packages"`
 	Imports  []PackageImport `json:"imports"`
-	// Start lists the packages to show at first, by index, those at a changed import first (REQ-PKG-005).
+	// Start lists the packages to show at first, by index, those at a changed import first (REQ-PKG-006).
 	Start []int `json:"start"`
 }
 

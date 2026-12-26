@@ -10,6 +10,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/jacoelho/rvw/acceptance/support"
 )
 
 type capture struct {
@@ -31,8 +33,8 @@ umask 077
 exec "$@" >"$run/result" 2>"$run/diagnostics"`
 	cmd := exec.CommandContext(t.Context(), "/bin/sh", append([]string{"-c", script, "rvw-job", dir, rvwBin}, args...)...)
 	cmd.Dir = w.repo
-	cmd.Env = w.env("RVW_TEST_OPEN_FAIL=1")
-	p := &proc{t: t, cmd: cmd, done: make(chan struct{})}
+	cmd.Env = w.env()
+	p := &proc{t: t, home: w.home, cmd: cmd, done: make(chan struct{})}
 	p.start()
 	return capture{job: p, dir: dir}
 }
@@ -45,8 +47,8 @@ func (c capture) attach(t *testing.T) {
 		if err != nil && !os.IsNotExist(err) {
 			t.Fatal(err)
 		}
-		if m := urlPattern.FindStringSubmatch(string(data)); m != nil && strings.Contains(string(data), openFailMsg) {
-			c.job.addr, c.job.token = m[2], m[3]
+		if addr, token, found := support.FindReview(c.job.home, string(data)); found {
+			c.job.addr, c.job.token = addr, token
 			return
 		}
 		select {

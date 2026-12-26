@@ -40,7 +40,7 @@ func TestSendPrintsReviewAndEndsBothPrograms(t *testing.T) {
 	terminal := w.StartTerminal(support.TerminalOptions{}, binary, "attach")
 
 	openFinish(terminal)
-	terminal.WaitFor("the number of files not viewed", showsAll("2 of 3 files not viewed"))
+	terminal.WaitFor("the number of files not viewed", support.ShowsAll("2 of 3 files not viewed"))
 	typeSummary(terminal)
 	terminal.Send(support.KeyCtrlS)
 
@@ -206,21 +206,15 @@ func waitFile(t *testing.T, path string) string {
 	return ""
 }
 
-func showsAll(texts ...string) func(support.Screen) bool {
-	return func(s support.Screen) bool {
-		return !slices.ContainsFunc(texts, func(text string) bool { return !s.Contains(text) })
-	}
-}
-
 func openFinish(terminal *support.Terminal) {
-	terminal.WaitFor("the review", showsAll("kettle.txt", "saucer.txt", "teapot.txt", "boils at once"))
+	terminal.WaitFor("the review", support.ShowsAll("kettle.txt", "saucer.txt", "teapot.txt", "boils at once"))
 	terminal.Send(support.KeyCtrlS)
-	terminal.WaitFor("the Finish screen", showsAll("Finish review", "Summary (optional)"))
+	terminal.WaitFor("the Finish screen", support.ShowsAll("Finish review", "Summary (optional)"))
 }
 
 func typeSummary(terminal *support.Terminal) {
 	terminal.Send(typedSummary)
-	terminal.WaitFor("the typed summary", showsAll(firstLine, secondLine))
+	terminal.WaitFor("the typed summary", support.ShowsAll(firstLine, secondLine))
 }
 
 func bottomRow(s support.Screen) string {

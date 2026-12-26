@@ -1,12 +1,11 @@
 //go:build darwin
 
 // Package comments_test checks how a human writes, edits and deletes comments in the terminal UI, and
-// that the terminal and the browser show each other's comments.
+// that two terminals show each other's comments.
 package comments_test
 
 import (
 	"fmt"
-	"os"
 	"slices"
 	"strings"
 	"testing"
@@ -19,12 +18,6 @@ const editorHint = "ctrl+s save"
 
 // tall shows a 60-line file, its comments and an editor without scrolling.
 var tall = support.TerminalOptions{Columns: 120, Rows: 90}
-
-func TestMain(m *testing.M) {
-	code := m.Run()
-	support.StopSharedChrome()
-	os.Exit(code)
-}
 
 func TestEditorUnderLineSavesTwoLines(t *testing.T) {
 	t.Parallel()
@@ -144,30 +137,28 @@ func TestEditAndDeleteAgentComments(t *testing.T) {
 	checkComments(t, p.Comments(t), edited)
 }
 
-func TestTerminalAndBrowserShareComments(t *testing.T) {
+func TestTwoTerminalsShareComments(t *testing.T) {
 	t.Parallel()
 	const limit = 5 * time.Second
 	w := newFileWorld(t)
-	p, terminal := review(t, w, tall)
-	focusDiff(terminal)
-	page := p.OpenPage(t)
-
-	page.CommentOnLine(3, "Written in the browser.")
-	saved := time.Now()
-	terminal.WaitFor("the browser's comment", func(s support.Screen) bool { return s.Contains("Written in the browser.") })
-	if took := time.Since(saved); took > limit {
-		t.Errorf("the terminal showed the browser's comment %v after it was saved, want at most %v", took, limit)
-	}
-
-	moveTo(terminal, leaf(10))
-	openEditor(terminal)
-	terminal.Send("Written in the terminal." + support.KeyCtrlS)
-	p.WaitComments(t, "the terminal's comment", func(c []support.Comment) bool { return len(c) == 2 })
-	saved = time.Now()
-	page.WaitTrue("the terminal's comment",
-		`[...document.querySelectorAll(".d-comment .c-body")].some((e) => e.textContent === "Written in the terminal.")`)
-	if took := time.Since(saved); took > limit {
-		t.Errorf("the browser showed the terminal's comment %v after it was saved, want at most %v", took, limit)
+	p, first := review(t, w, tall)
+	second := w.StartTerminal(tall, support.BuildCurrent(t), "attach")
+	second.WaitFor("the review in the second terminal", func(s support.Screen) bool { return s.Contains(leaf(1)) })
+	for i, step := range []struct {
+		name     string
+		from, to *support.Terminal
+	}{{"first", first, second}, {"second", second, first}} {
+		body := "Written in the " + step.name + " terminal."
+		focusDiff(step.from)
+		moveTo(step.from, leaf(3+7*i))
+		openEditor(step.from)
+		step.from.Send(body + support.KeyCtrlS)
+		p.WaitComments(t, body, func(c []support.Comment) bool { return len(c) == i+1 })
+		saved := time.Now()
+		step.to.WaitFor("the comment of the "+step.name+" terminal", func(s support.Screen) bool { return s.Contains(body) })
+		if took := time.Since(saved); took > limit {
+			t.Errorf("the other terminal showed %q %v after it was saved, want at most %v", body, took, limit)
+		}
 	}
 }
 

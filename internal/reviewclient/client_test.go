@@ -56,7 +56,6 @@ func TestNewRefusesOtherURLsWithoutShowingThem(t *testing.T) {
 
 func TestRequestsIdentifyTheClient(t *testing.T) {
 	t.Parallel()
-	pages := make(chan string, 2)
 	c := newClient(t, func(w http.ResponseWriter, r *http.Request) {
 		if got := r.Header.Get("Authorization"); got != "Bearer "+token {
 			t.Errorf("Authorization = %q", got)
@@ -67,17 +66,11 @@ func TestRequestsIdentifyTheClient(t *testing.T) {
 		if got := r.URL.String(); got != "/api/arrangement?filter=a+b%26c&order=tree" {
 			t.Errorf("request to %s", got)
 		}
-		pages <- r.Header.Get(reviewapi.PageHeader)
 		write(t, w, `{"version":3,"order":[1,0],"rows":[]}`)
 	})
-	for range 2 {
-		a, err := c.At(7).Arrangement(t.Context(), reviewapi.OrderTree, "a b&c")
-		if err != nil || a.Version != 3 || len(a.Order) != 2 {
-			t.Errorf("Arrangement = %+v, %v", a, err)
-		}
-	}
-	if first, second := <-pages, <-pages; first == "" || first != second {
-		t.Errorf("page ids %q and %q; want one id", first, second)
+	a, err := c.At(7).Arrangement(t.Context(), reviewapi.OrderTree, "a b&c")
+	if err != nil || a.Version != 3 || len(a.Order) != 2 {
+		t.Errorf("Arrangement = %+v, %v", a, err)
 	}
 }
 

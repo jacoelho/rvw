@@ -21,7 +21,7 @@ func priorOf(t *testing.T, first *source.Snapshot, view review.Draft, at time.Ti
 	t.Helper()
 	s := openStore(t)
 	record(t, s, newFakeRefs(), round.Delivered(first, view, at))
-	return round.NewPrior(second, load(t, s, at))
+	return round.NewPrior(second, load(t, s, at), nil)
 }
 
 func comment(t *testing.T, snap *source.Snapshot, id string, tg review.Target) review.Comment {
@@ -316,7 +316,7 @@ func TestPlaceDegradesPerComment(t *testing.T) {
 	d.Comments[0].Blob.ID = strings.TrimSpace(r.git("rev-parse", "HEAD"))
 	s := openStore(t)
 	record(t, s, newFakeRefs(), d)
-	p := round.NewPrior(second, load(t, s, t0))
+	p := round.NewPrior(second, load(t, s, t0), nil)
 	broken, kept := p.Earlier()[0], p.Earlier()[1]
 
 	placed, err := p.Place(t.Context(), 0)
@@ -418,7 +418,7 @@ func TestEmptyPrior(t *testing.T) {
 	r.write("a.txt", "a\n")
 	r.commit("base")
 	r.write("a.txt", "b\n")
-	p := round.NewPrior(r.uncommitted(r.open()), round.Ledger{})
+	p := round.NewPrior(r.uncommitted(r.open()), round.Ledger{}, nil)
 	if st, _ := p.State(0); st != round.StateUnreviewed || len(p.PresetMarks()) != 0 || len(p.Earlier()) != 0 || !p.Empty() {
 		t.Errorf("state %v marks %v earlier %v empty %v", st, p.PresetMarks(), p.Earlier(), p.Empty())
 	}

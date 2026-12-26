@@ -241,3 +241,17 @@ func TestEditedCommentStaysOverItsFileAfterARefresh(t *testing.T) {
 		t.Errorf("the editor of the comment on renamed.go is over file %d, want 1", m.wanted)
 	}
 }
+
+func TestFileWhosePathCannotBeNamedOpensNoEditor(t *testing.T) {
+	t.Parallel()
+	for name, key := range map[string]rune{"line": 'c', "file": 'C'} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			m := reading(t, "a.go")
+			m.session.Files[0].Commentable = false
+			press(m, key)
+			has(t, m, "after the key", "cannot be named in a comment")
+			lacks(t, m, "after the key", "New comment")
+		})
+	}
+}

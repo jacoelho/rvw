@@ -1,6 +1,6 @@
 // Package visible makes code safe to show: characters that hide or reorder the text around them, and
 // the control characters a terminal would obey, become marks such as <U+202E> (REQ-DIFF-014).
-// web/src/visible.ts applies the same rule on the page; both are tested against testdata/cases.json.
+// The rule is tested against testdata/cases.json.
 package visible
 
 import (

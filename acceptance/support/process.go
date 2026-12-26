@@ -4,6 +4,7 @@ package support
 
 import (
 	"bytes"
+	"encoding/json/v2"
 	"errors"
 	"fmt"
 	"io"
@@ -37,10 +38,42 @@ type Process struct {
 	Token string
 }
 
-var reviewAt = regexp.MustCompile(`msg="review at" url="http://(127\.0\.0\.1:\d+)/#token=([^"\s]+)"`)
+var (
+	startedID = regexp.MustCompile(`msg="review started" id=(\S+)`)
+	reviewURL = regexp.MustCompile(`^http://(127\.0\.0\.1:\d+)/#token=(\S+)$`)
+)
 
-// Start runs binary in the world's repository and waits until it names the review's address on
-// stderr. It runs as an agent runs it: in a session of its own, without a terminal. A process still
+// FindReview returns where the rvw that wrote stderr serves its review: the running record under home of the
+// review ID that rvw names. It is false until rvw serves, and after it ended.
+func FindReview(home, stderr string) (address, token string, found bool) {
+	started := startedID.FindStringSubmatch(stderr)
+	if started == nil {
+		return "", "", false
+	}
+	records, err := filepath.Glob(filepath.Join(home, "Library", "Application Support", "rvw", "drafts", "*.lock"))
+	if err != nil {
+		return "", "", false
+	}
+	for _, path := range records {
+		data, err := os.ReadFile(path) //nolint:gosec // The path is in the test's own home.
+		if err != nil {
+			continue
+		}
+		var running struct {
+			ID  string `json:"id"`
+			URL string `json:"url"`
+		}
+		if json.Unmarshal(data, &running) != nil || running.ID != started[1] {
+			continue
+		}
+		if at := reviewURL.FindStringSubmatch(running.URL); at != nil {
+			return at[1], at[2], true
+		}
+	}
+	return "", "", false
+}
+
+// Start runs binary in the world's repository and waits until it serves the review. It runs as an agent runs it: in a session of its own, without a terminal. A process still
 // running when the test ends is interrupted, then killed.
 func (w *World) Start(binary string, args ...string) *Process {
 	w.t.Helper()
@@ -127,26 +160,26 @@ func (w *World) start(dir string, stdout io.Writer, collected *output, binary st
 		p.client.CloseIdleConnections()
 		<-p.done
 	})
-	p.waitAddress()
+	p.waitAddress(w.Home)
 	return p
 }
 
-func (p *Process) waitAddress() {
+func (p *Process) waitAddress(home string) {
 	p.t.Helper()
 	deadline := time.NewTimer(waitLimit)
 	defer deadline.Stop()
 	tick := time.NewTicker(10 * time.Millisecond)
 	defer tick.Stop()
 	for {
-		if match := reviewAt.FindStringSubmatch(p.stderr.String()); match != nil {
-			p.Address, p.Token = match[1], match[2]
+		if address, token, found := FindReview(home, p.stderr.String()); found {
+			p.Address, p.Token = address, token
 			return
 		}
 		select {
 		case <-p.done:
-			p.t.Fatalf("rvw ended before it named the review's address; stderr:\n%s", p.stderr)
+			p.t.Fatalf("rvw ended before it served the review; stderr:\n%s", p.stderr)
 		case <-deadline.C:
-			p.t.Fatalf("rvw did not name the review's address within %v; stderr:\n%s", waitLimit, p.stderr)
+			p.t.Fatalf("rvw did not serve the review within %v; stderr:\n%s", waitLimit, p.stderr)
 		case <-tick.C:
 		}
 	}
@@ -197,8 +230,8 @@ type Reply struct {
 	Status int
 }
 
-// Do sends a request as the first generation of one page of the review: with the session token, the
-// page and generation headers, the review's own Origin on a request that can change state, and a
+// Do sends a request for the first generation of the review: with the session token, the
+// generation header, the review's own Origin on a request that can change state, and a
 // JSON content type on a request with a body.
 func (p *Process) Do(request Request) Reply {
 	p.t.Helper()
@@ -207,7 +240,6 @@ func (p *Process) Do(request Request) Reply {
 		p.t.Fatal(err)
 	}
 	req.Header.Set("Authorization", "Bearer "+p.Token)
-	req.Header.Set("Rvw-Page", "acceptance")
 	req.Header.Set("Rvw-Generation", "1")
 	if request.Method != http.MethodGet {
 		req.Header.Set("Origin", "http://"+p.Address)

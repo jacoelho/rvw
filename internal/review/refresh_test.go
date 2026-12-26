@@ -441,13 +441,17 @@ func TestRefreshToTheSameTreesWithAnotherListing(t *testing.T) {
 			t.Errorf("comment %s has file %d (%s); want %s", id, c.File, next.File(c.File).Path(), target.Path())
 		}
 	}
-	quotes, err := s.Quotes(t.Context(), []string{"L", "C"})
+	result, err := s.Result(t.Context())
 	if err != nil {
 		t.Fatal(err)
 	}
-	for id, code := range map[string]string{"L": "a 3", "C": "c extra"} {
-		if q := quotes[id].Code; !slices.Equal(q, []string{code}) {
-			t.Errorf("comment %s quotes %q; want %q", id, q, code)
+	quoted := map[string][]string{}
+	for _, c := range result.Comments {
+		quoted[c.Body] = c.Code
+	}
+	for body, code := range map[string]string{"on b 3": "a 3", "on c 11": "c extra"} {
+		if q := quoted[body]; !slices.Equal(q, []string{code}) {
+			t.Errorf("comment %q quotes %q; want %q", body, q, code)
 		}
 	}
 	// b.txt was added and is now a rename: its paths differ, so its mark is dropped.
@@ -513,4 +517,94 @@ func TestRefreshMovesAnExistingDraftAside(t *testing.T) {
 	if ids := slices.Collect(maps.Keys(commentsByID(s.Draft()))); !reflect.DeepEqual(ids, []string{"now"}) {
 		t.Fatalf("comments = %v; want only this session's", ids)
 	}
+}
+
+// TestRefreshKeepsTheVersionLastViewed covers REQ-DRF-006 and REQ-RND-008.
+func TestRefreshKeepsTheVersionLastViewed(t *testing.T) {
+	t.Parallel()
+	r := newRefreshRepo(t)
+	dir := t.TempDir()
+	first := r.snapshot(t)
+	s, _, err := review.Start(t.Context(), openStore(t, dir, review.DraftKey(first)), first, review.Fresh{HideWhitespace: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.MarkViewed([]int{indexOf(t, first, "a.txt"), indexOf(t, first, "gone.txt"), indexOf(t, first, "kept.txt")}); err != nil {
+		t.Fatal(err)
+	}
+	firstA := first.File(indexOf(t, first, "a.txt")).Version()
+	original, err := os.ReadFile(filepath.Join(r.dir, "a.txt"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	refresh := func(what string) *source.Snapshot {
+		t.Helper()
+		snap := r.snapshot(t)
+		if _, err := s.Refresh(t.Context(), snap, returns(openStore(t, dir, review.DraftKey(snap)))); err != nil {
+			t.Fatalf("refresh %s: %v", what, err)
+		}
+		return snap
+	}
+	check := func(what string, snap *source.Snapshot, viewed []string, outdated ...review.OutdatedMark) {
+		t.Helper()
+		marks := []review.Mark{}
+		for _, path := range viewed {
+			marks = append(marks, review.Mark{File: indexOf(t, snap, path), Whitespace: true})
+		}
+		d := s.Draft()
+		if !slices.Equal(d.Viewed, marks) || !slices.Equal(d.Outdated, outdated) {
+			t.Fatalf("%s: viewed %+v, outdated %+v; want %+v, %+v", what, d.Viewed, d.Outdated, marks, outdated)
+		}
+	}
+	outdatedA := func(snap *source.Snapshot, v source.FileVersion) review.OutdatedMark {
+		return review.OutdatedMark{File: indexOf(t, snap, "a.txt"), Version: v, Whitespace: true}
+	}
+
+	write(t, r.dir, "a.txt", numbered("second", 20))
+	write(t, r.dir, "gone.txt", numbered("gone", 5))
+	snap := refresh("after the first edit")
+	check("after the first edit", snap, []string{"kept.txt"}, outdatedA(snap, firstA))
+
+	write(t, r.dir, "a.txt", numbered("third", 20))
+	snap = refresh("after the second edit")
+	check("after the second edit", snap, []string{"kept.txt"}, outdatedA(snap, firstA))
+
+	if err := s.ClearViewed([]int{indexOf(t, snap, "a.txt")}); err != nil {
+		t.Fatal(err)
+	}
+	check("after clearing a file that is not viewed", snap, []string{"kept.txt"}, outdatedA(snap, firstA))
+
+	if err := s.Close(); err != nil {
+		t.Fatal(err)
+	}
+	var o review.Opening
+	if s, o, err = review.Start(t.Context(), openStore(t, dir, review.DraftKey(snap)), snap, review.Fresh{}); err != nil || !o.Resumed() {
+		t.Fatalf("restart = resumed %v, %v; want the saved draft", o.Resumed(), err)
+	}
+	check("after a restart", snap, []string{"kept.txt"}, outdatedA(snap, firstA))
+
+	write(t, r.dir, "a.txt", strings.Split(strings.TrimSuffix(string(original), "\n"), "\n"))
+	snap = refresh("back to the viewed version")
+	check("back to the viewed version", snap, []string{"a.txt", "kept.txt"})
+
+	write(t, r.dir, "a.txt", numbered("fourth", 20))
+	snap = refresh("after the third edit")
+	if err := s.MarkViewed([]int{indexOf(t, snap, "a.txt")}); err != nil {
+		t.Fatal(err)
+	}
+	check("marked anew", snap, []string{"a.txt", "kept.txt"})
+	fourthA := snap.File(indexOf(t, snap, "a.txt")).Version()
+	write(t, r.dir, "a.txt", numbered("fifth", 20))
+	snap = refresh("after the fourth edit")
+	check("after the fourth edit", snap, []string{"kept.txt"}, outdatedA(snap, fourthA))
+
+	if err := s.MarkViewed([]int{indexOf(t, snap, "a.txt")}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.ClearViewed([]int{indexOf(t, snap, "a.txt")}); err != nil {
+		t.Fatal(err)
+	}
+	write(t, r.dir, "a.txt", numbered("sixth", 20))
+	snap = refresh("after a cleared mark")
+	check("after a cleared mark", snap, []string{"kept.txt"})
 }

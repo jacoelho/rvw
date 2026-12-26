@@ -1,7 +1,6 @@
 package composer_test
 
 import (
-	"errors"
 	"strings"
 	"testing"
 
@@ -15,11 +14,7 @@ import (
 
 func open(t *testing.T, text string) *composer.Model {
 	t.Helper()
-	m, err := composer.New("Edit comment", text)
-	if err != nil {
-		t.Fatal(err)
-	}
-	return m
+	return composer.New("Edit comment", text)
 }
 
 func view(m *composer.Model, height int) string {
@@ -46,16 +41,38 @@ func TestOpeningChangesOnlyTabs(t *testing.T) {
 	}
 }
 
-func TestTextThatWouldChangeIsRefused(t *testing.T) {
+func TestTextThatTheEditorCannotHoldIsReducedAndTheHumanIsTold(t *testing.T) {
 	t.Parallel()
-	for name, text := range map[string]string{
-		"a control character": "red \x1b[31m",
-		"a carriage return":   "one\r\ntwo",
-		"too many lines":      strings.Repeat("x\n", 20_000),
+	for name, c := range map[string]struct{ text, want string }{
+		"a control character": {"red \x1b[31m!", "red [31m!"},
+		"too many lines":      {strings.Repeat("x\n", 20_000), strings.Repeat("x\n", 9_999) + "x"},
 	} {
-		if _, err := composer.New("Edit comment", text); !errors.Is(err, composer.ErrUnsupported) {
-			t.Errorf("a text with %s gives %v", name, err)
+		m := open(t, c.text)
+		if got := m.Text(); got != c.want {
+			t.Errorf("%s: Text has %d bytes, want %d", name, len(got), len(c.want))
 		}
+		if m.Changed() {
+			t.Errorf("%s: an editor that was only opened reports a change", name)
+		}
+		if got := view(m, 12); !strings.Contains(got, "keeps only") {
+			t.Errorf("%s: no notice says that text is left out:\n%s", name, got)
+		}
+		m.Notify("Not saved: the server is gone")
+		m.Update(tea.KeyPressMsg{Code: tea.KeyLeft})
+		if got := view(m, 12); !strings.Contains(got, "keeps only") {
+			t.Errorf("%s: after a key no notice says that text is left out:\n%s", name, got)
+		}
+	}
+}
+
+func TestWindowsLineEndsBecomeNewlines(t *testing.T) {
+	t.Parallel()
+	m := open(t, "one\r\ntwo")
+	if got := m.Text(); got != "one\ntwo" {
+		t.Errorf("Text = %q", got)
+	}
+	if got := view(m, 12); strings.Contains(got, "keeps only") {
+		t.Errorf("a notice says that text is left out:\n%s", got)
 	}
 }
 

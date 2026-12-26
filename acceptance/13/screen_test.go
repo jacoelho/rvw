@@ -89,20 +89,6 @@ func waitViewed(t *testing.T, p *support.Process, action string, want ...string)
 	t.Fatalf("viewed files in GET /api/session %v after %s: %q, want %q", limit, action, got, want)
 }
 
-// waitOpened waits until open was called more than before times and returns the URL of the last call.
-func waitOpened(t *testing.T, w *support.World, before int) string {
-	t.Helper()
-	const limit = 30 * time.Second
-	for deadline := time.Now().Add(limit); time.Now().Before(deadline); time.Sleep(10 * time.Millisecond) {
-		if calls := w.Calls("open"); len(calls) > before {
-			arguments := strings.Fields(calls[len(calls)-1])
-			return arguments[len(arguments)-1]
-		}
-	}
-	t.Fatalf("nothing called open within %v after the browser key", limit)
-	return ""
-}
-
 // goBuildCache names the build cache of the tests' own go, because an analysis under the world's empty
 // HOME would first compile the standard library.
 func goBuildCache(t *testing.T) string {
@@ -355,12 +341,4 @@ func checkOrder(t *testing.T, panel string, keys, first, later []string) {
 			}
 		}
 	}
-}
-
-func hasComment(body string) string {
-	return fmt.Sprintf(`[...document.querySelectorAll(".d-comment .c-body")].some((e) => e.textContent === %q)`, body)
-}
-
-func button(within, label string) string {
-	return fmt.Sprintf(`[...document.querySelectorAll(%q)].find((b) => b.textContent.trim() === %q) ?? null`, within+" button", label)
 }

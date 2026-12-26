@@ -42,7 +42,7 @@ func TestRecordWithoutCommentsLoads(t *testing.T) {
 			dir := t.TempDir()
 			s := openStoreIn(t, dir, "/repo/.git", "/repo")
 			snap := round.Snapshot{Base: tree1, Head: tree2}
-			d := marked(t0, snap, map[round.FileKey]round.Version{modified("a.go"): modVersion(blobA, blobB)})
+			d := marked(t0, snap, map[round.FileKey]source.FileVersion{modified("a.go"): modVersion(blobA, blobB)})
 			d.Comments = comments
 			record(t, s, newFakeRefs(), d)
 
@@ -75,8 +75,8 @@ func fullDelivery(t *testing.T) round.Delivery {
 		At: at, Snapshot: snap, HideWhitespace: true,
 		Reviewed: map[round.FileKey]round.Reviewed{
 			renamed: {At: at, Snapshot: snap, Version: modVersion(blobA, blobB), Whitespace: true},
-			deleted: {At: at, Snapshot: snap, Version: round.Version{Old: regular(blobC)}},
-			link: {At: at, Snapshot: snap, Version: round.Version{
+			deleted: {At: at, Snapshot: snap, Version: source.FileVersion{Old: regular(blobC)}},
+			link: {At: at, Snapshot: snap, Version: source.FileVersion{
 				Old: source.Blob{Mode: "120000", ID: blobA}, New: source.Blob{Mode: "120000", ID: blobC},
 			}},
 		},
@@ -278,10 +278,10 @@ func TestRecordDropsVersionsOlderThanTTL(t *testing.T) {
 	s := openStore(t)
 	refs := newFakeRefs()
 	oldSnap := round.Snapshot{Base: tree1, Head: tree2}
-	record(t, s, refs, marked(t0, oldSnap, map[round.FileKey]round.Version{modified("old.go"): modVersion(blobA, blobB)}))
+	record(t, s, refs, marked(t0, oldSnap, map[round.FileKey]source.FileVersion{modified("old.go"): modVersion(blobA, blobB)}))
 
 	record(t, s, refs, marked(t0.Add(30*day), round.Snapshot{Base: tree1, Head: tree3},
-		map[round.FileKey]round.Version{modified("b.go"): modVersion(blobA, blobC)}))
+		map[round.FileKey]source.FileVersion{modified("b.go"): modVersion(blobA, blobC)}))
 	if _, ok := load(t, s, t0.Add(30*day)).Reviewed(modified("old.go")); !ok {
 		t.Error("version exactly 30 days old was dropped")
 	}
@@ -291,7 +291,7 @@ func TestRecordDropsVersionsOlderThanTTL(t *testing.T) {
 	}
 
 	record(t, s, refs, marked(t0.Add(30*day+time.Second), round.Snapshot{Base: tree2, Head: tree3},
-		map[round.FileKey]round.Version{modified("c.go"): modVersion(blobB, blobC)}))
+		map[round.FileKey]source.FileVersion{modified("c.go"): modVersion(blobB, blobC)}))
 	l := load(t, s, t0.Add(30*day))
 	if _, ok := l.Reviewed(modified("old.go")); ok {
 		t.Error("version 30 days and 1 second old was kept")
@@ -314,10 +314,10 @@ func TestRecordKeepsRefWhileSubsecondVersionLives(t *testing.T) {
 	refs := newFakeRefs()
 	at := t0.Add(500 * time.Millisecond)
 	snap := round.Snapshot{Base: tree1, Head: tree2}
-	record(t, s, refs, marked(at, snap, map[round.FileKey]round.Version{modified("a.go"): modVersion(blobA, blobB)}))
+	record(t, s, refs, marked(at, snap, map[round.FileKey]source.FileVersion{modified("a.go"): modVersion(blobA, blobB)}))
 	// TTL after the delivery exactly: the version stays (not older than TTL), and so must its ref.
 	record(t, s, refs, marked(at.Add(round.TTL), round.Snapshot{Base: tree1, Head: tree3},
-		map[round.FileKey]round.Version{modified("b.go"): modVersion(blobA, blobC)}))
+		map[round.FileKey]source.FileVersion{modified("b.go"): modVersion(blobA, blobC)}))
 	if _, ok := load(t, s, t0).Reviewed(modified("a.go")); !ok {
 		t.Fatal("version exactly TTL old was dropped")
 	}
@@ -339,7 +339,7 @@ func TestRecordBoundsSnapshots(t *testing.T) {
 	for k := range round.MaxSnapshots + 1 {
 		at := t0.Add(time.Duration(k) * time.Second)
 		snap := round.Snapshot{Base: tree1, Head: objectID(k)}
-		record(t, s, refs, marked(at, snap, map[round.FileKey]round.Version{
+		record(t, s, refs, marked(at, snap, map[round.FileKey]source.FileVersion{
 			modified(fmt.Sprintf("f%03d.go", k)): modVersion(blobA, blobB),
 		}))
 	}
@@ -367,7 +367,7 @@ func TestRecordBoundsSnapshotsCountingComments(t *testing.T) {
 	refs := newFakeRefs()
 	for k := range round.MaxSnapshots {
 		at := t0.Add(time.Duration(k) * time.Second)
-		record(t, s, refs, marked(at, round.Snapshot{Base: tree1, Head: objectID(k)}, map[round.FileKey]round.Version{
+		record(t, s, refs, marked(at, round.Snapshot{Base: tree1, Head: objectID(k)}, map[round.FileKey]source.FileVersion{
 			modified(fmt.Sprintf("f%03d.go", k)): modVersion(blobA, blobB),
 		}))
 	}
@@ -426,11 +426,11 @@ func TestRecordLaterDeliveryWins(t *testing.T) {
 	refs := newFakeRefs()
 	key := modified("shared.go")
 	newer := marked(t0.Add(10*time.Second), round.Snapshot{Base: tree1, Head: tree3},
-		map[round.FileKey]round.Version{key: modVersion(blobA, blobC)})
+		map[round.FileKey]source.FileVersion{key: modVersion(blobA, blobC)})
 	newer.Comments = []round.Earlier{{ID: "2222222222222222", Author: review.Agent, Body: "newer", Target: review.ReviewTarget()}}
 	newer.HideWhitespace = true
 	older := marked(t0.Add(5*time.Second), round.Snapshot{Base: tree1, Head: tree2},
-		map[round.FileKey]round.Version{key: modVersion(blobA, blobB), modified("only-older.go"): modVersion(blobB, blobC)})
+		map[round.FileKey]source.FileVersion{key: modVersion(blobA, blobB), modified("only-older.go"): modVersion(blobB, blobC)})
 	older.Comments = []round.Earlier{{ID: "1111111111111111", Author: review.Human, Body: "older", Target: review.ReviewTarget()}}
 
 	record(t, s, refs, newer)
@@ -462,7 +462,7 @@ func TestRecordEmptyCommentsReplace(t *testing.T) {
 	}
 	record(t, s, refs, first)
 	record(t, s, refs, marked(t0.Add(2*time.Minute), round.Snapshot{Base: tree1, Head: tree3},
-		map[round.FileKey]round.Version{modified("a.go"): modVersion(blobA, blobB)}))
+		map[round.FileKey]source.FileVersion{modified("a.go"): modVersion(blobA, blobB)}))
 	if got := load(t, s, t0).Comments().Items; len(got) != 0 {
 		t.Fatalf("after a delivery with no comments, earlier comments = %+v", got)
 	}
@@ -488,7 +488,7 @@ func TestRecordConcurrentSessions(t *testing.T) {
 			if err == nil {
 				err = s.Record(t.Context(), refs, marked(t0.Add(time.Duration(k)*time.Second),
 					round.Snapshot{Base: tree1, Head: objectID(k)},
-					map[round.FileKey]round.Version{modified(fmt.Sprintf("f%d.go", k)): modVersion(blobA, blobB)}))
+					map[round.FileKey]source.FileVersion{modified(fmt.Sprintf("f%d.go", k)): modVersion(blobA, blobB)}))
 			}
 			errs[k] = err
 		})
@@ -539,7 +539,7 @@ func TestRecordOrder(t *testing.T) {
 	s := openStore(t)
 	refs := newFakeRefs()
 	record(t, s, refs, marked(t0, round.Snapshot{Base: tree1, Head: tree2},
-		map[round.FileKey]round.Version{modified("a.go"): modVersion(blobA, blobB)}))
+		map[round.FileKey]source.FileVersion{modified("a.go"): modVersion(blobA, blobB)}))
 	before := readFile(t, s.Path())
 
 	var atKeep, atDelete []byte
@@ -547,7 +547,7 @@ func TestRecordOrder(t *testing.T) {
 	refs.onDelete = func() error { atDelete = readFile(t, s.Path()); return nil }
 	// Re-marking a.go in a new snapshot leaves the first snapshot unnamed, so its ref is deleted.
 	record(t, s, refs, marked(t0.Add(time.Minute), round.Snapshot{Base: tree1, Head: tree3},
-		map[round.FileKey]round.Version{modified("a.go"): modVersion(blobA, blobC)}))
+		map[round.FileKey]source.FileVersion{modified("a.go"): modVersion(blobA, blobC)}))
 	after := readFile(t, s.Path())
 
 	if string(atKeep) != string(before) {
@@ -564,9 +564,9 @@ func TestRecordOrder(t *testing.T) {
 func TestRecordFailures(t *testing.T) {
 	t.Parallel()
 	first := marked(t0, round.Snapshot{Base: tree1, Head: tree2},
-		map[round.FileKey]round.Version{modified("a.go"): modVersion(blobA, blobB)})
+		map[round.FileKey]source.FileVersion{modified("a.go"): modVersion(blobA, blobB)})
 	second := marked(t0.Add(time.Minute), round.Snapshot{Base: tree1, Head: tree3},
-		map[round.FileKey]round.Version{modified("b.go"): modVersion(blobA, blobC)})
+		map[round.FileKey]source.FileVersion{modified("b.go"): modVersion(blobA, blobC)})
 
 	t.Run("keep trees fails", func(t *testing.T) {
 		t.Parallel()
@@ -600,17 +600,17 @@ func TestRecordFailures(t *testing.T) {
 			"new snapshot": {[]round.Delivery{first}, second},
 			// A snapshot the ledger names keeps its ref as it was.
 			"delivered again": {[]round.Delivery{first}, marked(t0.Add(time.Hour), first.Snapshot,
-				map[round.FileKey]round.Version{modified("a.go"): modVersion(blobA, blobB)})},
+				map[round.FileKey]source.FileVersion{modified("a.go"): modVersion(blobA, blobB)})},
 			// The ref is dated by the second delivery, which the third superseded on a.go, so the
 			// ledger alone implies the first delivery's date: the ref must keep the second's.
 			"dated by a superseded delivery": {[]round.Delivery{
-				marked(t0, s1, map[round.FileKey]round.Version{
+				marked(t0, s1, map[round.FileKey]source.FileVersion{
 					modified("a.go"): modVersion(blobA, blobB), modified("b.go"): modVersion(blobA, blobB),
 				}),
-				marked(t0.Add(time.Minute), s1, map[round.FileKey]round.Version{modified("a.go"): modVersion(blobA, blobB)}),
+				marked(t0.Add(time.Minute), s1, map[round.FileKey]source.FileVersion{modified("a.go"): modVersion(blobA, blobB)}),
 				marked(t0.Add(2*time.Minute), round.Snapshot{Base: tree1, Head: tree3},
-					map[round.FileKey]round.Version{modified("a.go"): modVersion(blobA, blobC)}),
-			}, marked(t0.Add(time.Hour), s1, map[round.FileKey]round.Version{modified("b.go"): modVersion(blobA, blobB)})},
+					map[round.FileKey]source.FileVersion{modified("a.go"): modVersion(blobA, blobC)}),
+			}, marked(t0.Add(time.Hour), s1, map[round.FileKey]source.FileVersion{modified("b.go"): modVersion(blobA, blobB)})},
 		} {
 			t.Run(name, func(t *testing.T) {
 				t.Parallel()
@@ -780,8 +780,8 @@ func TestRetentionRefDatedByNewestDelivery(t *testing.T) {
 	s := openStore(t)
 	refs := newFakeRefs()
 	snap := round.Snapshot{Base: tree1, Head: tree2}
-	newer := marked(t0.Add(10*time.Second), snap, map[round.FileKey]round.Version{modified("a.go"): modVersion(blobA, blobB)})
-	older := marked(t0.Add(5*time.Second), snap, map[round.FileKey]round.Version{modified("b.go"): modVersion(blobA, blobC)})
+	newer := marked(t0.Add(10*time.Second), snap, map[round.FileKey]source.FileVersion{modified("a.go"): modVersion(blobA, blobB)})
+	older := marked(t0.Add(5*time.Second), snap, map[round.FileKey]source.FileVersion{modified("b.go"): modVersion(blobA, blobC)})
 	record(t, s, refs, newer)
 	record(t, s, refs, older)
 	got, err := refs.RetentionRefs(t.Context())
@@ -822,7 +822,7 @@ func TestPruneKeepsARefRedatedMeanwhile(t *testing.T) {
 		return nil
 	}
 	record(t, s, refs, marked(now, round.Snapshot{Base: tree1, Head: tree2},
-		map[round.FileKey]round.Version{modified("a.go"): modVersion(blobA, blobB)}))
+		map[round.FileKey]source.FileVersion{modified("a.go"): modVersion(blobA, blobB)}))
 	if got, ok := refState(t, refs)[other]; !ok || !got.Committed.Equal(now.Truncate(time.Second)) {
 		t.Errorf("re-dated ref %s = %+v, %v; want it kept at %v", other, got, ok, now.Truncate(time.Second))
 	}
@@ -853,11 +853,11 @@ func TestLoadExpiresDeliveries(t *testing.T) {
 		t.Parallel()
 		s := openStore(t)
 		refs := newFakeRefs()
-		d1 := marked(t0, snap1, map[round.FileKey]round.Version{modified("old.go"): modVersion(blobA, blobB)})
+		d1 := marked(t0, snap1, map[round.FileKey]source.FileVersion{modified("old.go"): modVersion(blobA, blobB)})
 		d1.HideWhitespace = true
 		d1.Comments = comment("1111111111111111")
 		record(t, s, refs, d1)
-		d2 := marked(t0.Add(20*day), snap2, map[round.FileKey]round.Version{modified("new.go"): modVersion(blobA, blobC)})
+		d2 := marked(t0.Add(20*day), snap2, map[round.FileKey]source.FileVersion{modified("new.go"): modVersion(blobA, blobC)})
 		d2.HideWhitespace = true
 		record(t, s, refs, d2)
 		lastAt := t0.Add(20 * day)
@@ -890,7 +890,7 @@ func TestLoadExpiresDeliveries(t *testing.T) {
 	t.Run("earlier comments", func(t *testing.T) {
 		t.Parallel()
 		s := openStore(t)
-		d := marked(t0, snap1, map[round.FileKey]round.Version{modified("a.go"): modVersion(blobA, blobB)})
+		d := marked(t0, snap1, map[round.FileKey]source.FileVersion{modified("a.go"): modVersion(blobA, blobB)})
 		d.Comments = comment("1111111111111111")
 		record(t, s, newFakeRefs(), d)
 		if l := loadUnchanged(t, s, t0.Add(round.TTL)); len(l.Comments().Items) != 1 {
@@ -911,7 +911,7 @@ func TestRecordRefusesOversizedLedger(t *testing.T) {
 	s := openStore(t)
 	refs := newFakeRefs()
 	first := marked(t0, round.Snapshot{Base: tree1, Head: tree2},
-		map[round.FileKey]round.Version{modified("a.go"): modVersion(blobA, blobB)})
+		map[round.FileKey]source.FileVersion{modified("a.go"): modVersion(blobA, blobB)})
 	record(t, s, refs, first)
 	before := readFile(t, s.Path())
 	namesBefore := refs.names()

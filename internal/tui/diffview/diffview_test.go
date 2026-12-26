@@ -55,6 +55,21 @@ func TestTextDiff(t *testing.T) {
 	}
 }
 
+func TestGapUnderSincePreviousViewSaysWhatItComparesWith(t *testing.T) {
+	t.Parallel()
+	var m diffview.Model
+	m.Show(reviewapi.File{}, reviewapi.FileDiff{
+		Kind: reviewapi.KindText, Scope: reviewapi.ScopeSince, Old: reviewapi.FileSide{Lines: 3}, New: reviewapi.FileSide{Lines: 3},
+		Hunks: []reviewapi.Hunk{{
+			Header: "@@ -3 +3 @@", GapBefore: &reviewapi.Gap{From: 1, To: 2, OldFrom: 1},
+			Blocks: []reviewapi.Block{{Add: []reviewapi.Line{{New: 3, Text: "new"}}}},
+		}},
+	})
+	if got := view(&m, 3); !strings.Contains(got, "2 unchanged lines since then") {
+		t.Errorf("View =\n%s\nwant the gap to name the previous view", got)
+	}
+}
+
 func TestFileWithoutLines(t *testing.T) {
 	t.Parallel()
 	var m diffview.Model

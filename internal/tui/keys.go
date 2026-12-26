@@ -99,7 +99,6 @@ const (
 	actRefresh
 	actWhitespace
 	actOrder
-	actBrowser
 	actScope
 	actWrap
 	actUnfold
@@ -123,7 +122,7 @@ const (
 	hasSeveralDiagrams
 	hasInterface
 	hasViews // besides the files
-	hasRound // files that changed since the last review
+	hasRound // files that changed since their previous view
 	hasMoved // comments that a refresh moved, which the human has not dismissed
 	hasPackages
 	hasPackageGraph // rvw has derived it
@@ -205,7 +204,7 @@ var (
 	selectLines     = entry{name: "V", help: "select lines to comment on", hint: "select", bindings: []binding{{"V", actSelect}}}
 	copyEarlier     = entry{name: keyEnter, help: "on an earlier comment: copy it", hint: "still applies", bindings: []binding{{keyEnter, actCopyEarlier}}}
 	showLines       = entry{name: keyEnter, help: "on lines left out: show them", hint: "show lines", bindings: []binding{{keyEnter, actUnfold}}}
-	scope           = entry{name: "a", help: "since the last review, all changes", needs: hasRound, bindings: []binding{{"a", actScope}}}
+	scope           = entry{name: "a", help: "since the previous view, all changes", needs: hasRound, bindings: []binding{{"a", actScope}}}
 	symbols         = entry{name: "S", help: "changed symbols", bindings: []binding{{"S", actSymbols}}}
 	diffSideways    = entry{name: "← →", help: "scroll sideways", bindings: leftRight}
 	commentFile     = entry{name: "C", help: "comment on the file", bindings: []binding{{"C", actCommentFile}}}
@@ -244,7 +243,6 @@ var (
 	everywhere = unhinted(join([]entry{files, filterFiles, search, finishKey,
 		{name: "r", help: "refresh the review", bindings: []binding{{"r", actRefresh}}},
 		{name: "h", help: "hide, show whitespace changes", bindings: []binding{{"h", actWhitespace}}},
-		{name: "o", help: "open in the browser", bindings: []binding{{"o", actBrowser}}},
 		{name: "m", help: "show the moved comments", needs: hasMoved, bindings: []binding{{"m", actShowMoved}}},
 		{name: "1", help: "show the files", needs: hasViews, bindings: []binding{{"1", actShowFiles}}},
 		{name: "2", help: "show the diagrams", needs: hasDiagrams, bindings: []binding{{"2", actShowDiagrams}}},
@@ -255,7 +253,7 @@ var (
 		quit, quitAlso,
 	}, moving))
 	// ofDiff are the keys of the diff that also work while the list has the focus.
-	ofDiff = unhinted([]entry{hunks, comments, switchLayout})
+	ofDiff = unhinted([]entry{hunks, comments, switchLayout, scope})
 
 	entries = map[mode][]entry{
 		modeList: join([]entry{

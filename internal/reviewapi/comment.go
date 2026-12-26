@@ -137,15 +137,7 @@ type EarlierPlacement struct { //nolint:govet // fieldalignment: field order is 
 	QuoteNote string        `json:"quote_note,omitzero"`
 }
 
-// QuoteLimits tells the Finish dialog how much of a target a quote shows, so it can size a row
-// before the quote arrives, and how many IDs one quotes request takes.
-type QuoteLimits struct {
-	MaxLines int `json:"max_lines"`
-	MaxIDs   int `json:"max_ids"`
-}
-
 // Quote is a quote as the result shows it: its code and the note on what it leaves out.
-// GET /api/quotes replies with one for each comment ID.
 type Quote struct {
 	Note string   `json:"note,omitzero"`
 	Code []string `json:"code"`

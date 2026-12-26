@@ -32,14 +32,6 @@ type FileKey struct{ OldPath, NewPath string }
 // KeyOf returns f's file key.
 func KeyOf(f source.ChangedFile) FileKey { return FileKey{OldPath: f.OldPath, NewPath: f.NewPath} }
 
-// Version is a changed file's sides (Definitions: file version); the zero Blob is an absent side.
-type Version struct{ Old, New source.Blob }
-
-// VersionOf returns f's file version.
-func VersionOf(f source.ChangedFile) Version {
-	return Version{Old: f.SideBlob(source.SideOld), New: f.SideBlob(source.SideNew)}
-}
-
 // Snapshot names a delivered snapshot by its trees: what a retention ref keeps.
 type Snapshot struct{ Base, Head string }
 
@@ -47,7 +39,7 @@ type Snapshot struct{ Base, Head string }
 type Reviewed struct {
 	At       time.Time // delivery time
 	Snapshot Snapshot
-	Version  Version
+	Version  source.FileVersion
 	// Whitespace reports that whitespace was hidden when the viewed mark was set.
 	Whitespace bool
 }
