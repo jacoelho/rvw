@@ -4,7 +4,6 @@ package parity_test
 
 import (
 	"encoding/json/v2"
-	"fmt"
 	"net/http"
 	"os/exec"
 	"regexp"
@@ -23,8 +22,6 @@ const (
 	filesShown     = "[1 Files"
 	diagramsShown  = "[2 Diagrams"
 	interfaceShown = "[3 Interface"
-	cursorMark     = "▸"
-	panelEdge      = "│"
 )
 
 type session struct {
@@ -138,10 +135,23 @@ func focusDiff(terminal *support.Terminal) {
 func listPanel(s support.Screen) []string {
 	rows := s.Rows()
 	for i, row := range rows {
-		rows[i], _, _ = strings.Cut(row, panelEdge)
+		rows[i], _, _ = strings.Cut(row, support.PanelEdge)
 	}
 	return rows
 }
+
+// diffLines is what the panel right of the list shows below its title.
+func diffLines(s support.Screen) string {
+	const title = 3
+	rows := s.Rows()[title:]
+	for i, row := range rows {
+		_, rows[i], _ = strings.Cut(row, support.PanelEdge)
+	}
+	return strings.Join(rows, "\n")
+}
+
+// diffScrolled reports whether the panel right of the list shows other lines below its title.
+func diffScrolled(before, after support.Screen) bool { return diffLines(after) != diffLines(before) }
 
 func listShows(s support.Screen, text string) bool { return rowWith(listPanel(s), text) >= 0 }
 
@@ -162,22 +172,9 @@ func listed(s support.Screen, names []string) []string {
 	return slices.Compact(out)
 }
 
-// cursor returns the position of the focused panel's cursor. It stands at the panel's left edge, where no
-// mark of a folded group does.
-func cursor(s support.Screen) (row int, text string, found bool) {
-	for y, line := range s.Rows() {
-		for part := range strings.SplitSeq(line, panelEdge) {
-			if rest, ok := strings.CutPrefix(part, cursorMark); ok {
-				return y, rest, true
-			}
-		}
-	}
-	return 0, "", false
-}
-
 // atLine reports whether the cursor is on the line of the diff with exactly this text.
 func atLine(s support.Screen, line string) bool {
-	_, text, found := cursor(s)
+	_, text, found := s.CursorRow()
 	return found && strings.TrimSpace(lineNumbers.ReplaceAllString(text, "")) == line
 }
 
@@ -185,49 +182,19 @@ var lineNumbers = regexp.MustCompile(`^[ \d]*[-+]? `)
 
 // moveInList moves the cursor from the top of the list down to the row with text.
 func moveInList(terminal *support.Terminal, text string) {
-	const home, limit = "\x1b[H", 60
+	const home = "\x1b[H"
 	terminal.WaitFor("the list with the focus", inList)
 	terminal.Send(home)
 	terminal.WaitFor("the cursor at the top of the list after Home", func(s support.Screen) bool {
-		y, _, found := cursor(s)
+		y, _, found := s.CursorRow()
 		return found && y == 3
 	})
-	for range limit {
-		from, row, _ := cursor(terminal.Screen())
-		if strings.Contains(row, text) {
-			return
-		}
-		terminal.Send(support.KeyDown)
-		terminal.WaitFor("the cursor one row lower after Down, on the way to "+text, func(s support.Screen) bool {
-			y, _, found := cursor(s)
-			return found && y > from
-		})
-	}
-	terminal.WaitFor("the cursor at "+text, func(s support.Screen) bool {
-		_, row, _ := cursor(s)
-		return strings.Contains(row, text)
-	})
-}
-
-// pressUntil sends key until the screen meets condition, waiting for each press to change the screen.
-func pressUntil(terminal *support.Terminal, key, what string, condition func(support.Screen) bool) {
-	const limit = 200
-	for range limit {
-		before := terminal.Screen()
-		if condition(before) {
-			return
-		}
-		terminal.Send(key)
-		terminal.WaitFor(fmt.Sprintf("a change after %q, on the way to %s", key, what), func(s support.Screen) bool {
-			return s.String() != before.String()
-		})
-	}
-	terminal.WaitFor(fmt.Sprintf("%s after pressing %q %d times", what, key, limit), condition)
+	terminal.MoveCursorDownTo(text)
 }
 
 // hunkAtCursor counts the hunk headers down to the cursor.
 func hunkAtCursor(s support.Screen) int {
-	y, _, found := cursor(s)
+	y, _, found := s.CursorRow()
 	if !found {
 		return -1
 	}
@@ -243,7 +210,7 @@ func hunkAtCursor(s support.Screen) int {
 // atComment reports whether the cursor is on a comment with a one-line body, or on the line above it.
 func atComment(body string) func(support.Screen) bool {
 	return func(s support.Screen) bool {
-		y, _, found := cursor(s)
+		y, _, found := s.CursorRow()
 		at, shown := s.Find(body)
 		return found && shown && at.Y >= y && at.Y-y <= 2
 	}
@@ -319,7 +286,7 @@ func readKeyWindow(terminal *support.Terminal) []string {
 func keysIn(keys, rows []string) []string {
 	const arrows = "↑↓←→"
 	for _, row := range rows {
-		names, _, _ := strings.Cut(strings.TrimSpace(strings.Trim(row, " "+cursorMark)), "  ")
+		names, _, _ := strings.Cut(strings.TrimSpace(strings.Trim(row, " "+support.CursorMark)), "  ")
 		for _, arrow := range arrows {
 			names = strings.ReplaceAll(names, string(arrow), " "+string(arrow)+" ")
 		}

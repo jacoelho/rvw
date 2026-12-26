@@ -228,8 +228,8 @@ func TestReadmeKeys(t *testing.T) {
 	}
 	terminal.Send("s")
 	terminal.WaitFor("the old and the new line on one row after s", sideBySide)
-	pressUntil(terminal, keyRight, "the middle of the long line", func(s support.Screen) bool { return s.Contains(middle) && !s.Contains(start) })
-	pressUntil(terminal, keyLeft, "the start of the long line", func(s support.Screen) bool { return s.Contains(start) && sideBySide(s) })
+	terminal.PressUntil(keyRight, "the middle of the long line", diffScrolled, func(s support.Screen) bool { return s.Contains(middle) && !s.Contains(start) })
+	terminal.PressUntil(keyLeft, "the start of the long line", diffScrolled, func(s support.Screen) bool { return s.Contains(start) && sideBySide(s) })
 	terminal.Send("s")
 	terminal.WaitFor("the old line above the new one after a second s", func(s support.Screen) bool {
 		return s.Contains(before) && s.Contains(after) && !sideBySide(s)

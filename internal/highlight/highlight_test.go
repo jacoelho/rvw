@@ -398,9 +398,6 @@ func TestLinesLinearInLineLength(t *testing.T) { //nolint:paralleltest // measur
 	}
 }
 
-// budget is the server's highlighting budget per side (REQ-HL-002).
-const budget = 2 * time.Second
-
 // largeFile is just under the large-file limit, the largest input the server highlights.
 const largeFile = 1<<20 - 1024
 

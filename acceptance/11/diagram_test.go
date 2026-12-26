@@ -131,22 +131,22 @@ func TestDiagramNodesOpenTheirFiles(t *testing.T) {
 	terminal := review(t, support.TerminalOptions{Columns: 160}, seed)
 
 	terminal.WaitFor("the first diagram with the list focused", func(s support.Screen) bool {
-		return s.Contains(diagramsShown) && s.Contains("Flow") && strings.Contains(cursorRow(s), "M")
+		return s.Contains(diagramsShown) && s.Contains("Flow") && support.CursorOn("M")(s)
 	})
-	moveDownTo(terminal, "One")
+	terminal.MoveCursorDownTo("One")
 	terminal.Send(support.KeyEnter)
 	terminal.WaitFor("the diff of a.txt alone", showsDiff("a.txt"))
 
 	terminal.Send("2")
 	terminal.WaitFor("the diagram again after 2", func(s support.Screen) bool {
-		return s.Contains(diagramsShown) && s.Contains("Three") && cursorRow(s) != ""
+		return s.Contains(diagramsShown) && s.Contains("Three") && support.CursorOn("")(s)
 	})
-	moveDownTo(terminal, "Three")
+	terminal.MoveCursorDownTo("Three")
 	terminal.Send(support.KeyEnter)
 	terminal.WaitFor("the three files of the node over the diagram", func(s support.Screen) bool {
 		return s.Contains(diagramsShown) && s.Contains("b.txt") && s.Contains("c.txt") && s.Contains("d.txt")
 	})
-	moveDownTo(terminal, "b.txt")
+	terminal.MoveCursorDownTo("b.txt")
 	terminal.Send(support.KeyEnter)
 	terminal.WaitFor("the diff of b.txt alone", showsDiff("b.txt"))
 }
@@ -265,28 +265,4 @@ func scroll(terminal *support.Terminal, key, what string, condition func(support
 		})
 	}
 	terminal.WaitFor(what, condition)
-}
-
-// cursorRow is the row at the cursor of the list or box that has the focus, up to that panel's edge.
-func cursorRow(s support.Screen) string {
-	_, row, _ := strings.Cut(s.String(), "▸")
-	row, _, _ = strings.Cut(row, "\n")
-	row, _, _ = strings.Cut(row, "│")
-	return row
-}
-
-func moveDownTo(terminal *support.Terminal, text string) {
-	const limit = 10
-	for range limit {
-		before := cursorRow(terminal.Screen())
-		if strings.Contains(before, text) {
-			return
-		}
-		terminal.Send(support.KeyDown)
-		terminal.WaitFor("the cursor on another row after Down, on the way to "+text, func(s support.Screen) bool {
-			row := cursorRow(s)
-			return row != "" && row != before
-		})
-	}
-	terminal.WaitFor("the cursor at "+text, func(s support.Screen) bool { return strings.Contains(cursorRow(s), text) })
 }
