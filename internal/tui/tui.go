@@ -82,8 +82,8 @@ func imageEnvironment(environ []string) []string {
 	return append(slices.Clone(environ), "LC_TERMINAL=kitty")
 }
 
-// imageProtocol returns the protocol for pictures, or that Bubble Tea chooses it. herdr accepts Kitty pictures even when
-// the terminal around it shows none, so there it is one that needs no pictures.
+// imageProtocol returns the protocol for pictures, or that Bubble Tea chooses it. Inside herdr it is one that needs no
+// pictures, for the reason in Q-77 of docs/decisions.md.
 func imageProtocol(environ []string) tea.ImageProtocol {
 	if tea.EnvMsg(environ).Getenv("HERDR_ENV") != "" {
 		return tea.ImageProtocolHalfBlocks
