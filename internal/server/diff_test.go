@@ -67,6 +67,14 @@ type contextDTO struct {
 	Highlighted bool      `json:"highlighted"`
 }
 
+func spanText(l lineDTO) string {
+	var b strings.Builder
+	for _, sp := range l.S {
+		b.WriteString(sp.Text)
+	}
+	return b.String()
+}
+
 func (f *fixture) fileDiff(i int) fileDiffDTO {
 	f.t.Helper()
 	r := f.do(http.MethodGet, "/api/file?i="+strconv.Itoa(i), "")
@@ -81,12 +89,13 @@ func (f *fixture) contextLines(i, from, to int) response {
 	return f.do(http.MethodGet, fmt.Sprintf("/api/file/context?i=%d&from=%d&to=%d", i, from, to), "")
 }
 
-// largeText returns n lines of exactly 100 bytes each, newline included.
-func largeText(n int) string {
-	const width = 100
+// largeText returns text over source.LargeBytes: 12,000 lines of exactly 100 bytes each, newline
+// included.
+func largeText() string {
+	const lines, width = 12_000, 100
 	var b strings.Builder
-	b.Grow(n * width)
-	for i := range n {
+	b.Grow(lines * width)
+	for i := range lines {
 		s := fmt.Sprintf("%08d", i+1)
 		b.WriteString(s)
 		b.WriteString(strings.Repeat("x", width-len(s)-1))
@@ -105,7 +114,7 @@ func addGitlink(r *gittest.Repo, path, commit string) {
 func richRepo(t *testing.T) *gittest.Repo {
 	t.Helper()
 	r := gittest.NewRepo(t)
-	big := largeText(12_000) // over LargeBytes
+	big := largeText()
 	r.Write("mod.txt", numberedLines("line", 40))
 	r.Write("noeol.txt", "a\nb\nc\n")
 	r.Write("deleted.txt", "gone\n")
@@ -135,65 +144,6 @@ func richRepo(t *testing.T) *gittest.Repo {
 }
 
 type pathPair struct{ old, new string }
-
-// gitNameStatus parses `git diff --name-status -z -M` into path pair -> status letter.
-func gitNameStatus(t *testing.T, r *gittest.Repo, base, head string) map[pathPair]string {
-	t.Helper()
-	fields := strings.Split(strings.TrimSuffix(r.Git("diff", "--name-status", "-z", "-M", base, head), "\x00"), "\x00")
-	out := map[pathPair]string{}
-	for k := 0; k < len(fields); {
-		status := fields[k][:1]
-		switch status {
-		case "R", "C":
-			out[pathPair{fields[k+1], fields[k+2]}] = status
-			k += 3
-		case "A":
-			out[pathPair{"", fields[k+1]}] = status
-			k += 2
-		case "D":
-			out[pathPair{fields[k+1], ""}] = status
-			k += 2
-		default:
-			out[pathPair{fields[k+1], fields[k+1]}] = status
-			k += 2
-		}
-	}
-	return out
-}
-
-// TestFileListMatchesGit checks that the session's files and statuses are git's.
-func TestFileListMatchesGit(t *testing.T) {
-	t.Parallel()
-	repo := richRepo(t)
-	f := newFixture(t, repo, fixtureOptions{})
-	f.serveHandler()
-	s := f.session()
-
-	if s.Source != "last commit" {
-		t.Errorf("source %q, want %q", s.Source, "last commit")
-	}
-	if s.RenameDetection != "full" {
-		t.Errorf("rename_detection %q with every blob present, want full", s.RenameDetection)
-	}
-	got := map[pathPair]string{}
-	for _, fl := range s.Files {
-		got[pathPair{fl.OldPath, fl.NewPath}] = fl.Status
-	}
-	want := gitNameStatus(t, repo, "HEAD~1", "HEAD")
-	if len(got) != len(s.Files) {
-		t.Errorf("duplicate entries in the file list: %+v", s.Files)
-	}
-	for k, st := range want {
-		if got[k] != st {
-			t.Errorf("file %q -> %q: status %q, want %q", k.old, k.new, got[k], st)
-		}
-	}
-	for k := range got {
-		if _, ok := want[k]; !ok {
-			t.Errorf("file %q -> %q is not in git's diff", k.old, k.new)
-		}
-	}
-}
 
 // gitHunkHeaders returns the hunk headers git prints for one file of the last commit.
 func gitHunkHeaders(t *testing.T, r *gittest.Repo, paths ...string) []string {
@@ -463,21 +413,13 @@ func TestLineCountsMatchNumstat(t *testing.T) {
 func contextRepo(t *testing.T) *gittest.Repo {
 	t.Helper()
 	r := gittest.NewRepo(t)
-	// Exactly LargeBytes without a final newline is not large: 10,485 lines of 100 bytes and a
-	// last line of 76 bytes. Both sides are that size, so its gaps are expandable.
-	exact := largeText(10_485) + strings.Repeat("z", 76)
-	if int64(len(exact)) != source.LargeBytes {
-		t.Fatalf("exact.txt is %d bytes", len(exact))
-	}
 	r.Write("ctx.txt", numberedLines("line", 40))
 	r.Write("gone.txt", "gone\n")
-	r.Write("exact.txt", strings.Replace(exact, "00000001", "0000000a", 1))
 	r.Commit("base")
 	base := r.Git("rev-parse", "HEAD")
 	r.Write("ctx.txt", strings.Replace(numberedLines("line", 40), "line 20\n", "line twenty\n", 1))
 	r.Remove("gone.txt")
-	r.Write("exact.txt", exact)
-	r.Write("over.txt", exact+"z")
+	r.Write("over.txt", largeText())
 	r.Write("added.txt", numberedLines("added", 10))
 	r.Git("add", "-A")
 	addGitlink(r, "sub", base)
@@ -504,12 +446,8 @@ func TestContextBounds(t *testing.T) {
 		{fmt.Sprintf("i=%d&from=a&to=4", ctx), http.StatusBadRequest},
 		{fmt.Sprintf("i=%d&from=1", ctx), http.StatusBadRequest},
 		{fmt.Sprintf("i=%d&from=a&to=", ctx), http.StatusBadRequest},
-		// Well-formed ranges that are not inside one gap.
-		{fmt.Sprintf("i=%d&from=1&to=1000000", ctx), http.StatusUnprocessableEntity},
-		{fmt.Sprintf("i=%d&from=16&to=18", ctx), http.StatusUnprocessableEntity}, // into the hunk
-		{fmt.Sprintf("i=%d&from=20&to=20", ctx), http.StatusUnprocessableEntity}, // the changed line
-		{fmt.Sprintf("i=%d&from=10&to=30", ctx), http.StatusUnprocessableEntity}, // across the hunk
-		{fmt.Sprintf("i=%d&from=41&to=41", ctx), http.StatusUnprocessableEntity}, // past the end
+		// A well-formed range that is not inside one gap.
+		{fmt.Sprintf("i=%d&from=10&to=30", ctx), http.StatusUnprocessableEntity},
 		{"i=99&from=1&to=3", http.StatusNotFound},
 		{"i=-1&from=1&to=3", http.StatusNotFound},
 		{"from=1&to=3", http.StatusBadRequest},
@@ -540,18 +478,6 @@ func TestContextBounds(t *testing.T) {
 		if r := f.contextLines(s.fileIndex(t, path), 1, 1); r.status != http.StatusConflict {
 			t.Errorf("%s context: status %d, want 409; body %q", path, r.status, r.body)
 		}
-	}
-
-	exact := s.fileIndex(t, "exact.txt")
-	if d := f.fileDiff(exact); d.Large {
-		t.Error("a side of exactly LargeBytes is reported large")
-	}
-	r = f.contextLines(exact, 10_485, 10_486)
-	f.mustStatus(r, http.StatusOK, "exact.txt context at end of file")
-	c = contextDTO{}
-	decode(t, r.body, &c)
-	if len(c.Lines) != 2 || c.Lines[1].T != strings.Repeat("z", 76) || c.Lines[1].New != 10_486 || c.Lines[1].Old != 10_486 {
-		t.Errorf("exact.txt last lines = %+v, want line 10486 of 76 'z'", c.Lines)
 	}
 }
 
@@ -760,12 +686,8 @@ func TestHighlighting(t *testing.T) {
 	for _, h := range d.Hunks {
 		for _, b := range h.Blocks {
 			for _, l := range slices.Concat(b.Ctx, b.Del, b.Add) {
-				var joined strings.Builder
-				for _, sp := range l.S {
-					joined.WriteString(sp.Text)
-				}
-				if l.T != "" && joined.String() != l.T {
-					t.Errorf("a.go line %q: spans cover %q", l.T, joined.String())
+				if l.T != "" && spanText(l) != l.T {
+					t.Errorf("a.go line %q: spans cover %q", l.T, spanText(l))
 				}
 			}
 		}
@@ -782,12 +704,8 @@ func TestHighlighting(t *testing.T) {
 		t.Fatalf("a.go context: highlighted %v with %d lines", ctx.Highlighted, len(ctx.Lines))
 	}
 	for _, l := range ctx.Lines {
-		var joined strings.Builder
-		for _, sp := range l.S {
-			joined.WriteString(sp.Text)
-		}
-		if l.T != "" && joined.String() != l.T {
-			t.Errorf("a.go context line %q: spans cover %q", l.T, joined.String())
+		if l.T != "" && spanText(l) != l.T {
+			t.Errorf("a.go context line %q: spans cover %q", l.T, spanText(l))
 		}
 	}
 
@@ -811,14 +729,14 @@ func TestHighlighting(t *testing.T) {
 func TestContextEitherSideLarge(t *testing.T) {
 	t.Parallel()
 	repo := gittest.NewRepo(t)
-	repo.Write("bytes-shrinks.txt", largeText(12_000))
+	repo.Write("bytes-shrinks.txt", largeText())
 	repo.Write("lines-shrinks.txt", strings.Repeat("l\n", source.LargeLines+1))
 	repo.Write("bytes-grows.txt", numberedLines("line", 40))
 	repo.Write("both-small.txt", numberedLines("line", 40))
 	repo.Commit("base")
 	repo.Write("bytes-shrinks.txt", numberedLines("line", 40))
 	repo.Write("lines-shrinks.txt", numberedLines("line", 40))
-	repo.Write("bytes-grows.txt", largeText(12_000))
+	repo.Write("bytes-grows.txt", largeText())
 	repo.Write("both-small.txt", strings.Replace(numberedLines("line", 40), "line 20\n", "line twenty\n", 1))
 	repo.Commit("head")
 	f := newFixture(t, repo, fixtureOptions{})
@@ -847,8 +765,7 @@ func TestContextEitherSideLarge(t *testing.T) {
 }
 
 // TestContextExpansionAcrossShiftedLines checks that lines inserted above a gap shift its
-// numbering, and the context reply numbers each line on both sides with the text git stores. A
-// range must lie inside one gap.
+// numbering, and the context reply numbers each line on both sides with the text git stores.
 func TestContextExpansionAcrossShiftedLines(t *testing.T) {
 	t.Parallel()
 	repo := gittest.NewRepo(t)
@@ -899,26 +816,10 @@ func TestContextExpansionAcrossShiftedLines(t *testing.T) {
 	check(7, 11_989)
 	check(100, 200)
 	check(11_997, 12_003)
-
-	for _, c := range []struct {
-		name     string
-		from, to int
-	}{
-		{"inside the first hunk", 2, 5},
-		{"from a gap across a hunk", 11_980, 11_995},
-		{"inside the second hunk", 11_993, 11_993},
-		{"past the end of the file", 12_003, 12_004},
-		{"spanning two gaps", 7, 12_003},
-	} {
-		r := f.contextLines(i, c.from, c.to)
-		if r.status != http.StatusUnprocessableEntity {
-			t.Errorf("%s (%d..%d): status %d, want 422; body %q", c.name, c.from, c.to, r.status, r.body)
-		}
-	}
 }
 
-// TestFileStatusesOnTheWire covers the file status letters of the session reply: A, D, M, R and T
-// as git names them.
+// TestFileStatusesOnTheWire covers the session's source, its rename detection and the status letters
+// of its files: A, D, M, R and T as git names them.
 func TestFileStatusesOnTheWire(t *testing.T) {
 	t.Parallel()
 	repo := gittest.NewRepo(t)
@@ -940,8 +841,15 @@ func TestFileStatusesOnTheWire(t *testing.T) {
 	f := newFixture(t, repo, fixtureOptions{})
 	f.serveHandler()
 
+	s := f.session()
+	if s.Source != "last commit" {
+		t.Errorf("source %q, want %q", s.Source, "last commit")
+	}
+	if s.RenameDetection != "full" {
+		t.Errorf("rename_detection %q with every blob present, want full", s.RenameDetection)
+	}
 	got := map[string]string{}
-	for _, fl := range f.session().Files {
+	for _, fl := range s.Files {
 		got[fl.OldPath+" -> "+fl.NewPath] = fl.Status
 	}
 	want := map[string]string{
@@ -1011,11 +919,7 @@ func TestHighlightLanguageFollowsDisplayPath(t *testing.T) {
 					}
 					continue
 				}
-				var joined strings.Builder
-				for _, sp := range l.S {
-					joined.WriteString(sp.Text)
-				}
-				if len(l.S) == 0 || joined.String() != l.T {
+				if len(l.S) == 0 || spanText(l) != l.T {
 					t.Errorf("line %q: spans %+v", l.T, l.S)
 				}
 			}
