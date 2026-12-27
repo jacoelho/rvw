@@ -143,7 +143,7 @@ Rules:
 - Check the seed before starting the review, with the same source arguments:
   `rvw validate --seed <file> branch main` exits 0 when the seed is valid and 1 naming each
   rejected comment, step, diagram element and interface change. It starts no review and changes nothing, so fix the seed and run it
-  again until it passes.
+  again until it passes. For a risky change, [another agent then checks the seed](#check-the-seed-with-another-agent).
 - When a saved draft for the same change exists, the seed's comments are ignored and stderr says
   so; its steps, diagrams and interface changes still apply.
 
@@ -154,7 +154,7 @@ a `line` or `range` comment:
 
 ```json
 {"target": "line", "path": "internal/retry/retry.go", "side": "new", "line": 18,
- "body": "Question: should a failed payment be retried? I retry it up to 3 times. The alternative is to fail at once and let the caller decide. If the provider took the payment but its reply was lost, the customer pays twice. The reply to the retry holds the id of the second payment, and I traced that internal/refund can return a payment by its id, but only after somebody notices the duplicate. I searched the repository and found no check for duplicates, so I assume nobody notices until the customer complains."}
+ "body": "Question: should a failed payment be retried? I retry it up to 3 times. The alternative is to fail at once and let the caller decide. If the provider took the payment but the first reply was lost, the customer pays more than once. I traced that internal/refund can return a payment by its id, but only after somebody notices the duplicate, and we never get the id of a payment whose reply was lost. I searched the repository and found no check for duplicates, so I assume nobody notices until the customer complains."}
 ```
 
 - Begin the body with `Question:`. State the choice you made and the alternative you did not take. Then say what follows if the
@@ -173,17 +173,20 @@ a `line` or `range` comment:
   list the question as unanswered in your report, and never say that the human approved it.
 - A restored draft ignores the seed's comments, so new questions and findings do not show there. Give those in your report.
 
-When the change touches a public contract, persisted data, security or concurrency, or is too large to read in one sitting, let another
-agent write the questions, if you can start one. Give it the task, the diff, the repository at the reviewed version, the rules above
-and the check below, not your reasoning. Ask for the decisions the diff makes that the task does not settle: the questions, and the
-ranked list of the decisions it left out, each with its place, its damage, the claims behind its rank, what it searched to check them
-and what it assumes. The author of a decision often does not see that it was one.
+A change is **risky** when it touches a public contract, persisted data, security or concurrency, or is too large to read in one
+sitting. For a risky change, let another agent write the questions, if you can start one. Give it the task, the diff, the repository at
+the reviewed version, the rules above and the check below, not your reasoning. Ask for the decisions the diff makes that the task does
+not settle: the questions, and the ranked list of the decisions it left out, each with its place, its damage and the claims behind its
+rank, and for those that the check covers also what it searched and what it assumes. The author of a decision often does not see that
+it was one. After that, a different agent [checks the finished seed](#check-the-seed-with-another-agent).
 
 Before you give the human the questions, your own or another agent's, in the seed or in your report, check them and the lines they name
 against the code. Check every claim that something is lost, does not exist, is the only one, never happens, goes unnoticed, cannot be
-undone or can be repaired. Do the same for the three decisions ranked just below your questions, and for every decision that you ranked
-low because you believe that its damage is repaired, noticed or impossible. Note in the list what you searched and what you assume. In
-your report to the human, name each of these decisions that you left out because of an assumption. These are the checks:
+undone or can be repaired. Do the same for the three decisions ranked just below your questions, and for up to five lower ones that you
+ranked low because you believe that their damage is repaired, noticed, impossible or reaches nobody. Take those that would do the most
+damage if you are wrong. Note in the list what you searched and what you assume. Just before you start the review, after every check
+and correction, tell the human each decision that you left out because of an assumption, and how many you did not check. These are the
+checks:
 
 - List everything that the changed code writes, deletes or sends, such as files, tables, logs and calls to other systems. Search the
   rest of the code for what copies, detects or restores it. Look in each place for a case that proves the claim wrong. For a claim
@@ -296,3 +299,22 @@ hold interface changes alone.
   One range may intersect several declarations. Overlap only locates your claim. A different
   impact means exactly one assessment is breaking. A package diagnostic may have no location,
   and unchecked packages have no verdict. Explain caller context in the note.
+
+## Check the seed with another agent
+
+For a [risky change](#ask-about-your-decisions), let a fresh agent try to prove the finished seed wrong before you start the review,
+also when the seed has no questions. Use an agent that wrote no part of the seed and no question. If you cannot start one, tell the
+human that no other agent checked the seed.
+
+Give it the whole seed, any questions for your report, the left-out decisions whose claims you checked, the task, the diff and the
+repository at the reviewed version, not your reasoning. Ask it to check each statement of fact, also each count, each "only" and
+"nothing", and each result you say you got. It looks for a case that makes the statement false, and runs code only in a copy that
+cannot reach real data or systems. It returns each statement that is false, too broad or without support, with the code line or the
+output that shows it, and each statement that it could not check.
+
+- Check that evidence yourself, then correct, limit or remove the statement. Mark a statement that nobody could check as an assumption,
+  or remove it.
+- When a correction changes the damage, rank the decisions again and choose the questions again. Let the same agent, or another fresh
+  one, check each new or rewritten question once. Correct, limit or remove what it disproves, and then stop.
+- Validate the seed again when you changed it. Tell the human which statements you changed after the last check by another
+  agent.
