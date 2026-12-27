@@ -2096,11 +2096,17 @@ Accepted with contract revision 26 on 2026-12-26. An agent that settles somethin
 the human reads the code. The skill tells it to seed at most five such questions as comments that begin with "Question:". For a
 risky or large change another agent, which has not seen the author's reasoning, writes them.
 
+On 2026-12-27 the owner asked for the five to be those where a wrong choice does the most damage. This changes only the skill text,
+so the contract revision stays. Each question says whom a wrong choice affects, whether it can be undone and whether anyone would
+notice. One line can hold such a choice, for example a permanent delete. Additions that the task did not ask for seldom do such
+damage, so one of the five questions lists them and asks whether to keep them.
+
 A question left untouched is unanswered. The rule that a kept `agent` comment is accepted does not hold for it, because a human
 who overlooks a question has not agreed to anything.
 
 Rejected: **a question kind in the seed and the result.** Comments already carry a place, an author and an edit by the human. A new kind
-would change the seed, the draft, the result and the UI before anyone has used it.
+would change the seed, the draft, the result and the UI before anyone has used it. Rejected: **choosing the questions whose other
+answer would change the most code.** Large design choices then take the five places from short ones that do more damage.
 
 ## Q-77 — Diagrams as pictures
 
@@ -2120,3 +2126,19 @@ Rejected:
 - **Pictures by Sixel and the iTerm2 protocol.** They have no stored picture that a program can show a part of, so each step
   of scrolling would encode and send the pictures at the edges again. Sixel also cuts the height to a multiple of 6 pixels.
 - **Half blocks where a terminal has no picture protocol.** Labels would be unreadable at two pixels for each cell.
+
+## Q-78 — Generated files in a review step
+
+Requested by the repository owner on 2026-12-27. Only the skill text changes, so the contract revision stays. rvw recognises
+generated Go files alone (Q-24). The agent knows which other files a command made, so the skill tells it to put them in a step
+of their own after their input, to run the command in a copy and compare, and to give the command and the result in the note. A
+file that differs from the command's output stays out of that step. A comment repeats a mismatch or a command that could not run,
+because the terminal UI shows a note only on the step's own row.
+
+Snapshots and golden files stay with their tests. Regenerating them repeats a bug in the code, so a match proves nothing.
+
+Rejected:
+
+- **A field in the seed that marks a file as generated.** The mark would be the agent's claim, and a step's note already carries it.
+- **rvw running the command.** rvw would execute a program that the agent names, and could change the worktree.
+- **A step that wins over rvw's own group for generated Go files.** Q-61 rejects it.
