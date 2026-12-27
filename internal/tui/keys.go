@@ -134,7 +134,7 @@ const (
 	hasPackageGraph // rvw has derived it
 	hasNames        // whose definitions the window can show
 	hasOtherPlaces  // of the shown name
-	hasChangedPlace // which the diff can show
+	hasPlaceInDiff
 )
 
 type binding struct {
@@ -191,7 +191,7 @@ const (
 	modeFilter
 	modeSearch
 	modeSymbols
-	modeDefinitions
+	modeNamesOnLine
 	modeCode
 	modeMoved
 	modeChanges // the list of interface changes
@@ -301,14 +301,14 @@ var (
 			{name: keyTab, help: "lines before, after the change", hint: "before, after", bindings: []binding{{keyTab, actOtherSide}}},
 			scope, closeKey, quitAlso,
 		}, moving),
-		modeDefinitions: join([]entry{
+		modeNamesOnLine: join([]entry{
 			{name: keyEnter, help: "show the definition", hint: "show", needs: hasNames, bindings: []binding{{keyEnter, actOpenName}}},
 			{name: keysUpDown, help: helpMove, hint: helpMove, needs: hasNames, bindings: choosing.bindings}, closeKey, quitAlso,
 		}, moving),
 		modeCode: join([]entry{
 			{name: keyTab, help: "definition, implementations", hint: "definition, implementations", bindings: []binding{{keyTab, actOtherPlaces}}},
 			{name: "n p", help: "next, previous place", hint: "place", needs: hasOtherPlaces, bindings: []binding{{"n", actNextPlace}, {"p", actPreviousPlace}}},
-			{name: keyEnter, help: "open a changed file in the diff", hint: "open in diff", needs: hasChangedPlace, bindings: []binding{{keyEnter, actOpenPlace}}},
+			{name: keyEnter, help: "open a changed file in the diff", hint: "open in diff", needs: hasPlaceInDiff, bindings: []binding{{keyEnter, actOpenPlace}}},
 			closeKey, diffSideways, quitAlso,
 		}, moving),
 		modeMoved: join([]entry{closeKey, choosing, quitAlso}, moving),
@@ -456,7 +456,7 @@ func (m mode) alone() bool {
 	switch m {
 	case modeEditor, modeQuitQuestion, modeDropQuestion, modeDeleteQuestion, modeKeysWindow, modeChooser,
 		modeFinishSummary, modeDeleteAllQuestion, modeDiscardQuestion, modeNotDelivered, modeLastWords, modeFiles, modeNeighbours,
-		modeFilter, modeSearch, modeSymbols, modeDefinitions, modeCode, modeMoved:
+		modeFilter, modeSearch, modeSymbols, modeNamesOnLine, modeCode, modeMoved:
 		return true
 	case modeList, modeListGroup, modeDiff, modeOldSide, modeNewSide, modeCard, modeOldCard, modeSelecting, modeFinishComments, modeFinishButtons,
 		modeNode, modeNodeWithoutFiles, modeDrawing, modePackage, modePackageWithoutFiles, modePackageDrawing, modeEarlier, modeOldEarlier, modeGap, modeOldGap, modeChanges, modeDetails:
@@ -561,7 +561,7 @@ func sections(shown mode, has content) []section {
 	}
 	add("Search", modeSearch)
 	add("Changed symbols", modeSymbols)
-	add("Definitions", modeDefinitions, modeCode)
+	add("Definitions", modeNamesOnLine, modeCode)
 	add("Finish", modeFinishSummary, modeFinishComments, modeFinishButtons)
 	out = append(out, section{"Questions", []entry{{name: "y", help: "yes"}, {name: "n esc", help: "no"}}})
 	add("Running reviews", modeChooser)

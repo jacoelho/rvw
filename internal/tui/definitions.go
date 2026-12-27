@@ -78,7 +78,7 @@ func (m *root) openDefinitions() tea.Cmd {
 		m.flash = "Show all changes with a first: this old line is from the version you viewed before."
 		return nil
 	}
-	m.dialog, m.definitions = dialogDefinitions, definitionsAt{side: at.Side}
+	m.dialog, m.definitions = dialogNamesOnLine, definitionsAt{side: at.Side}
 	ctx, request := m.definitionsRead.begin(m.reads)
 	g, file := m.generation, m.shown
 	return func() tea.Msg {
@@ -192,7 +192,7 @@ func (m *root) centre() {
 // everything, for the window that lists the keys.
 func (m *root) hasInDefinitions() content {
 	switch m.dialog {
-	case dialogDefinitions:
+	case dialogNamesOnLine:
 		if len(m.definitions.found.Names) == 0 {
 			return 0
 		}
@@ -203,11 +203,11 @@ func (m *root) hasInDefinitions() content {
 			has |= hasOtherPlaces
 		}
 		if place, ok := m.placeShown(); ok && m.changedAt(place.Path) != none {
-			has |= hasChangedPlace
+			has |= hasPlaceInDiff
 		}
 		return has
 	default:
-		return hasNames | hasOtherPlaces | hasChangedPlace
+		return hasNames | hasOtherPlaces | hasPlaceInDiff
 	}
 }
 
@@ -310,7 +310,7 @@ func (m *root) codeBox(screen string) string {
 	return m.box(screen, m.codeTitle(), lines, width)
 }
 
-func (m *root) definitionsBox(screen string) string {
+func (m *root) namesOnLineBox(screen string) string {
 	d, width := &m.definitions, min(searchWidth, m.width-4)
 	switch {
 	case m.definitionsRead.waiting:

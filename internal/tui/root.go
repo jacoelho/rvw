@@ -41,8 +41,8 @@ const (
 	dialogNeighbours
 	dialogSearch
 	dialogSymbols
-	dialogDefinitions // the names on a line
-	dialogCode        // where one of them is defined or implemented
+	dialogNamesOnLine
+	dialogCode // where a name is defined or implemented
 	dialogMoved
 	dialogEnded // the review is over, and the human has yet to read how
 )
@@ -396,7 +396,7 @@ func (m *root) follow() tea.Cmd {
 // showNoFile puts a text where the file was, and closes the window about the file.
 func (m *root) showNoFile(text string) {
 	m.shown, m.placeholder = none, text
-	if m.dialog == dialogSymbols || m.dialog == dialogDefinitions || m.dialog == dialogCode {
+	if m.dialog == dialogSymbols || m.dialog == dialogNamesOnLine || m.dialog == dialogCode {
 		m.closeDialog()
 	}
 }
@@ -417,7 +417,7 @@ func (m *root) showFile(msg fileLoaded) tea.Cmd {
 	switch m.dialog {
 	case dialogSymbols:
 		return tea.Batch(arrived, m.loadSymbols())
-	case dialogDefinitions, dialogCode:
+	case dialogNamesOnLine, dialogCode:
 		m.closeDialog()
 	default:
 	}
@@ -520,8 +520,8 @@ func (m *root) mode() mode {
 		return modeSearch
 	case dialogSymbols:
 		return modeSymbols
-	case dialogDefinitions:
-		return modeDefinitions
+	case dialogNamesOnLine:
+		return modeNamesOnLine
 	case dialogCode:
 		return modeCode
 	case dialogMoved:
@@ -794,7 +794,7 @@ func (m *root) move(n int) tea.Cmd {
 		m.search.Move(n)
 	case dialogSymbols:
 		m.symbols.row = rows.Clamp(m.symbols.row+n, len(m.symbols.list.Entries))
-	case dialogDefinitions:
+	case dialogNamesOnLine:
 		m.definitions.name = rows.Clamp(m.definitions.name+n, len(m.definitions.found.Names))
 	case dialogCode:
 		m.scrollCode(n)
