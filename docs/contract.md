@@ -1710,7 +1710,7 @@ Verification: Tests of the terminal UI in `internal/tui`.
 
 Covers: REQ-NAV-023, INV-PLAT-004, INV-PLAT-006
 Expected: After the reviewed change, the worktree moves a declaration to another line and gains an untracked file. A line that uses the declaration gives its place in the reviewed version, and the same line on the old side gives its place in the old version. The implementations of a Go interface, a Rust trait and a TypeScript interface are found. A definition in the standard library or in a file that Git ignores gives the server's text and no place, and a declaration that only the untracked file has is not found. A name that the server gives no implementations for gives the reason. With `--no-lsp`, with no server on `PATH` and in a Python file, the window gives the reason and no server runs. Closing the window returns to the same line. The worktree's files are the same afterwards.
-Verification: Go tests against the real servers where they are installed (`internal/lsp`), HTTP tests with a stand-in server (`internal/server`), and tests of the terminal UI in `internal/tui`.
+Verification: Go tests against the real servers where they are installed (`internal/lsp`, `internal/symbols`), Go tests with a stand-in server (`internal/lsp`, `internal/symbols`), HTTP tests with a stand-in server (`internal/server`), and tests of the terminal UI in `internal/tui`.
 
 ### AC-API-001 — Derived Go interface changes
 
