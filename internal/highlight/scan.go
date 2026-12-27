@@ -146,6 +146,27 @@ func quoteEnd(s string, i int, q byte, breaks lineBreak) int {
 	return len(s)
 }
 
+// doubledQuoteEnd returns the index after the quote that closes the one at i, where a doubled quote
+// is part of the text. A string may span lines; left open, it ends at the end of s.
+func doubledQuoteEnd(s string, i int, bs backslash) int {
+	q := s[i]
+	for j := i + 1; j < len(s); j++ {
+		switch s[j] {
+		case '\\':
+			if bs == backslashEscapes {
+				j++
+			}
+		case q:
+			if j+1 < len(s) && s[j+1] == q {
+				j++
+				continue
+			}
+			return j + 1
+		}
+	}
+	return len(s)
+}
+
 // tripleQuoteEnd returns the index after the closing triple quote of the string whose opening
 // triple quote is at i, or len(s).
 func tripleQuoteEnd(s string, i int, bs backslash) int {

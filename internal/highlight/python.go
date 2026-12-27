@@ -35,29 +35,21 @@ func scanPython(o *out, s string, i int) {
 		prev = ""
 		switch {
 		case c == '#':
-			e := lineEnd(s, i)
-			o.tok(i, e, ClassComment)
-			i = e
+			i = o.tok(i, lineEnd(s, i), ClassComment)
 		case c == '"' || c == '\'':
-			e := pyStringEnd(s, i)
-			o.tok(i, e, ClassString)
-			i = e
+			i = o.tok(i, pyStringEnd(s, i), ClassString)
 		case isDigit(c) || c == '.' && i+1 < len(s) && isDigit(s[i+1]):
-			e := numberEnd(s, i)
-			o.tok(i, e, ClassNumber)
-			i = e
+			i = o.tok(i, numberEnd(s, i), ClassNumber)
 		case c == '@' && start:
 			e := i + 1
 			for e < len(s) && (isIdentByte(s[e]) || s[e] == '.') {
 				e++
 			}
-			o.tok(i, e, ClassFunction)
-			i = e
+			i = o.tok(i, e, ClassFunction)
 		case isIdentStart(c):
 			i, prev = pyWord(o, s, i, p, start)
 		case cOperators[c]:
-			o.tok(i, i+1, ClassOperator)
-			i++
+			i = o.tok(i, i+1, ClassOperator)
 		default:
 			i++
 		}
@@ -70,18 +62,14 @@ func pyWord(o *out, s string, i int, prev string, start bool) (int, string) {
 	e := identEnd(s, i)
 	w := s[i:e]
 	if e < len(s) && (s[e] == '"' || s[e] == '\'') && isStringPrefix(w) {
-		end := pyStringEnd(s, e)
-		o.tok(i, end, ClassString)
-		return end, ""
+		return o.tok(i, pyStringEnd(s, e), ClassString), ""
 	}
 	class := ClassPlain
 	switch {
 	case pyKeywords[w]:
-		o.tok(i, e, ClassKeyword)
-		return e, w
+		return o.tok(i, e, ClassKeyword), w
 	case start && pySoftKeywords[w] && softKeywordUse(s, e):
-		o.tok(i, e, ClassKeyword)
-		return e, w
+		return o.tok(i, e, ClassKeyword), w
 	case prev == "def":
 		class = ClassFunction
 	case prev == "class" || prev == "type":
@@ -91,8 +79,7 @@ func pyWord(o *out, s string, i int, prev string, start bool) (int, string) {
 	case pyTypes[w]:
 		class = ClassType
 	}
-	o.tok(i, e, class)
-	return e, ""
+	return o.tok(i, e, class), ""
 }
 
 // isStringPrefix reports whether w is a string prefix such as r, rb or f, in any case.

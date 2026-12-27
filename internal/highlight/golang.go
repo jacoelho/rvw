@@ -12,24 +12,17 @@ func scanGo(o *out, s string, i int) {
 	prev := "" // the keyword before the current word, for declared names
 	for i < len(s) && !o.stopped() {
 		if e, ok := commentEnd(s, i); ok {
-			o.tok(i, e, ClassComment)
-			i = e
+			i = o.tok(i, e, ClassComment)
 			continue
 		}
 		c := s[i]
 		switch {
 		case c == '"' || c == '\'':
-			e := quoteEnd(s, i, c, endsAtLineBreak)
-			o.tok(i, e, ClassString)
-			i = e
+			i = o.tok(i, quoteEnd(s, i, c, endsAtLineBreak), ClassString)
 		case c == '`':
-			e := closeEnd(s, i+1, "`")
-			o.tok(i, e, ClassString)
-			i = e
+			i = o.tok(i, closeEnd(s, i+1, "`"), ClassString)
 		case isDigit(c):
-			e := numberEnd(s, i)
-			o.tok(i, e, ClassNumber)
-			i = e
+			i = o.tok(i, numberEnd(s, i), ClassNumber)
 		case isIdentStart(c):
 			e := identEnd(s, i)
 			w := s[i:e]
@@ -42,11 +35,9 @@ func scanGo(o *out, s string, i int) {
 			i = e
 			continue
 		case c == ':' && i+1 < len(s) && s[i+1] == '=':
-			o.tok(i, i+2, ClassOperator)
-			i += 2
+			i = o.tok(i, i+2, ClassOperator)
 		case cOperators[c]:
-			o.tok(i, i+1, ClassOperator)
-			i++
+			i = o.tok(i, i+1, ClassOperator)
 		default:
 			i++
 			if !isBlank(c) {

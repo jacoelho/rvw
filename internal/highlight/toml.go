@@ -48,9 +48,7 @@ func (x *tomlScanner) next(i int) int {
 	x.lineStart = false
 	switch {
 	case c == '#':
-		e := lineEnd(s, i)
-		o.tok(i, e, ClassComment)
-		return e
+		return o.tok(i, lineEnd(s, i), ClassComment)
 	case c == '[' && start && len(x.stack) == 0:
 		return x.header(i)
 	case c == '"' || c == '\'':
@@ -59,8 +57,7 @@ func (x *tomlScanner) next(i int) int {
 		if x.key {
 			class = ClassType
 		}
-		o.tok(i, e, class)
-		return e
+		return o.tok(i, e, class)
 	case c == '=':
 		o.tok(i, i+1, ClassOperator)
 		x.key = false
@@ -80,8 +77,7 @@ func (x *tomlScanner) next(i int) int {
 		for e < len(s) && (isASCIIIdentByte(s[e]) || s[e] == '-') {
 			e++
 		}
-		o.tok(i, e, ClassType)
-		return e
+		return o.tok(i, e, ClassType)
 	case isDigit(c) || c == '+' || c == '-' || isIdentStart(c):
 		return x.value(i)
 	}
@@ -114,8 +110,7 @@ func (x *tomlScanner) value(i int) int {
 		for e < len(s) && (isASCIIIdentByte(s[e]) || strings.IndexByte(".:+-", s[e]) >= 0) {
 			e++
 		}
-		o.tok(i, e, ClassNumber)
-		return e
+		return o.tok(i, e, ClassNumber)
 	}
 	if !isIdentStart(c) {
 		return i + 1

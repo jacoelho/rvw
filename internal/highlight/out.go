@@ -59,18 +59,19 @@ func newOut(ctx context.Context, text string, keep func(line int) bool) *out {
 // stopped reports whether ctx has ended, so the scanner should return.
 func (o *out) stopped() bool { return o.err != nil }
 
-// tok classes text[a:e]. The part of it before the emitted end is ignored, so a scanner never
-// emits a byte twice.
-func (o *out) tok(a, e int, class Class) {
+// tok classes text[a:e] and returns e, where the scanner reads on. The part of the range before
+// the emitted end is ignored, so a scanner never emits a byte twice.
+func (o *out) tok(a, e int, class Class) int {
 	a = max(a, o.cur)
 	if e <= a {
-		return
+		return e
 	}
 	if a > o.cur {
 		o.emit(o.cur, a, ClassPlain)
 	}
 	o.emit(a, e, class)
 	o.cur = e
+	return e
 }
 
 func (o *out) emit(a, e int, class Class) {

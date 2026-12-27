@@ -100,9 +100,7 @@ func dockerArgs(o *out, s string, i int, keyed, from bool) {
 		case c == '\\':
 			i = escapeEnd(s, i)
 		case c == '"' || c == '\'':
-			e := quoteEnd(s, i, c, spansLines)
-			o.tok(i, e, ClassString)
-			i = e
+			i = o.tok(i, quoteEnd(s, i, c, spansLines), ClassString)
 		case c == '$':
 			i = dockerVar(o, s, i)
 		default:
@@ -143,6 +141,5 @@ func dockerVar(o *out, s string, i int) int {
 	default:
 		return e
 	}
-	o.tok(i, e, ClassType)
-	return e
+	return o.tok(i, e, ClassType)
 }

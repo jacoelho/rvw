@@ -93,8 +93,7 @@ func (x *hclScanner) code(i int) int {
 	}
 	if comment {
 		// A comment leaves lineStart as it is: the line's next word may still be a name.
-		o.tok(i, e, ClassComment)
-		return e
+		return o.tok(i, e, ClassComment)
 	}
 	start := x.lineStart
 	x.lineStart = false
@@ -106,9 +105,7 @@ func (x *hclScanner) code(i int) int {
 	case c == '<' && !x.inDoc && strings.HasPrefix(s[i:], "<<"):
 		return x.heredocStart(i)
 	case isDigit(c):
-		e := numberEnd(s, i)
-		o.tok(i, e, ClassNumber)
-		return e
+		return o.tok(i, numberEnd(s, i), ClassNumber)
 	case isIdentStart(c):
 		e := hclIdentEnd(s, i)
 		w := s[i:e]
@@ -126,8 +123,7 @@ func (x *hclScanner) code(i int) int {
 				class = ClassKeyword
 			}
 		}
-		o.tok(i, e, class)
-		return e
+		return o.tok(i, e, class)
 	case c == '{':
 		x.push(hclBrace)
 	case c == '}':

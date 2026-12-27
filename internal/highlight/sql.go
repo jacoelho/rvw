@@ -29,39 +29,27 @@ func scanSQL(o *out, s string, i int) {
 		c := s[i]
 		switch {
 		case c == '-' && nextByte(s, i) == '-':
-			e := lineEnd(s, i)
-			o.tok(i, e, ClassComment)
-			i = e
+			i = o.tok(i, lineEnd(s, i), ClassComment)
 		case c == '/' && nextByte(s, i) == '*':
-			e := closeEnd(s, i+2, "*/")
-			o.tok(i, e, ClassComment)
-			i = e
+			i = o.tok(i, closeEnd(s, i+2, "*/"), ClassComment)
 		case c == '\'':
-			e := sqlQuoteEnd(s, i, backslashLiteral)
-			o.tok(i, e, ClassString)
-			i = e
+			i = o.tok(i, doubledQuoteEnd(s, i, backslashLiteral), ClassString)
 		case c == '"' || c == '`':
-			i = sqlQuoteEnd(s, i, backslashLiteral) // a quoted name
+			i = doubledQuoteEnd(s, i, backslashLiteral) // a quoted name
 		case c == '$':
 			i = sqlDollar(o, s, i)
 		case (c == ':' || c == '@') && i+1 < len(s) && (isIdentStart(s[i+1]) || s[i+1] == '@'):
 			if c == ':' && i > 0 && s[i-1] == ':' { // the second colon of a :: cast
-				o.tok(i, i+1, ClassOperator)
-				i++
+				i = o.tok(i, i+1, ClassOperator)
 				continue
 			}
-			e := identEnd(s, i+2)
-			o.tok(i, e, ClassType)
-			i = e
+			i = o.tok(i, identEnd(s, i+2), ClassType)
 		case isDigit(c) || c == '.' && isDigit(nextByte(s, i)):
-			e := numberEnd(s, i)
-			o.tok(i, e, ClassNumber)
-			i = e
+			i = o.tok(i, numberEnd(s, i), ClassNumber)
 		case isIdentStart(c):
 			i = sqlWord(o, s, i)
 		case cOperators[c] || c == ':':
-			o.tok(i, i+1, ClassOperator)
-			i++
+			i = o.tok(i, i+1, ClassOperator)
 		default:
 			i++
 		}
@@ -78,9 +66,7 @@ func sqlWord(o *out, s string, i int) int {
 		if w[0]|0x20 == 'e' {
 			bs = backslashEscapes
 		}
-		end := sqlQuoteEnd(s, e, bs)
-		o.tok(i, end, ClassString)
-		return end
+		return o.tok(i, doubledQuoteEnd(s, e, bs), ClassString)
 	}
 	qualified := i > 0 && s[i-1] == '.'
 	class := ClassPlain
@@ -92,38 +78,14 @@ func sqlWord(o *out, s string, i int) int {
 	case nextIs(s, e, '('):
 		class = ClassFunction
 	}
-	o.tok(i, e, class)
-	return e
-}
-
-// sqlQuoteEnd returns the index after the quote that closes the one at i, where a doubled quote
-// is part of the text. A string may span lines; left open, it ends at the end of s.
-func sqlQuoteEnd(s string, i int, bs backslash) int {
-	q := s[i]
-	for j := i + 1; j < len(s); j++ {
-		switch s[j] {
-		case '\\':
-			if bs == backslashEscapes {
-				j++
-			}
-		case q:
-			if j+1 < len(s) && s[j+1] == q {
-				j++
-				continue
-			}
-			return j + 1
-		}
-	}
-	return len(s)
+	return o.tok(i, e, class)
 }
 
 // sqlDollar classes the $1 parameter or $tag$ string at i and returns its end.
 func sqlDollar(o *out, s string, i int) int {
 	e := i + 1
 	if e < len(s) && isDigit(s[e]) {
-		e = digitsEnd(s, e)
-		o.tok(i, e, ClassType)
-		return e
+		return o.tok(i, digitsEnd(s, e), ClassType)
 	}
 	for e < len(s) && isASCIIIdentByte(s[e]) {
 		e++
@@ -132,7 +94,5 @@ func sqlDollar(o *out, s string, i int) int {
 		return e
 	}
 	tag := s[i : e+1]
-	end := closeEnd(s, e+1, tag)
-	o.tok(i, end, ClassString)
-	return end
+	return o.tok(i, closeEnd(s, e+1, tag), ClassString)
 }

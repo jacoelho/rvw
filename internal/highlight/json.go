@@ -7,8 +7,7 @@ var jsonValues = words(`true false null`)
 func scanJSON(o *out, s string, i int) {
 	for i < len(s) && !o.stopped() {
 		if e, ok := commentEnd(s, i); ok {
-			o.tok(i, e, ClassComment)
-			i = e
+			i = o.tok(i, e, ClassComment)
 			continue
 		}
 		c := s[i]
@@ -19,16 +18,13 @@ func scanJSON(o *out, s string, i int) {
 			if nextIs(s, e, ':') {
 				class = ClassType
 			}
-			o.tok(i, e, class)
-			i = e
+			i = o.tok(i, e, class)
 		case isDigit(c) || c == '-' && i+1 < len(s) && isDigit(s[i+1]):
 			d := i
 			if c == '-' {
 				d++
 			}
-			e := numberEnd(s, d)
-			o.tok(i, e, ClassNumber)
-			i = e
+			i = o.tok(i, numberEnd(s, d), ClassNumber)
 		case isIdentStart(c):
 			e := identEnd(s, i)
 			if jsonValues[s[i:e]] {

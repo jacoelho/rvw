@@ -229,8 +229,7 @@ func makeRef(o *out, s string, i, nesting int) int {
 			}
 			depth--
 		case '\n':
-			o.tok(i, k, ClassType)
-			return k
+			return o.tok(i, k, ClassType)
 		}
 	}
 	o.tok(i, len(s), ClassType)
