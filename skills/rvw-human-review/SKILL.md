@@ -154,18 +154,15 @@ a `line` or `range` comment:
 
 ```json
 {"target": "line", "path": "internal/retry/retry.go", "side": "new", "line": 18,
- "body": "Question: should a failed payment be retried? I retry it up to 3 times. The alternative is to fail at once and let the caller decide. If the provider took the payment but its reply was lost, the customer pays twice. internal/refund can return the money. I searched internal/retry and internal/client and found no check for duplicates, so I assume nobody notices until the customer complains."}
+ "body": "Question: should a failed payment be retried? I retry it up to 3 times. The alternative is to fail at once and let the caller decide. If the provider took the payment but its reply was lost, the customer pays twice. I traced internal/refund: it can return the second payment, but only after somebody notices the duplicate. I searched the repository and found no check for duplicates, so I assume nobody notices until the customer complains."}
 ```
 
 - Begin the body with `Question:`. State the choice you made and the alternative you did not take. Then say what follows if the
   choice is wrong: who it affects, whether it can be undone, and whether anyone would notice. State as fact only what you
   checked, and mark the rest as an assumption.
-- Before you write that something does not exist, never happens, goes unnoticed or cannot be undone, or that a repair works, search the
-  code for a case that proves you wrong. If you find one, correct the claim. If you find none, say what you searched, and mark what
-  the search cannot show as an assumption.
-- Ask at most five: those where a wrong choice does the most damage, even when one line holds the choice. Damage is greater
-  when it reaches users or their data, cannot be undone, or stays unnoticed. Do not ask what the task, the code or a test
-  already answers. With no open decision, ask nothing.
+- Keep a list of all open decisions, ranked by the damage of a wrong choice, even when one line holds the choice. Damage is greater
+  when it reaches users or their data, cannot be undone, or stays unnoticed. Ask about the worst, at most five. Do not ask what the
+  task, the code or a test already answers. With no open decision, ask nothing.
 - When you added something the task did not ask for, such as a feature, a setting or a dependency, rank it with your other choices. An
   addition that can do serious damage and ranks among the first four gets its own question at its code. Use one of the five for all
   other additions: a `review` comment that lists them, the most harmful first, gives the place of each and the harm it can do, and asks
@@ -177,9 +174,25 @@ a `line` or `range` comment:
 - A restored draft ignores the seed's comments, so new questions and findings do not show there. Give those in your report.
 
 When the change touches a public contract, persisted data, security or concurrency, or is too large to read in one sitting, let another
-agent write the questions, if you can start one. Give it the task, the diff, the repository at the reviewed version and the rules above, not your reasoning, and ask for
-the decisions the diff makes that the task does not settle. The author of a decision often does not see that it was one. Check
-each question against the code before you seed it.
+agent write the questions, if you can start one. Give it the task, the diff, the repository at the reviewed version and the rules
+above, not your reasoning. Ask for the decisions the diff makes that the task does not settle: the questions, and the ranked list of
+the decisions it left out, each with its place, its damage and the claims behind its rank. The author of a decision often does not
+see that it was one.
+
+Before you seed the questions, your own or another agent's, check them and the lines they name against the code. Check every claim
+that something is lost, does not exist, is the only one, never happens, goes unnoticed, cannot be undone or can be repaired. Check
+such a claim also when it is your reason to leave a decision out:
+
+- List everything that the changed code writes, deletes or sends, such as files, tables, logs and calls to other systems. Search the
+  rest of the code for what copies, detects or restores it. Look in each place for a case that proves the claim wrong. For a claim
+  about callers, inputs or states, search for one that proves it wrong.
+- When you find a case, correct the claim, or limit it to the case and the time for which it holds. When you find none, say what you
+  searched, and mark what you could not check as an assumption.
+- When two of your comments disagree, check both against the code and correct the wrong one.
+- Say that a retry, a later run or a restore repairs the damage only after you followed it from the state that the failure leaves:
+  run it in a copy that cannot reach real data or systems, or trace it in the code.
+- When a correction changes the damage, rank the decisions again and choose the questions by the rules above. Check each new or
+  rewritten question in the same way.
 
 ## Order the review in steps
 

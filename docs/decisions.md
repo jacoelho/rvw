@@ -2102,9 +2102,13 @@ notice. One line can hold such a choice, for example a permanent delete. Additio
 the other choices. One that can do serious damage and ranks among the first four gets its own question. One combined question, which
 counts towards the five, lists the others with their place and the harm each can do.
 
-The agent searches the code for a counterexample before it claims that something does not exist, never happens, goes unnoticed or
-cannot be undone, or that a repair works. The rule to state as fact only what was checked was not enough: in trials, questions still
-said that a record was lost while another file held it, and the human judges the damage from such claims.
+After the questions are written, the agent checks each claim that something is lost, does not exist, is the only one, never happens,
+goes unnoticed, cannot be undone or can be repaired. It looks at everything that the changed code writes, deletes or sends, at the rest
+of the code and at its other comments. It calls something a repair only after it ran or traced the repair from the state that the
+failure leaves. The human judges the damage from such claims, and the agent ranks its decisions by them. It therefore keeps the ranked
+list of decisions it left out, also when another agent wrote the questions, checks the claims behind their rank, and ranks them again
+when a correction changes the damage. Rules that applied while the agent wrote were not enough: in trials, questions still said that a
+record was lost while another file held it, or that a later run repairs a deletion that no later run finds.
 
 A question left untouched is unanswered. The rule that a kept `agent` comment is accepted does not hold for it, because a human
 who overlooks a question has not agreed to anything.
