@@ -154,19 +154,22 @@ a `line` or `range` comment:
 
 ```json
 {"target": "line", "path": "internal/retry/retry.go", "side": "new", "line": 18,
- "body": "Question: should a failed payment be retried? I retry it up to 3 times. The alternative is to fail at once and let the caller decide. If the provider took the payment but its reply was lost, the customer pays twice. A refund repairs it. I found no check for duplicates, so I assume nobody notices until the customer complains."}
+ "body": "Question: should a failed payment be retried? I retry it up to 3 times. The alternative is to fail at once and let the caller decide. If the provider took the payment but its reply was lost, the customer pays twice. internal/refund can return the money. I searched internal/retry and internal/client and found no check for duplicates, so I assume nobody notices until the customer complains."}
 ```
 
 - Begin the body with `Question:`. State the choice you made and the alternative you did not take. Then say what follows if the
   choice is wrong: who it affects, whether it can be undone, and whether anyone would notice. State as fact only what you
   checked, and mark the rest as an assumption.
+- Before you write that something does not exist, never happens, goes unnoticed or cannot be undone, or that a repair works, search the
+  code for a case that proves you wrong. If you find one, correct the claim. If you find none, say what you searched, and mark what
+  the search cannot show as an assumption.
 - Ask at most five: those where a wrong choice does the most damage, even when one line holds the choice. Damage is greater
   when it reaches users or their data, cannot be undone, or stays unnoticed. Do not ask what the task, the code or a test
   already answers. With no open decision, ask nothing.
 - When you added something the task did not ask for, such as a feature, a setting or a dependency, rank it with your other choices. An
   addition that can do serious damage and ranks among the first four gets its own question at its code. Use one of the five for all
   other additions: a `review` comment that lists them, the most harmful first, gives the place of each and the harm it can do, and asks
-  for each one whether to keep it.
+  for each one whether to keep it. When only one is left, ask about it at its code instead.
 - Tell the human that they answer by editing the comment, which makes them its author. The edited text may still hold your
   question; act on the answer in it.
 - A question that is still an `agent` comment, or is missing from the result, is **unanswered**. Keep the choice you stated,
@@ -174,7 +177,7 @@ a `line` or `range` comment:
 - A restored draft ignores the seed's comments, so new questions and findings do not show there. Give those in your report.
 
 When the change touches a public contract, persisted data, security or concurrency, or is too large to read in one sitting, let another
-agent write the questions, if you can start one. Give it the task, the diff and the rules above, not your reasoning, and ask for
+agent write the questions, if you can start one. Give it the task, the diff, the repository at the reviewed version and the rules above, not your reasoning, and ask for
 the decisions the diff makes that the task does not settle. The author of a decision often does not see that it was one. Check
 each question against the code before you seed it.
 
