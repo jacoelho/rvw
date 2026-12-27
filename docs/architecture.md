@@ -19,7 +19,7 @@ agent ──runs──▶ cmd/rvw ─── lifecycle, signals, stdout
                   └─ internal/server    loopback HTTP: auth, translation, bounded file work, derivation
                         ├─ internal/language   a path's language
                         ├─ internal/outline    pairs and compares the declarations of two file versions
-                        ├─ internal/lsp  a file's declarations, from the user's language server
+                        ├─ internal/lsp  declarations and the meaning of names, from the user's language server
                         ├─ internal/language/go/packages  which package imports which, with the change marked
                         ├─ internal/highlight  syntax spans: one linear scanner per language
                         ├─ internal/arrangement  where the file list shows each file, the order, and the file search
@@ -40,7 +40,7 @@ The terminal UI reaches a review only through `reviewclient`: it imports neither
 
 The composition root supplies the Go extractor to the server. The extractor depends on
 `iface` and `source`. Only `source` runs Git. Both `review` and `server` consume `iface`.
-The server calls `lsp` with file bytes. It returns `outline` symbols, and only `outline` pairs and compares them. See the production import allowlists in `.golangci.yml`.
+The server calls `lsp` with file bytes. It returns `outline` symbols, and only `outline` pairs and compares them. For definitions, `source` lists the files where the worktree differs from the reviewed tree, `lsp` asks the server about the names, and the server keeps only places in that tree. See the production import allowlists in `.golangci.yml`.
 
 ## Ownership
 
@@ -55,7 +55,7 @@ Each fact has one owner. Other modules ask the owner; none recomputes its rules.
 | `internal/highlight` | Which languages have a scanner (`Supports`, REQ-HL-001), the scanners and their bounds | A path's language |
 | `internal/language/go/interfaces` | Candidates, side outcomes, module trees, offline worker and toolchain, package identity, typed facts and attribution | Seed placement and UI |
 | `internal/outline` | Pairing and comparing the declarations of one Git file pair, the entry limit | Any language's syntax, Git |
-| `internal/lsp` | Which server a language uses, its process and time limit, the protocol, and the declarations its reply means (Q-79) | Pairing, installing or confining a server, Git |
+| `internal/lsp` | Which server a language uses, its process and time limit, the protocol, the project directory it is given, and what its replies mean: declarations (Q-79), and the definitions and implementations of names (Q-80) | Pairing, installing or confining a server, Git |
 | `internal/language/go/packages` | The package graph (REQ-PKG-001): which directories are packages, their import paths, the imports between them, what the change did to each, which packages a client shows first, the limits of one derivation | Drawing, type analysis, the Go toolchain |
 | `internal/server` | Loopback authentication, HTTP translation and validation, file slots, generation replacement, which files had a comment when a generation was made, the arrangement's version counter, background reads and analysis worker lifetime, session shutdown | Domain rules |
 | `internal/arrangement` | Where the file list shows each file and the shown order (review steps, the tree, rvw's groups) as pure functions of the files' facts, the steps and the filter; how well a file's paths match a search | How a fact is found, HTTP, what a client has collapsed |
@@ -117,7 +117,9 @@ Inside a boundary, values are trusted; there is no re-validation.
   round facts, content facts, the moved list, the sticky changed flag), replaced whole through an atomic pointer.
   - Requests: every handler that reads or changes the review is `bound`: it holds `refreshMu` shared and checks the
     `Rvw-Generation` header (400 when missing, 409 with the current id when another). The session document is served
-    for whichever generation is current and names it. Cancel, status and presence are not gated.
+    for whichever generation is current and names it. Cancel, status and presence are not gated. Changed symbols and
+    definitions check the header but do not hold `refreshMu` (`asking`), because a language server can take 2 minutes;
+    their snapshot still reads after a refresh replaced it.
   - Refresh: `POST /api/refresh` holds `refreshMu` exclusively, so it waits for bound requests in flight and holds new
     ones until the next generation is stored. It calls `Config.Refresh`, which `cmd/rvw`'s `drafts` owns: resolve the
     source again, `review.Session.Refresh` with an opener that opens and locks a store for a key, then close the
@@ -251,7 +253,7 @@ Designed for at least 1,000 changed files of 10,000 lines each and up to 4,096 c
   server memory to two files. A request still waiting for a slot when the session ends replies 503. Two paths take no
   slot: Finish, which the session phase serializes and which must not wait behind UI reads, and the change check,
   which runs one at a time and at most once per 10 s. A refresh takes no slot: it holds `refreshMu` exclusively, so no
-  slot holder runs beside it. Quoting streams lines, so the quote limits bound its memory.
+  slot holder runs beside it. Questions to a language server take one of two slots of their own, because they can last minutes. Quoting streams lines, so the quote limits bound its memory.
 - Every one-shot `git` command runs through the runner's `stream`, which owns the stdout and stderr caps, stopping and
   reaping a process whose reader gave up, cancellation and the mapping of exit statuses to errors; every read of its
   output is therefore capped. The one exception is the long-lived `git cat-file --batch-command` (`objects.go`), which
@@ -434,6 +436,7 @@ See [the candidate amendments](contract.md#req-api-001--packages-eligible-for-de
 | Which libraries could be compared? | `interfaces.Candidates` → `server.factRuns` → `iface.Derive` → `interfaces.Extract` | `interfaces_test.go`, `server/derive_test.go` |
 | What changed and where? | `declarations.go`, `methods.go` and `findings.go` in the extractor → `review.Placer` → `iface.Report` → `server/derive.go` → `tui/ifaceview` | `methods_test.go`, `server/derive_test.go` |
 | Which implementation changed? | `getSymbols` in `server/symbols.go` → `lsp` → `outline.Compare` → `tui/finding.go` | `lsp` and `outline` tests, `symbols_test.go` |
+| Where is this name defined or implemented? | `getDefinitions` and `getCode` in `server/definitions.go` → `source.WorktreeDiffers` → `lsp.Names` → `tui/definitions.go` | `lsp/names_test.go`, `source/worktree_test.go`, `server/definitions_test.go`, `tui/definitions_internal_test.go` |
 
 `factRuns` starts content reads independently. It queues analysis when a generation starts and
 releases the queue after the first session response write attempt. Refresh cancels superseded
@@ -451,9 +454,10 @@ This lets cancellation reach subprocesses started in separate groups by `go/pack
 Cancellation or CLI exit closes the lifetime pipe. The snapshot process stops the analysis group
 and removes scratch. Normal shutdown waits for this. A second signal settles the session and
 exits immediately, leaving the snapshot process to finish cleanup. Changed symbols are a request of their own, made when the
-human opens their window, and hold one request slot. Each present side starts one
+human opens their window, and hold one of the two slots for language servers. Each present side starts one
 language server, both at the same time, which answers one question and is killed with its process group; it has 10 s,
-and closing the window cancels it. A second signal during that time can leave the server's empty temporary directory behind, and
+and closing the window cancels it. Definitions work the same way with one server for
+the side of the line, which loads the project from the worktree and has 2 minutes (Q-80). A second signal during that time can leave the server's empty temporary directory behind, and
 a server that does not stop when its input closes. Neither route persists findings.
 
 Adding a highlighted language: its `internal/language` row, a scanner file and one `scannerOf` case in

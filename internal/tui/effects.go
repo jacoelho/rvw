@@ -98,6 +98,16 @@ type (
 		symbols reviewapi.Symbols
 		request int
 	}
+	definitionsLoaded struct {
+		err     error
+		found   reviewapi.Definitions
+		request int
+	}
+	codeLoaded struct {
+		err     error
+		lines   []reviewapi.Line
+		request int
+	}
 	filesFound struct {
 		err     error
 		files   []reviewapi.RankedFile

@@ -17,19 +17,24 @@ import (
 	"github.com/jacoelho/rvw/internal/outline"
 )
 
-// compare asks the installed server, and skips the test when there is none outside CI.
-func compare(t *testing.T, id language.ID, old, head string) []outline.Change {
+// installed skips the test when the server is missing outside CI.
+func installed(t *testing.T, server lsp.Server) {
 	t.Helper()
-	server, ok := lsp.For(id)
-	if !ok {
-		t.Fatalf("no server for %v", id)
-	}
 	if _, err := exec.LookPath(server.Name()); err != nil {
 		if os.Getenv("CI") != "" {
 			t.Fatal(err)
 		}
 		t.Skip(err)
 	}
+}
+
+func compare(t *testing.T, id language.ID, old, head string) []outline.Change {
+	t.Helper()
+	server, ok := lsp.For(id)
+	if !ok {
+		t.Fatalf("no server for %v", id)
+	}
+	installed(t, server)
 	parse := func(data []byte) ([]outline.Symbol, error) { return server.Symbols(t.Context(), data) }
 	diff, err := outline.Compare(t.Context(), outline.Side{Parse: parse, Data: []byte(old)}, outline.Side{Parse: parse, Data: []byte(head)})
 	if err != nil {

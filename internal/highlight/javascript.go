@@ -1,6 +1,10 @@
 package highlight
 
-import "strings"
+import (
+	"strings"
+
+	"github.com/jacoelho/rvw/internal/language"
+)
 
 // JavaScript and TypeScript, each optionally with JSX. One scanner serves all four: TypeScript
 // adds keywords and types, and JSX adds tags where an expression may start.
@@ -23,6 +27,11 @@ var (
 	jsTypeDecl = words(`class interface type enum namespace extends implements new`)
 	tsTypes    = words(`string number boolean any unknown never object bigint symbol`)
 )
+
+// Contextual reports whether a word that is highlighted as a keyword can be a name in the language.
+func Contextual(lang language.ID, word string) bool {
+	return (lang == language.TypeScript || lang == language.TSX) && jsContextual[word] || lang == language.Rust && word == "union"
+}
 
 type jsFrameKind uint8
 

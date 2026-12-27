@@ -111,11 +111,17 @@ const (
 	actSymbols
 	actOpenSymbol
 	actOtherSide
+	actDefinitions
+	actOpenName
+	actOtherPlaces
+	actNextPlace
+	actPreviousPlace
+	actOpenPlace
 	actShowMoved
 )
 
 // content is what a review may have and some keys need.
-type content uint8
+type content uint16
 
 const (
 	hasDiagrams content = 1 << iota
@@ -126,6 +132,9 @@ const (
 	hasMoved // comments that a refresh moved, which the human has not dismissed
 	hasPackages
 	hasPackageGraph // rvw has derived it
+	hasNames        // whose definitions the window can show
+	hasOtherPlaces  // of the shown name
+	hasChangedPlace // which the diff can show
 )
 
 type binding struct {
@@ -182,6 +191,8 @@ const (
 	modeFilter
 	modeSearch
 	modeSymbols
+	modeDefinitions
+	modeCode
 	modeMoved
 	modeChanges // the list of interface changes
 	modeDetails // of one
@@ -206,6 +217,7 @@ var (
 	showLines       = entry{name: keyEnter, help: "on lines left out: show them", hint: "show lines", bindings: []binding{{keyEnter, actUnfold}}}
 	scope           = entry{name: "a", help: "since the previous view, all changes", needs: hasRound, bindings: []binding{{"a", actScope}}}
 	symbols         = entry{name: "S", help: "changed symbols", bindings: []binding{{"S", actSymbols}}}
+	definitions     = entry{name: "g", help: "go to definition, implementations", hint: "definition", bindings: []binding{{"g", actDefinitions}}}
 	diffSideways    = entry{name: "← →", help: "scroll sideways", bindings: leftRight}
 	commentFile     = entry{name: "C", help: "comment on the file", bindings: []binding{{"C", actCommentFile}}}
 	split           = entry{name: "s", help: helpLayout, hint: "split", bindings: []binding{{"s", actSplit}}}
@@ -288,6 +300,16 @@ var (
 			{name: keyEnter, help: "go to the symbol", hint: "go to", bindings: []binding{{keyEnter, actOpenSymbol}}},
 			{name: keyTab, help: "lines before, after the change", hint: "before, after", bindings: []binding{{keyTab, actOtherSide}}},
 			scope, closeKey, quitAlso,
+		}, moving),
+		modeDefinitions: join([]entry{
+			{name: keyEnter, help: "show the definition", hint: "show", needs: hasNames, bindings: []binding{{keyEnter, actOpenName}}},
+			{name: keysUpDown, help: helpMove, hint: helpMove, needs: hasNames, bindings: choosing.bindings}, closeKey, quitAlso,
+		}, moving),
+		modeCode: join([]entry{
+			{name: keyTab, help: "definition, implementations", hint: "definition, implementations", bindings: []binding{{keyTab, actOtherPlaces}}},
+			{name: "n p", help: "next, previous place", hint: "place", needs: hasOtherPlaces, bindings: []binding{{"n", actNextPlace}, {"p", actPreviousPlace}}},
+			{name: keyEnter, help: "open a changed file in the diff", hint: "open in diff", needs: hasChangedPlace, bindings: []binding{{keyEnter, actOpenPlace}}},
+			closeKey, diffSideways, quitAlso,
 		}, moving),
 		modeMoved: join([]entry{closeKey, choosing, quitAlso}, moving),
 		modeChanges: join([]entry{
@@ -399,7 +421,7 @@ var (
 
 // inDiff returns the keys of the diff: those of the row at the cursor, then those that differ by side and layout.
 func inDiff(first []entry, tab, layout entry) []entry {
-	return join(first, []entry{tab, finishKey, viewed, files, hunks, comments, selectLines, wrap, layout, quit, comment, commentFile, symbols, scope, diffSideways},
+	return join(first, []entry{tab, finishKey, viewed, files, hunks, comments, selectLines, wrap, layout, quit, comment, definitions, commentFile, symbols, scope, diffSideways},
 		everywhere)
 }
 
@@ -434,7 +456,7 @@ func (m mode) alone() bool {
 	switch m {
 	case modeEditor, modeQuitQuestion, modeDropQuestion, modeDeleteQuestion, modeKeysWindow, modeChooser,
 		modeFinishSummary, modeDeleteAllQuestion, modeDiscardQuestion, modeNotDelivered, modeLastWords, modeFiles, modeNeighbours,
-		modeFilter, modeSearch, modeSymbols, modeMoved:
+		modeFilter, modeSearch, modeSymbols, modeDefinitions, modeCode, modeMoved:
 		return true
 	case modeList, modeListGroup, modeDiff, modeOldSide, modeNewSide, modeCard, modeOldCard, modeSelecting, modeFinishComments, modeFinishButtons,
 		modeNode, modeNodeWithoutFiles, modeDrawing, modePackage, modePackageWithoutFiles, modePackageDrawing, modeEarlier, modeOldEarlier, modeGap, modeOldGap, modeChanges, modeDetails:
@@ -539,6 +561,7 @@ func sections(shown mode, has content) []section {
 	}
 	add("Search", modeSearch)
 	add("Changed symbols", modeSymbols)
+	add("Definitions", modeDefinitions, modeCode)
 	add("Finish", modeFinishSummary, modeFinishComments, modeFinishButtons)
 	out = append(out, section{"Questions", []entry{{name: "y", help: "yes"}, {name: "n esc", help: "no"}}})
 	add("Running reviews", modeChooser)

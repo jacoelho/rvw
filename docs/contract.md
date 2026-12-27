@@ -170,6 +170,11 @@ instead of with each file. **It changes INV-PLAT-003, which revision 1 accepted*
 servers. The owner added `--no-lsp` to this revision the same day, and chose language servers for Go as well. It amends REQ-NAV-021 and the revision 21 amendment of REQ-PERF-002, and accepts only its own amendments there.
 Revision 21 remains proposed.
 
+Contract revision: 28, 2026-12-27, against workspace `main` at fbbb58a. Accepted by the repository owner on 2026-12-27: it shows where the names on a
+line of the diff are defined and implemented, by running the user's language server in the worktree (Q-80). New: REQ-NAV-023 and
+AC-NAV-009. **It changes INV-PLAT-003 and INV-PLAT-006, which revisions 1 and 27 accepted**: a language server that rvw starts for
+this reads the repository, and can run programs that the repository's configuration names. It amends INV-PLAT-004, REQ-PERF-002 and REQ-PERF-003, and accepts only its own amendments there.
+
 ## Intent and boundary
 
 A coding agent finishes a change and needs a human decision before it continues. The agent runs one `rvw` command.
@@ -387,17 +392,32 @@ Basis: No GitHub, repository owner, 2026-11-05 (Q-02). Since the source no longe
 programs. rvw itself still opens no other connection.
 Basis: Accepted (Q-79).
 
+**Revision 28 amendment, accepted.** The same holds for the language servers that rvw starts for definitions (REQ-NAV-023).
+Basis: Accepted (Q-80).
+
 #### INV-PLAT-006 — Language servers
 
 Status: accepted
 Statement: The rvw command shall run a language server only when the human opens Changed symbols, by a program name that rvw fixes, in an empty temporary directory and without naming the repository to it in a request, its working directory, `OLDPWD` or a `GIT_*` variable, and shall end its process group and delete that directory before it replies. It passes on every other inherited environment variable, which can hold a repository path, and does not restrict what the server reads, writes or fetches. When rvw starts with `--no-lsp`, it shall run no language server, and Changed symbols give that as the reason.
 Basis: Accepted (Q-79). Executed observation: `tsc --lsp` 7.1.2 runs `npm install types-registry@latest` by itself, unless its automatic type acquisition is turned off, which rvw asks for because declarations need no types. The repository owner decided that confining a server is the user's responsibility.
 
+**Revision 28 amendment, accepted.** The rvw command shall also run a language server when the human asks for the definitions of a line
+(REQ-NAV-023), with the worktree as the project it reads. The rules about the empty temporary directory and about not naming the
+repository then hold only for the server's working directory and environment. rvw asks `rust-analyzer` not to run build scripts, procedural macros or
+`cargo check`, but the configuration of the project can still make a server run programs, as it does in an editor. `--no-lsp`
+covers these servers too.
+Basis: Accepted (Q-80). Executed observation: with those options, `rust-analyzer` 1.101.0 ran no build script and left `Cargo.lock` as it was, but ran the
+`build.rustc-wrapper` of the repository's `.cargo/config.toml`.
+
 #### INV-PLAT-004 — Repository left unchanged
 
 Status: proposed
 Statement: The rvw command shall not change the repository's index, worktree files, configuration or refs other than retention refs.
 Basis: Proposed (Q-07). Revision 1 accepted this without the retention-ref exception; revision 3 adds it (Q-49). The allowed writes under the Git directory are loose objects for an uncommitted tree (REQ-SRC-005) and for retention-ref commits and trees, and the retention refs themselves (REQ-RND-005). Executed observation on Apple Git 2.54: a ref under `refs/rvw/` keeps its objects through `git gc --prune=now` run from any worktree, and `git push` and `git push --all` do not send it; `git push --mirror` sends it and `git log --all` shows it. A per-worktree ref under `refs/worktree/` was rejected: `git gc --prune=now` run from another worktree pruned its objects, after which `git for-each-ref` and `git gc` in the owning worktree failed on the missing object (Q-49).
+
+**Revision 28 amendment, accepted.** The statement covers what rvw writes. rvw does not confine a language server that reads the worktree
+(INV-PLAT-006), and asks for nothing that writes there.
+Basis: Accepted (Q-80).
 
 ### Source selection
 
@@ -1110,6 +1130,12 @@ server is missing, fails or does not answer within 10 seconds, give the reason a
 program that rvw expects on `PATH`. rvw never installs one. The window says that imports and other top-level lines are not listed.
 Basis: Accepted (Q-79).
 
+#### REQ-NAV-023 — Definitions
+
+Status: accepted
+Statement: When the human asks for the definitions of a line of a Go, Rust, TypeScript or TSX file in the diff, the review UI shall show what the language server of INV-PLAT-006 says of the names in that line's code, leaving out keywords, strings, comments, numbers and the blank name `_`. When the line has several names, it lists them first. For one name it shows, in a window over the diff, the file of the definition as it is in the reviewed version, or in the old version for a removed line, scrolled to the definition, which it marks. The human can go from there to the implementations and through them, can open a place in the diff when its file is one of the changed files, and returns to the same line of the diff on closing. A place outside the reviewed version's files is not opened: the window gives the server's text about the name instead. The answer is about the reviewed text, not the worktree's: rvw sends the server the text of each file of that server's languages that differs between the two, JavaScript among TypeScript's, and an empty text for one that only the worktree has. When there is no answer, the window gives the reason. When rust-analyzer reports that it could not load the whole project, the window says that the implementations may be incomplete; the other servers do not report it.
+Basis: Accepted (Q-80).
+
 ### Syntax highlighting
 
 #### REQ-HL-001 — Highlighted languages
@@ -1282,7 +1308,13 @@ request's bytes and slot. Retain at most 500 entries and 256 KiB in source order
 truncation. Check cancellation between sides and discard syntax before replying.
 
 **Revision 27 amendment, accepted.** Changed symbols are a request of their own, made when the human opens their window. It reads
-the file again and holds one request slot (Q-79).
+the file again and holds one request slot (Q-79). Revision 28 replaces that slot with one of the two for language servers.
+
+**Revision 28 amendment, accepted.** At most two requests ask a language server at a time, for Changed symbols or for
+definitions. They take no request slot, and a refresh does not wait for them. A question about definitions lasts at most 2 minutes, and closing the window ends it. It
+covers the first 40 names of a line, at most 200 implementations of each, with the number left out, and 4 KiB of the server's text
+about each. It is refused when more than 5,000 files differ, or when their text exceeds 32 MiB. A file over the limits of this
+requirement is not shown in the window (Q-80).
 
 #### REQ-PERF-003 — Lazy file content
 
@@ -1292,6 +1324,9 @@ Basis: Proposed. Server memory stays proportional to one request, not to the sna
 
 **Revision 24 amendment.** Package graph derivation is a further reader: it reads the Go files and `go.mod`
 files of both trees, unchanged ones included, after the review UI is served, and keeps only the package graph (REQ-PKG-001).
+
+**Revision 28 amendment, accepted.** Definitions (REQ-NAV-023) are a further reader: a question reads the files that differ between the reviewed version and
+the worktree, and the window reads the file it shows, unchanged ones included. Both are discarded after the reply (Q-80).
 
 #### REQ-PERF-004 — Startup proportional to change
 
@@ -1670,6 +1705,12 @@ Verification: Tests of the terminal UI in `internal/tui`, `internal/tui/ifacevie
 Covers: REQ-NAV-020
 Expected: With two diagrams and interface changes, the review UI names the views Diagrams, Interface changes and Files with their keys and shows Diagrams first; showing a file chooses Files; choosing Diagrams shows the diagram shown last; Esc goes back to the file; with neither diagrams nor interface changes no other view is offered.
 Verification: Tests of the terminal UI in `internal/tui`.
+
+### AC-NAV-009 — Definitions
+
+Covers: REQ-NAV-023, INV-PLAT-004, INV-PLAT-006
+Expected: After the reviewed change, the worktree moves a declaration to another line and gains an untracked file. A line that uses the declaration gives its place in the reviewed version, and the same line on the old side gives its place in the old version. The implementations of a Go interface, a Rust trait and a TypeScript interface are found. A definition in the standard library or in a file that Git ignores gives the server's text and no place, and a declaration that only the untracked file has is not found. A name that the server gives no implementations for gives the reason. With `--no-lsp`, with no server on `PATH` and in a Python file, the window gives the reason and no server runs. Closing the window returns to the same line. The worktree's files are the same afterwards.
+Verification: Go tests against the real servers where they are installed (`internal/lsp`), HTTP tests with a stand-in server (`internal/server`), and tests of the terminal UI in `internal/tui`.
 
 ### AC-API-001 — Derived Go interface changes
 

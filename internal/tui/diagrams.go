@@ -130,6 +130,7 @@ func (m *root) has() content {
 	if m.sinceOffered {
 		has |= hasRound
 	}
+	has |= m.hasInDefinitions()
 	if len(m.session.Moved) > 0 && !m.movedClosed {
 		has |= hasMoved
 	}

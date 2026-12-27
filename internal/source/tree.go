@@ -16,8 +16,9 @@ import (
 // maxTreeListing bounds one recursive ls-tree's output.
 const maxTreeListing = 256 << 20
 
-// ErrTreeLimit is wrapped by Tree.Write's error when the files would exceed its byte limit.
-var ErrTreeLimit = errors.New("files exceed the write limit")
+// ErrTreeLimit is wrapped by the errors of Tree.Write and Snapshot.WorktreeDiffers when the files would exceed
+// the caller's byte limit.
+var ErrTreeLimit = errors.New("files exceed the size limit")
 
 // Tree reads one side of a snapshot: the base tree for SideOld, the head tree for SideNew.
 type Tree struct {
@@ -36,12 +37,19 @@ func (s *Snapshot) Tree(side Side) Tree {
 // Exists reports whether the tree holds a regular file at p, a slash-separated path from the
 // tree's root.
 func (t Tree) Exists(ctx context.Context, p string) (bool, error) {
-	found := false
-	err := t.list(ctx, []string{p}, listNamed, func(e treeEntry) error {
-		found = found || (e.path == p && e.mode.regular())
+	blob, err := t.blob(ctx, p)
+	return blob != "", err
+}
+
+// blob returns the id of the regular file at p, or nothing when the tree has none.
+func (t Tree) blob(ctx context.Context, p string) (id string, err error) {
+	err = t.list(ctx, []string{p}, listNamed, func(e treeEntry) error {
+		if e.path == p && e.mode.regular() {
+			id = e.id
+		}
 		return nil
 	})
-	return found, err
+	return id, err
 }
 
 // Files lists immediate regular file names without reading any blobs.

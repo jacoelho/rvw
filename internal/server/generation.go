@@ -2,6 +2,7 @@ package server
 
 import (
 	"context"
+	"fmt"
 	"net/http"
 	"strconv"
 	"sync"
@@ -47,6 +48,25 @@ func (s *Server) bound(h func(http.ResponseWriter, *http.Request, *generation)) 
 			return
 		}
 		h(w, r, g)
+	}
+}
+
+// asking serves h, which asks a language server, for the generation the client names. A server can take
+// minutes, so neither a refresh nor the file slots wait for it: h has a slot of its own and can answer about
+// a generation that a refresh replaced, whose snapshot still reads.
+func (s *Server) asking(h func(http.ResponseWriter, *http.Request, *generation)) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		g := s.gen.Load()
+		if !s.sameGeneration(w, r, g) {
+			return
+		}
+		select {
+		case s.questions <- struct{}{}:
+			defer func() { <-s.questions }()
+			h(w, r, g)
+		case <-r.Context().Done():
+			s.fail(w, r, fmt.Errorf("wait for a language server: %w", context.Cause(r.Context())))
+		}
 	}
 }
 

@@ -166,3 +166,29 @@ type SymbolSite struct {
 	Line  int `json:"line"`
 	First int `json:"first"`
 }
+
+// Definitions is the reply of GET /api/file/definitions: what the names on a line mean, or why that is not known.
+// Problem is what kept the server from loading the whole project, so that places may be missing.
+type Definitions struct {
+	Unavailable string       `json:"unavailable,omitzero"`
+	Problem     string       `json:"problem,omitzero"`
+	Names       []Definition `json:"names"`
+}
+
+// Definition is what a language server says of one name. About is the declaration and its documentation, as
+// plain text. The places are only those in the reviewed files. Implementations has, for a concrete Go type or
+// method, the interfaces that it implements. NoImplementations is the server's reason for giving none.
+type Definition struct {
+	Name              string  `json:"name"`
+	About             string  `json:"about"`
+	NoImplementations string  `json:"no_implementations,omitzero"`
+	Definitions       []Place `json:"definitions"`
+	Implementations   []Place `json:"implementations"`
+	Omitted           int     `json:"omitted"` // implementations left out of a long list
+}
+
+// Place is a line of a file of the snapshot, which need not be a changed one.
+type Place struct {
+	Path string `json:"path"`
+	Line int    `json:"line"`
+}

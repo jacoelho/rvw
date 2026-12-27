@@ -210,10 +210,7 @@ func placement(file int, at diffview.Lines) reviewapi.Placement {
 	if at == (diffview.Lines{}) {
 		return p
 	}
-	p.Side = reviewapi.New
-	if at.Side == diffview.Old {
-		p.Side = reviewapi.Old
-	}
+	p.Side = apiSide(at.Side)
 	if at.Start == at.End {
 		p.Kind, p.Line = reviewapi.TargetLine, &at.End
 		return p

@@ -59,6 +59,9 @@ const (
 	// fileSlots bounds file and context requests in flight. Each holds a file's content, patch
 	// and rendered rows, so this bounds the server's memory to a fixed number of files.
 	fileSlots = 2
+
+	// questionSlots bounds the requests that ask a language server.
+	questionSlots = 2
 )
 
 // Config is what a server needs. The server reviews Session's snapshot. Deliver writes the review
@@ -85,14 +88,15 @@ type Config struct {
 	// CheckInterval is the least time between two change checks (REQ-SES-014); zero means 10
 	// seconds.
 	CheckInterval time.Duration
-	// NoLanguageServers keeps Changed symbols from starting a language server.
+	// NoLanguageServers keeps Changed symbols and definitions from starting a language server.
 	NoLanguageServers bool
 }
 
 // Server is one session's HTTP server.
 type Server struct {
-	ended chan Outcome
-	slots chan struct{} // see fileSlots
+	ended     chan Outcome
+	slots     chan struct{} // see fileSlots
+	questions chan struct{} // see questionSlots
 	// gen is the current generation; only postRefresh stores it, holding refreshMu.
 	gen      atomic.Pointer[generation]
 	log      *slog.Logger // cfg.Log, or a discarding logger
@@ -132,7 +136,7 @@ func New(cfg Config) *Server {
 	s := &Server{
 		cfg: cfg, log: logger, facts: &factRuns{},
 		ended: make(chan Outcome, 1),
-		slots: make(chan struct{}, fileSlots), presence: newPresence(grace),
+		slots: make(chan struct{}, fileSlots), questions: make(chan struct{}, questionSlots), presence: newPresence(grace),
 		checkInterval: check,
 	}
 	s.gen.Store(s.newGeneration(1, snap, s.newPrior(snap), s.newReads(snap), nil))
@@ -235,9 +239,10 @@ func (s *Server) Abandon() Outcome {
 }
 
 // acquire takes a file slot, or returns why it could not before ctx ended. Every handler that runs
-// git holds a slot while it does, with three exceptions: Finish, which the session phase serialises
-// and whose delivery must not wait behind UI reads; a refresh, which runs alone; and the change
-// check, which runs one at a time and at most once per check interval.
+// git holds a slot while it does, with four exceptions: Finish, which the session phase serialises
+// and whose delivery must not wait behind UI reads; a refresh, beside which no slot holder runs; the
+// change check, which runs one at a time and at most once per check interval; and questions to a
+// language server, which have slots of their own.
 func (s *Server) acquire(ctx context.Context) error {
 	select {
 	case s.slots <- struct{}{}:
@@ -262,7 +267,7 @@ func URL(addr, token string) string {
 func (s *Server) handler(addr string) http.Handler {
 	api := http.NewServeMux()
 	// Requests that read a generation's file indexes or facts, or write the draft, are bound to the
-	// generation the client shows; the session document is the current one's. Status, cancel and
+	// generation the client shows, or ask a language server about it; the session document is the current one's. Status, cancel and
 	// presence are not: they work while a refresh runs and from a client showing any generation.
 	api.HandleFunc("GET /api/session", s.loading(s.getSession))
 	api.HandleFunc("GET /api/draft", s.bound(draftOnly(s.getDraft)))
@@ -270,7 +275,9 @@ func (s *Server) handler(addr string) http.Handler {
 	api.HandleFunc("GET /api/files", s.bound(s.getFiles))
 	api.HandleFunc("GET /api/file", s.bound(s.getFile))
 	api.HandleFunc("GET /api/file/context", s.bound(s.getContext))
-	api.HandleFunc("GET /api/file/symbols", s.bound(s.getSymbols))
+	api.HandleFunc("GET /api/file/symbols", s.asking(s.getSymbols))
+	api.HandleFunc("GET /api/file/definitions", s.asking(s.getDefinitions))
+	api.HandleFunc("GET /api/code", s.bound(s.getCode))
 	api.HandleFunc("GET /api/interface/quotes", s.bound(draftOnly(s.getInterfaceQuotes)))
 	api.HandleFunc("GET /api/interface/derived", s.bound(s.getDerived))
 	api.HandleFunc("GET /api/interface/derived/quotes", s.bound(s.getDerivedQuotes))

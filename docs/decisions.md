@@ -2172,7 +2172,7 @@ they review often, suggested language servers, and decided that rvw need not che
 servers on the system, without installing them or saying how to. The owner then asked for Go to use the same interface.
 
 Decision: `internal/lsp` asks `gopls`, `rust-analyzer`, or `tsc --lsp` of TypeScript 7, for one file's declarations over the
-language server protocol. rvw sends the snapshot's text, never the worktree, and opens no workspace, so no build script,
+language server protocol. For Changed symbols rvw sends the snapshot's text, never the worktree, and opens no workspace, so no build script,
 procedural macro or plugin of the repository runs. One process answers one question for one side. `internal/outline` pairs and
 compares the result by the same rules for every language.
 
@@ -2210,3 +2210,54 @@ Rejected:
 - **TypeScript's parser as a library.** Its Go packages are internal, and the public copy is an unofficial mirror.
 - **A server that runs for the whole review.** It saves the start, but keeps 60 to 80 MB per language and adds a lifecycle.
 - **`node_modules/.bin/tsc` of the repository.** The repository would choose the program that rvw runs (Q-64).
+
+## Q-80 — Definitions and implementations
+
+Accepted with contract revision 28 on 2026-12-27. The repository owner asked to go from a name in the diff to its definition and
+implementations, suggested a window that shows the code, found a copy of the repository too expensive, and expects rvw to run
+from the project's root. On the risk of running the servers there, the owner decided that the user already runs these tools.
+
+Decision: `g` on a line of the diff starts the language server of the file with the worktree as its project, asks it about each
+name on the line, and stops it. The nearest directory above the file with a `go.mod`, `Cargo.toml` or `tsconfig.json` is the project's root, or else
+the worktree. Places are shown from the snapshot, so a window never shows text that is not under review.
+
+- *Reviewed text.* The worktree can differ from the snapshot, always so for the old side. rvw finds those files with `git diff-index` and
+  `git ls-files --others`, and sends their reviewed text to the server as open files. A file that only the worktree has is sent empty,
+  so its declarations are not found. Files marked assume-unchanged or skip-worktree are not detected.
+  The project's own files, such as `go.mod` and `tsconfig.json`, are always the worktree's, so names can be missing on the old side of a change to
+  them. In a TypeScript file with a carriage return that no line feed follows, the marked line is too low.
+- *Missing places.* A definition in the standard library, a dependency or a file that Git ignores is outside the review. Its text
+  comes from the server, and rvw reads no file outside the snapshot.
+- *Implementations.* For a Go type, gopls answers with the interfaces it implements, and for an interface with the types that implement it, so
+  the window's title names both directions.
+- *Programs that the repository names.* A project's configuration can make a server run them, such as `build.rustc-wrapper` in
+  `.cargo/config.toml`. rvw turns off build scripts, procedural macros and `cargo check` in rust-analyzer because they are slow, not to confine it. `--no-lsp` starts no server.
+- *Time.* A server loads the project for each question.
+- *Slots.* Changed symbols and definitions have two slots of their own and do not hold up a refresh. In the file slots (Q-34), two
+  questions stopped file loading, and through the requests that waited, the refresh too, for as long as the servers ran.
+
+Runs on an M2 Max, with gopls 0.24.0, rust-analyzer 1.101.0 and TypeScript 7.1.2:
+
+| Project | Time |
+| --- | --- |
+| goalert, Go, 1 file sent | 1.0 s |
+| goalert, Go, 301 files sent | 2.0 s |
+| goalert, Go, 914 files sent | 6.8 to 13.6 s |
+| goalert, Go, empty gopls cache, busy machine | 23 s |
+| TypeScript | 0.5 to 0.9 s |
+| tansu, Rust, cache warm-up off | 21 s |
+| tansu, Rust, cache warm-up on | 10.6 s |
+
+Nearly all of the time is the server loading the project: the questions about the names take 0.2 s in goalert and 1.4 s in tansu. rust-analyzer's cache
+warm-up is on because it does on all cores what the first question otherwise does on one. Some runs in tansu took 10 to 20 s longer, for a reason that
+was not found. The limit is 2 minutes because the first question of a project fills the server's cache. Esc ends the wait.
+
+Rejected:
+
+- **A copy of the reviewed tree for the server.** It needs no list of differing files, but writes the whole repository for each review, and
+  has no `node_modules` or build output.
+- **A server that runs for the whole review.** Later questions are faster, but it keeps up to 700 MB and adds a lifecycle, and a refresh would have to
+  change its files.
+- **Text search for the declaration.** It needs no server, but cannot tell two names apart that are spelled the same, or find implementations.
+- **Opening the user's editor.** It shows the worktree, not the reviewed version, and leaves the review.
+- **Reading files outside the repository.** It would show the code of dependencies, but at paths that a server chooses.

@@ -236,6 +236,22 @@ func (g Generation) Symbols(ctx context.Context, file int, scope reviewapi.FileS
 	return symbols, err
 }
 
+// Definitions returns what the names on a line of one side of a file mean. It may take the time a language
+// server needs to load the project; ending ctx stops the server.
+func (g Generation) Definitions(ctx context.Context, file int, side reviewapi.Side, line int) (reviewapi.Definitions, error) {
+	var found reviewapi.Definitions
+	q := url.Values{"i": {strconv.Itoa(file)}, "side": {string(side)}, "line": {strconv.Itoa(line)}}
+	err := g.get(ctx, "/api/file/definitions", q, &found)
+	return found, err
+}
+
+// Code returns the lines of a whole file of one side of the snapshot, numbered as new lines.
+func (g Generation) Code(ctx context.Context, side reviewapi.Side, path string) (reviewapi.ContextLines, error) {
+	var code reviewapi.ContextLines
+	err := g.get(ctx, "/api/code", url.Values{"side": {string(side)}, "path": {path}}, &code)
+	return code, err
+}
+
 // Files returns the files whose path matches query, best first. Order o decides between equal matches.
 func (g Generation) Files(ctx context.Context, query string, o reviewapi.Order) (reviewapi.Files, error) {
 	var files reviewapi.Files
