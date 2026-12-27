@@ -107,12 +107,11 @@ func (r *Repo) Remove(path string) {
 	}
 }
 
-// Commit commits every change in the worktree, also when there is none, and returns the commit ID.
-func (r *Repo) Commit(message string) string {
+// Commit commits every change in the worktree, also when there is none.
+func (r *Repo) Commit(message string) {
 	r.TB.Helper()
 	r.Git("add", "-A")
 	r.Git("commit", "-q", "--allow-empty", "--no-verify", "-m", message)
-	return r.Git("rev-parse", "HEAD")
 }
 
 // StoreBlob writes an object with content and returns its ID.

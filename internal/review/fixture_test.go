@@ -75,7 +75,8 @@ func newFixture(t *testing.T) *fixture {
 	write(r, pathB, bOld)
 	write(r, pathDeleted, delOld)
 	write(r, pathRenOld, renOld)
-	first := r.Commit("one")
+	r.Commit("one")
+	first := r.Git("rev-parse", "HEAD")
 
 	write(r, pathA, aNew)
 	write(r, pathB, bNew)

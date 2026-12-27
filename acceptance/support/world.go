@@ -116,13 +116,7 @@ func (w *World) Git(args ...string) string {
 // Write writes a file of the repository, creating its directories.
 func (w *World) Write(path, data string) {
 	w.t.Helper()
-	full := filepath.Join(w.Repo, path)
-	if err := os.MkdirAll(filepath.Dir(full), 0o700); err != nil {
-		w.t.Fatal(err)
-	}
-	if err := os.WriteFile(full, []byte(data), 0o600); err != nil {
-		w.t.Fatal(err)
-	}
+	(&gittest.Repo{TB: w.t, Dir: w.Repo}).Write(path, data)
 }
 
 // Commit commits every change in the worktree.

@@ -41,7 +41,8 @@ func classificationFixture(t *testing.T) *repo {
 	r.Write("attr.txt", "text marked binary\n")
 	r.Write("new\nline.txt", "newline\n")
 	r.Write(`quo"te.txt`, "quote\n")
-	root := r.Commit("base")
+	r.Commit("base")
+	root := r.Git("rev-parse", "HEAD")
 
 	r.Remove("rename-same.txt")
 	r.Write("moved-same.txt", "same 1\nsame 2\nsame 3\nsame 4\n")

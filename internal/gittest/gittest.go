@@ -10,7 +10,7 @@ import (
 
 // repoEnv is the environment of every git process a Repo starts: an allowlist, so variables a test sets with
 // testing.T.Setenv to attack the code under test never reach the git commands that check it.
-var repoEnv []string
+var repoEnv = append(Environ(), "PATH="+os.Getenv("PATH"), "TMPDIR="+os.TempDir())
 
 // Main runs a package's tests, for TestMain. The git processes they start, including those of the code under test,
 // get Environ instead of the inherited GIT_ variables, such as GIT_DIR.
@@ -19,7 +19,6 @@ func Main(m *testing.M) {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
 	}
-	repoEnv = append(Environ(), "PATH="+os.Getenv("PATH"), "TMPDIR="+os.TempDir())
 	os.Exit(m.Run())
 }
 

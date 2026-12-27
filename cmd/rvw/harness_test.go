@@ -207,14 +207,10 @@ func (p *proc) signalTwice(scenario string, then syscall.Signal, want int, limit
 }
 
 type sessionView struct {
-	Viewed   []int  `json:"viewed"`
-	Source   string `json:"source"`
-	Summary  string `json:"summary"`
-	Comments []struct {
-		ID     string `json:"id"`
-		Author string `json:"author"`
-		Body   string `json:"body"`
-	} `json:"comments"`
+	Viewed   []int             `json:"viewed"`
+	Source   string            `json:"source"`
+	Summary  string            `json:"summary"`
+	Comments []support.Comment `json:"comments"`
 }
 
 func (p *proc) session() sessionView {

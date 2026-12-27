@@ -2,9 +2,7 @@ package server
 
 import (
 	"context"
-	"errors"
 	"fmt"
-	"net/http"
 	"strings"
 
 	"github.com/jacoelho/h"
@@ -67,12 +65,7 @@ func (s *Server) getCode(ctx context.Context, g *generation, r h.Request[h.Empty
 		return reviewapi.ContextLines{}, err
 	}
 	data, err := g.snap.Tree(side).Read(ctx, path)
-	switch {
-	case errors.Is(err, source.ErrNoFile):
-		return reviewapi.ContextLines{}, refuse(http.StatusNotFound, err.Error())
-	case errors.Is(err, source.ErrLarge):
-		return reviewapi.ContextLines{}, refuse(http.StatusUnprocessableEntity, err.Error())
-	case err != nil:
+	if err != nil {
 		return reviewapi.ContextLines{}, err
 	}
 	var spans [][]highlight.Span

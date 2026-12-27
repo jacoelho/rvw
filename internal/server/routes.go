@@ -200,7 +200,9 @@ func (s *Server) refused(err error) (problem.Problem, bool) {
 		status = http.StatusConflict
 	case errors.Is(err, review.ErrCommentExists), errors.Is(err, review.ErrNoComment), errors.Is(err, review.ErrStale):
 		status = http.StatusPreconditionFailed
-	case errors.Is(err, source.ErrOutsideGap):
+	case errors.Is(err, source.ErrNoFile):
+		status = http.StatusNotFound
+	case errors.Is(err, source.ErrOutsideGap), errors.Is(err, source.ErrLarge):
 		status = http.StatusUnprocessableEntity
 	default:
 		return problem.Problem{}, false

@@ -331,7 +331,7 @@ func (r *Repo) forget(x *privateIndex) {
 
 // headCommit returns the commit HEAD resolves to, or "" when HEAD is unborn.
 func (r *Repo) headCommit(ctx context.Context) (string, error) {
-	return r.commit(ctx, "HEAD^{commit}")
+	return r.commit(ctx, "HEAD")
 }
 
 // ErrOriginHeadUnset reports that refs/remotes/origin/HEAD does not exist or is not a symbolic ref.
@@ -411,7 +411,7 @@ func (r *Repo) Resolve(ctx context.Context, progress *slog.Logger, src Source) (
 func (r *Repo) base(ctx context.Context, src Source, head string) (baseCommit, tree string, err error) {
 	switch src.kind {
 	case KindLast:
-		parent, err := r.commit(ctx, head+"^1^{commit}")
+		parent, err := r.commit(ctx, head+"^1")
 		if err != nil {
 			return "", "", err
 		}
@@ -450,7 +450,7 @@ func (r *Repo) base(ctx context.Context, src Source, head string) (baseCommit, t
 
 // commitOf returns the commit ref resolves to, or "" when it resolves to none.
 func (r *Repo) commitOf(ctx context.Context, ref string) (string, error) {
-	c, err := r.commit(ctx, "--end-of-options", ref+"^{commit}")
+	c, err := r.commit(ctx, ref)
 	if err != nil {
 		return "", fmt.Errorf("resolve base ref %q: %w", ref, err)
 	}
@@ -458,8 +458,8 @@ func (r *Repo) commitOf(ctx context.Context, ref string) (string, error) {
 }
 
 // commit returns the commit that rev-parse resolves rev to, or "" when it resolves to none.
-func (r *Repo) commit(ctx context.Context, rev ...string) (string, error) {
-	c, err := r.run.line(ctx, append([]string{"rev-parse", "--verify", "--quiet"}, rev...)...)
+func (r *Repo) commit(ctx context.Context, rev string) (string, error) {
+	c, err := r.run.line(ctx, "rev-parse", "--verify", "--quiet", "--end-of-options", rev+"^{commit}")
 	// --verify --quiet exits 1, silently, exactly when the name does not resolve.
 	if exitedWith(err, 1) {
 		return "", nil

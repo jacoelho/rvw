@@ -39,9 +39,7 @@ func TestAttachToReviewOfThisWorktree(t *testing.T) {
 	here := w.Start(binary, "uncommitted")
 	there := w.StartIn(linked, binary, "last")
 	for name, p := range map[string]*support.Process{"this": here, "the linked": there} {
-		if !eventually(func() bool { return strings.Contains(p.Stderr(), "rvw attach") }) {
-			t.Errorf("stderr of the rvw in %s worktree does not name rvw attach:\n%s", name, p.Stderr())
-		}
+		p.WaitFor("stderr of the rvw in "+name+" worktree named rvw attach", func() bool { return strings.Contains(p.Stderr(), "rvw attach") })
 	}
 
 	terminal := w.StartTerminal(support.TerminalOptions{}, binary, "attach")
@@ -258,15 +256,6 @@ func declineQuit(t *testing.T, terminal *support.Terminal) {
 	terminal.WaitFor("the screen from before the quit question:\n"+before.String()+"\nafter declining", func(s support.Screen) bool {
 		return s.String() == before.String()
 	})
-}
-
-func eventually(condition func() bool) bool {
-	for end := time.Now().Add(5 * time.Second); time.Now().Before(end); time.Sleep(10 * time.Millisecond) {
-		if condition() {
-			return true
-		}
-	}
-	return false
 }
 
 func readFile(t *testing.T, path string) string {
