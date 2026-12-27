@@ -14,7 +14,6 @@ import (
 	"github.com/jacoelho/rvw/internal/tui/lineedit"
 	"github.com/jacoelho/rvw/internal/tui/palette"
 	"github.com/jacoelho/rvw/internal/tui/rows"
-	"github.com/jacoelho/rvw/internal/tui/theme"
 )
 
 // seek is where the cursor goes when a file has loaded. The zero seek is its first line.
@@ -354,20 +353,14 @@ func (m *root) symbolsBox(screen string) string {
 	if s.Omitted > 0 {
 		say(fmt.Sprintf("%d not listed: over the size limit of this list.", s.Omitted))
 	}
-	height := max(1, m.dialogHeight()-len(lines))
-	top := rows.Scroll(0, m.symbols.row, height, len(s.Entries))
-	for i := top; i < min(len(s.Entries), top+height); i++ {
-		cursor := theme.CursorNone
-		if i == m.symbols.row {
-			cursor = theme.CursorActive
-		}
-		lines = append(lines, cursor.Sign()+" "+m.symbolText(&s.Entries[i]))
-	}
+	entries, position := listRows(m.symbols.row, max(1, m.dialogHeight()-len(lines)), len(s.Entries), func(i int) string {
+		return m.symbolText(&s.Entries[i])
+	})
 	title := symbolsTitle
 	if len(s.Entries) > 0 {
-		title = fmt.Sprintf("%s  %d", symbolsTitle, len(s.Entries))
+		title = fmt.Sprintf("%s  %d%s", symbolsTitle, len(s.Entries), position)
 	}
-	return m.overlay(screen, title, lines)
+	return m.overlay(screen, title, append(lines, entries...))
 }
 
 func (m *root) symbolText(s *reviewapi.Symbol) string {

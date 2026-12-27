@@ -323,15 +323,9 @@ func (m *root) namesOnLineBox(screen string) string {
 		longest = max(longest, m.theme.Meter.Width(names[i].Name))
 	}
 	longest = min(longest, width/3)
-	var lines []string
-	top := rows.Scroll(0, d.name, m.dialogHeight(), len(names))
-	for i := top; i < min(len(names), top+m.dialogHeight()); i++ {
-		cursor := theme.CursorNone
-		if i == d.name {
-			cursor = theme.CursorActive
-		}
+	lines, position := listRows(d.name, m.dialogHeight(), len(names), func(i int) string {
 		about := strings.Join(strings.Fields(names[i].About), " ")
-		lines = append(lines, cursor.Sign()+" "+m.theme.Meter.Fit(names[i].Name, longest)+"  "+about)
-	}
-	return m.overlay(screen, fmt.Sprintf("Names on the line  %d", len(names)), lines)
+		return m.theme.Meter.Fit(names[i].Name, longest) + "  " + about
+	})
+	return m.overlay(screen, fmt.Sprintf("Names on the line  %d%s", len(names), position), lines)
 }
