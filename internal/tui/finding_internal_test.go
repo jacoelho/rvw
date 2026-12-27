@@ -145,16 +145,17 @@ func TestSymbolGoesToItsLines(t *testing.T) {
 	m := started(t, 120, 24, "a.go", "b.go")
 	loadShown(m, diffOf("x"))
 	press(m, tea.KeyTab, 'S')
-	has(t, m, "a file without symbols", "only for Go files")
-	d := gapDiff()
-	d.Symbols = &reviewapi.Symbols{Entries: []reviewapi.Symbol{
-		{Name: "Added", New: &reviewapi.SymbolSite{Header: [2]int{1, 1}}, Header: true},
-		{Name: "Moved", New: &reviewapi.SymbolSite{Header: [2]int{40, 41}, First: 42}, Body: true},
-	}}
-	press(m, 'j')
-	loadShown(m, d)
+	has(t, m, "while the server reads", "Reading the declarations")
+	m.Update(symbolsLoaded{request: m.symbolsRead.number, symbols: reviewapi.Symbols{Unavailable: "tsc 7 or later is not on PATH"}})
+	has(t, m, "a file without symbols", "tsc 7 or later is not on PATH")
+	press(m, tea.KeyEscape, 'j')
+	loadShown(m, gapDiff())
 	press(m, 'S')
-	has(t, m, "the symbols", "Changed symbols  2", "Added  header  new 1", "Moved  body  new 40")
+	m.Update(symbolsLoaded{request: m.symbolsRead.number, symbols: reviewapi.Symbols{Entries: []reviewapi.Symbol{
+		{Name: "Added", New: &reviewapi.SymbolSite{Line: 1, First: 1}},
+		{Name: "Moved", Old: &reviewapi.SymbolSite{Line: 39, First: 41}, New: &reviewapi.SymbolSite{Line: 40, First: 42}},
+	}}})
+	has(t, m, "the symbols", "Changed symbols  2", "Added  only in  new 1", "Moved  changed  new 40")
 	press(m, tea.KeyDown, tea.KeyEnter)
 	m.Update(contextLoaded{request: m.contextRead.number, lines: leftOut(2, 50), to: diffview.Lines{Start: 42, End: 42}})
 	if at, _ := m.diff.Line(); at.Start != 42 {
@@ -181,11 +182,14 @@ func TestFrameFillsTheTerminalWithEachView(t *testing.T) {
 		msg.session.Derives = true
 		msg.session.Moved = []reviewapi.Moved{{From: reviewapi.Target{Kind: reviewapi.TargetFile, Path: "a.go"}, To: reviewapi.Target{Kind: reviewapi.TargetReview}}}
 		m.Update(msg)
-		d := gapDiff()
-		d.Symbols = &reviewapi.Symbols{Entries: []reviewapi.Symbol{{Name: "Added", New: &reviewapi.SymbolSite{Header: [2]int{1, 1}}}}}
-		loadShown(m, d)
+		loadShown(m, gapDiff())
 		for _, keys := range []string{"", "m", "\x1b", "S", "\x1b", "3", "\t", "1", "/long filter", "\r"} {
 			press(m, []rune(keys)...)
+			if keys == "S" {
+				m.Update(symbolsLoaded{request: m.symbolsRead.number, symbols: reviewapi.Symbols{Entries: []reviewapi.Symbol{
+					{Name: strings.Repeat("impl Long for Name", 10), New: &reviewapi.SymbolSite{Line: 1, First: 1}},
+				}}})
+			}
 			lines := strings.Split(shownText(m), "\n")
 			if len(lines) != 12 {
 				t.Fatalf("width %d after %q: %d lines", width, keys, len(lines))
@@ -214,15 +218,49 @@ func TestSearchForALineOfTheShownFileAfterARefresh(t *testing.T) {
 func TestSymbolsCloseWhileTheirFileLoadsAgain(t *testing.T) {
 	t.Parallel()
 	m := started(t, 120, 24, "a.go", "b.go")
-	d := gapDiff()
-	d.Symbols = &reviewapi.Symbols{Entries: []reviewapi.Symbol{{Name: "Gone", Old: &reviewapi.SymbolSite{Header: [2]int{1, 1}, First: 1}, Body: true}}}
-	loadShown(m, d)
+	loadShown(m, gapDiff())
 	press(m, tea.KeyTab, 'S')
+	late := symbolsLoaded{request: m.symbolsRead.number, symbols: reviewapi.Symbols{Entries: []reviewapi.Symbol{{Name: "Gone"}}}}
 	has(t, m, "the symbols", symbolsTitle)
 	reload := draftWith(1)
 	reload.draft.HideWhitespace = true
 	m.Update(reload)
 	m.Update(loadingShown{request: m.fileRead.number})
 	lacks(t, m, "while the file loads", symbolsTitle)
+	m.Update(late)
+	if len(m.symbols.list.Entries) != 0 {
+		t.Error("a reply for the closed window was kept")
+	}
 	press(m, tea.KeyEnter)
+}
+
+func TestSymbolsFollowTheScopeOfTheirFile(t *testing.T) {
+	t.Parallel()
+	m := started(t, 120, 24, "a.go", "b.go")
+	loadShown(m, gapDiff())
+	press(m, tea.KeyTab, 'S')
+	entries := reviewapi.Symbols{Entries: make([]reviewapi.Symbol, 3)}
+	m.Update(symbolsLoaded{request: m.symbolsRead.number, symbols: entries})
+	press(m, tea.KeyDown, tea.KeyDown)
+	before := m.symbolsRead.number
+	m.loadFile(m.shown)
+	loadShown(m, gapDiff())
+	has(t, m, "after the file loads in another scope", symbolsTitle)
+	if !m.symbolsRead.waiting || m.symbolsRead.number == before {
+		t.Error("the symbols of the new scope were not requested")
+	}
+	shownText(m)
+	m.Update(symbolsLoaded{request: m.symbolsRead.number, symbols: entries})
+	if m.symbols.row != 2 {
+		t.Errorf("the cursor is on row %d, want the row 2 it was on", m.symbols.row)
+	}
+}
+
+func TestSymbolsWithoutAFile(t *testing.T) {
+	t.Parallel()
+	m := started(t, 120, 24, "a.go")
+	press(m, tea.KeyTab, 'S')
+	if m.flash == "" {
+		t.Error("the key gave no answer")
+	}
 }

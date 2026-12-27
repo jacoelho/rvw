@@ -18,7 +18,8 @@ agent ──runs──▶ cmd/rvw ─── lifecycle, signals, stdout
                   ├─ internal/language/go/interfaces  derives Go interface changes
                   └─ internal/server    loopback HTTP: auth, translation, bounded file work, derivation
                         ├─ internal/language   a path's language
-                        ├─ internal/language/go/declarations  requested file outline
+                        ├─ internal/outline    pairs and compares the declarations of two file versions
+                        ├─ internal/lsp  a file's declarations, from the user's language server
                         ├─ internal/language/go/packages  which package imports which, with the change marked
                         ├─ internal/highlight  syntax spans: one linear scanner per language
                         ├─ internal/arrangement  where the file list shows each file, the order, and the file search
@@ -39,8 +40,7 @@ The terminal UI reaches a review only through `reviewclient`: it imports neither
 
 The composition root supplies the Go extractor to the server. The extractor depends on
 `iface` and `source`. Only `source` runs Git. Both `review` and `server` consume `iface`.
-The server calls the declarations package with file bytes. That package uses only the
-standard library. See the production import allowlists in `.golangci.yml`.
+The server calls `lsp` with file bytes. It returns `outline` symbols, and only `outline` pairs and compares them. See the production import allowlists in `.golangci.yml`.
 
 ## Ownership
 
@@ -54,7 +54,8 @@ Each fact has one owner. Other modules ask the owner; none recomputes its rules.
 | `internal/language` | The languages (`ID`, `All`), a path's language (`Of`) and a Markdown fence word's (`Fence`) | Which languages are highlighted or derived, anything a language's code means |
 | `internal/highlight` | Which languages have a scanner (`Supports`, REQ-HL-001), the scanners and their bounds | A path's language |
 | `internal/language/go/interfaces` | Candidates, side outcomes, module trees, offline worker and toolchain, package identity, typed facts and attribution | Seed placement and UI |
-| `internal/language/go/declarations` | Physical spans and syntax edits for one Git file pair | Git, type analysis and storage |
+| `internal/outline` | Pairing and comparing the declarations of one Git file pair, the entry limit | Any language's syntax, Git |
+| `internal/lsp` | Which server a language uses, its process and time limit, the protocol, and the declarations its reply means (Q-79) | Pairing, installing or confining a server, Git |
 | `internal/language/go/packages` | The package graph (REQ-PKG-001): which directories are packages, their import paths, the imports between them, what the change did to each, which packages a client shows first, the limits of one derivation | Drawing, type analysis, the Go toolchain |
 | `internal/server` | Loopback authentication, HTTP translation and validation, file slots, generation replacement, which files had a comment when a generation was made, the arrangement's version counter, background reads and analysis worker lifetime, session shutdown | Domain rules |
 | `internal/arrangement` | Where the file list shows each file and the shown order (review steps, the tree, rvw's groups) as pure functions of the files' facts, the steps and the filter; how well a file's paths match a search | How a fact is found, HTTP, what a client has collapsed |
@@ -432,7 +433,7 @@ See [the candidate amendments](contract.md#req-api-001--packages-eligible-for-de
 | --- | --- | --- |
 | Which libraries could be compared? | `interfaces.Candidates` → `server.factRuns` → `iface.Derive` → `interfaces.Extract` | `interfaces_test.go`, `server/derive_test.go` |
 | What changed and where? | `declarations.go`, `methods.go` and `findings.go` in the extractor → `review.Placer` → `iface.Report` → `server/derive.go` → `tui/ifaceview` | `methods_test.go`, `server/derive_test.go` |
-| Which implementation changed? | `getFile` → `server/symbols.go` → `declarations.Compare` → `tui/diffview` | `declarations` tests, `BenchmarkGoFileReview` |
+| Which implementation changed? | `getSymbols` in `server/symbols.go` → `lsp` → `outline.Compare` → `tui/finding.go` | `lsp` and `outline` tests, `symbols_test.go` |
 
 `factRuns` starts content reads independently. It queues analysis when a generation starts and
 releases the queue after the first session response write attempt. Refresh cancels superseded
@@ -449,9 +450,11 @@ worker-only Go launcher rejoins the worker process group before executing the or
 This lets cancellation reach subprocesses started in separate groups by `go/packages`.
 Cancellation or CLI exit closes the lifetime pipe. The snapshot process stops the analysis group
 and removes scratch. Normal shutdown waits for this. A second signal settles the session and
-exits immediately, leaving the snapshot process to finish cleanup. The file outline shares the existing request slot,
-runs alongside highlighting and joins before encoding. Each present side parses once. The
-parser checks cancellation before starting each side and after joining both. Neither route persists findings.
+exits immediately, leaving the snapshot process to finish cleanup. Changed symbols are a request of their own, made when the
+human opens their window, and hold one request slot. Each present side starts one
+language server, both at the same time, which answers one question and is killed with its process group; it has 10 s,
+and closing the window cancels it. A second signal during that time can leave the server's empty temporary directory behind, and
+a server that does not stop when its input closes. Neither route persists findings.
 
 Adding a highlighted language: its `internal/language` row, a scanner file and one `scannerOf` case in
 `internal/highlight`, a corpus file and its name in the REQ-HL-001 list of `highlight_test.go`, and REQ-HL-001

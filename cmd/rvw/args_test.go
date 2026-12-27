@@ -74,6 +74,7 @@ func TestValidateNeedsSeedAndSourceAndRefusesJSON(t *testing.T) {
 		{[]string{"validate", "last"}, "--seed"},
 		{[]string{"validate", "--seed", "s.json"}, "name a source"},
 		{[]string{"validate", "--seed", "s.json", "last", "--json"}, "--json"},
+		{[]string{"validate", "--seed", "s.json", "last", "--no-lsp"}, "--no-lsp"},
 		{[]string{"last", "validate"}, "unexpected argument"},
 	} {
 		if _, err := parseArgs(tc.args); err == nil || !strings.Contains(err.Error(), tc.want) {
@@ -101,7 +102,9 @@ func TestBranchBaseRefArgument(t *testing.T) {
 		want   request
 		seed   string
 		format format
+		noLSP  bool
 	}{
+		{args: []string{"branch", "--no-lsp"}, want: originHead, noLSP: true},
 		{args: []string{"branch"}, want: originHead},
 		{args: []string{"branch", "--uncommitted"}, want: request{kind: requestOriginHead, head: source.HeadUncommitted}},
 		{args: []string{"branch", "--json"}, want: originHead, format: formatJSON},
@@ -119,7 +122,7 @@ func TestBranchBaseRefArgument(t *testing.T) {
 			t.Errorf("parseArgs(%q): %v", tc.args, err)
 			continue
 		}
-		if cmd.mode != modeReview || cmd.request != tc.want || cmd.format != tc.format || cmd.seedPath != tc.seed {
+		if cmd.mode != modeReview || cmd.request != tc.want || cmd.format != tc.format || cmd.seedPath != tc.seed || cmd.noLSP != tc.noLSP {
 			t.Errorf("parseArgs(%q) = request %+v, format %v, seed %q, mode %v; want request %+v, format %v, seed %q",
 				tc.args, cmd.request, cmd.format, cmd.seedPath, cmd.mode, tc.want, tc.format, tc.seed)
 		}

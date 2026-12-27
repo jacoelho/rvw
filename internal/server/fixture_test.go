@@ -196,7 +196,8 @@ type fixtureOptions struct {
 	// log, when set, receives the server's log lines.
 	log io.Writer
 	// checkInterval is Config.CheckInterval.
-	checkInterval time.Duration
+	checkInterval     time.Duration
+	noLanguageServers bool // Config.NoLanguageServers
 	// extractor is Config.Extractor.
 	extractor iface.Extractor
 }
@@ -267,6 +268,7 @@ func newFixture(t *testing.T, repo *testRepo, opts fixtureOptions) *fixture {
 		Session: sess, Ledger: ledger, Token: token, Deliver: f.delivered.deliver,
 		Log: slog.New(slog.NewTextHandler(logOut, nil)), FinishWait: opts.finishWait, CloseGrace: opts.closeGrace,
 		Refresh: refresher(t, r, src, sess, draftDir), CheckInterval: opts.checkInterval, Extractor: opts.extractor,
+		NoLanguageServers: opts.noLanguageServers,
 	})
 	return f
 }

@@ -156,11 +156,12 @@ linters:
           allow:
             - $gostd
             - github.com/jacoelho/rvw/internal/arrangement$
-            - github.com/jacoelho/rvw/internal/language/go/declarations$
             - github.com/jacoelho/rvw/internal/language/go/packages$
             - github.com/jacoelho/rvw/internal/highlight$
             - github.com/jacoelho/rvw/internal/iface$
+            - github.com/jacoelho/rvw/internal/lsp$
             - github.com/jacoelho/rvw/internal/language$
+            - github.com/jacoelho/rvw/internal/outline$
             - github.com/jacoelho/rvw/internal/review$
             - github.com/jacoelho/rvw/internal/reviewapi$
             - github.com/jacoelho/rvw/internal/round$
@@ -427,10 +428,20 @@ linters:
           allow:
             - $gostd
 
-        go-declarations-production:
+        lsp-production:
           list-mode: strict
           files:
-            - "**/internal/language/go/declarations/*.go"
+            - "**/internal/lsp/*.go"
+            - "!**/*_test.go"
+          allow:
+            - $gostd
+            - github.com/jacoelho/rvw/internal/language$
+            - github.com/jacoelho/rvw/internal/outline$
+
+        outline-production:
+          list-mode: strict
+          files:
+            - "**/internal/outline/*.go"
             - "!**/*_test.go"
           allow:
             - $gostd

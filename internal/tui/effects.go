@@ -93,6 +93,11 @@ type (
 		to      diffview.Lines // where the cursor goes, or no line
 		request int
 	}
+	symbolsLoaded struct {
+		err     error
+		symbols reviewapi.Symbols
+		request int
+	}
 	filesFound struct {
 		err     error
 		files   []reviewapi.RankedFile
@@ -185,6 +190,17 @@ func (m *root) loadContext(from, until int, to diffview.Lines) tea.Cmd {
 	return func() tea.Msg {
 		c, err := g.Context(ctx, file, scope, from, until)
 		return contextLoaded{err: err, lines: c.Lines, to: to, request: request}
+	}
+}
+
+// loadSymbols requests the changed declarations of the shown file.
+func (m *root) loadSymbols() tea.Cmd {
+	m.symbols.list = reviewapi.Symbols{}
+	ctx, request := m.symbolsRead.begin(m.reads)
+	g, file, scope := m.generation, m.shown, m.file.Scope
+	return func() tea.Msg {
+		s, err := g.Symbols(ctx, file, scope)
+		return symbolsLoaded{err: err, symbols: s, request: request}
 	}
 }
 

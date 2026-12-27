@@ -42,7 +42,7 @@ also in an earlier review: do not build further while the human reads.
 Choose the source above and use exactly the same source arguments for validation and review.
 Keep seeds outside the worktree. Validate any seed first, for example
 `rvw validate --seed "$seed" branch main --uncommitted`. Stop on failure. With `--seed -`,
-supply a fresh copy on stdin for each command. Add `--json` to the review only for a JSON result.
+supply a fresh copy on stdin for each command. Add `--json` to the review only for a JSON result, and `--no-lsp` only when the human wants no language servers started.
 
 In a separate setup step, create a fresh directory outside the worktree and retain its exact
 path. Stop if setup fails. Verify it belongs to this job and has mode 0700.

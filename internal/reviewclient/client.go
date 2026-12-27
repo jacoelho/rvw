@@ -203,10 +203,14 @@ type FileQuery struct {
 	MarkWhitespace bool
 }
 
+func shownFile(file int, scope reviewapi.FileScope) url.Values {
+	return url.Values{"i": {strconv.Itoa(file)}, "scope": {string(scope)}}
+}
+
 // File returns the diff of a file.
 func (g Generation) File(ctx context.Context, fq FileQuery) (reviewapi.FileDiff, error) {
 	var d reviewapi.FileDiff
-	q := url.Values{"i": {strconv.Itoa(fq.File)}, "scope": {string(fq.Scope)}}
+	q := shownFile(fq.File, fq.Scope)
 	if fq.MarkWhitespace {
 		q.Set("ws", "1")
 	}
@@ -218,9 +222,18 @@ func (g Generation) File(ctx context.Context, fq FileQuery) (reviewapi.FileDiff,
 // out.
 func (g Generation) Context(ctx context.Context, file int, scope reviewapi.FileScope, from, to int) (reviewapi.ContextLines, error) {
 	var lines reviewapi.ContextLines
-	q := url.Values{"i": {strconv.Itoa(file)}, "scope": {string(scope)}, "from": {strconv.Itoa(from)}, "to": {strconv.Itoa(to)}}
+	q := shownFile(file, scope)
+	q.Set("from", strconv.Itoa(from))
+	q.Set("to", strconv.Itoa(to))
 	err := g.get(ctx, "/api/file/context", q, &lines)
 	return lines, err
+}
+
+// Symbols returns the changed declarations of a file as the diff of that scope shows it.
+func (g Generation) Symbols(ctx context.Context, file int, scope reviewapi.FileScope) (reviewapi.Symbols, error) {
+	var symbols reviewapi.Symbols
+	err := g.get(ctx, "/api/file/symbols", shownFile(file, scope), &symbols)
+	return symbols, err
 }
 
 // Files returns the files whose path matches query, best first. Order o decides between equal matches.

@@ -10,7 +10,6 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
-	"sync"
 
 	"github.com/jacoelho/rvw/internal/highlight"
 	"github.com/jacoelho/rvw/internal/iface"
@@ -237,17 +236,11 @@ func (s *Server) getFile(w http.ResponseWriter, r *http.Request, g *generation) 
 		New:   reviewapi.FileSide{Present: facts.New.Present, Lines: facts.New.Lines, Size: facts.New.Size},
 		Scope: scope, SinceUnavailable: unavailable,
 	}
-	f := g.snap.File(i)
-	var outline sync.WaitGroup
-	if g.snap.VendoredDir(i) == "" && (language.Of(f.OldPath) == language.Go || language.Of(f.NewPath) == language.Go) {
-		outline.Go(func() { out.Symbols = changedSymbols(ctx, f, scope, d) })
-	}
 	var oldSpans, newSpans [][]highlight.Span
 	if facts.Kind == source.KindText && !facts.Large {
 		oldSpans, newSpans, out.Highlighted = highlightSides(ctx, s.highlighter(g, i), d)
 	}
 	out.Hunks, out.GapAfter = buildHunks(d, oldSpans, newSpans)
-	outline.Wait()
 	if err = ctx.Err(); err != nil {
 		s.fail(w, r, err)
 		return

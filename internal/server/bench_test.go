@@ -154,15 +154,15 @@ func BenchmarkContext(b *testing.B) {
 	const lines = 19000
 	head := goSource("v", lines)
 	headLines := strings.SplitAfter(head, "\n")
-	// The change is at the end, so lines 9000..9019 are a gap.
 	changed := strings.Join(headLines[:lines-3], "") + "var changed = 1\n" + strings.Join(headLines[lines-2:], "")
 	for _, c := range []struct{ name, base string }{
 		{"large-old", head},
-		{"small-old", goSource("v", 200)},
+		// Git would match the repeated comment lines elsewhere, so the slice has none.
+		{"small-old", strings.Join(headLines[9001:9049], "")},
 	} {
 		b.Run(c.name, func(b *testing.B) {
 			s := newBenchServer(b, map[string]string{"big.go": c.base}, map[string]string{"big.go": changed}, "")
-			path := "/api/file/context?i=0&from=9000&to=9019"
+			path := "/api/file/context?i=0&from=9010&to=9029"
 			if body := s.get(path); !strings.Contains(string(body), `"highlighted":true`) {
 				b.Fatalf("context not highlighted: %.300s", body)
 			}

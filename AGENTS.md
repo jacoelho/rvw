@@ -25,7 +25,8 @@ boundaries, lifecycle, bounds or trade-offs change.
 - Support macOS only. Do not add Linux, Windows or WebAssembly code, build tags, tests or CI.
 - Obtain every Git fact from the `git` executable through the single runner in `internal/source`.
   Do not parse Git objects or reimplement Git behaviour.
-- Open no network connection other than the loopback review listener.
+- Open no network connection other than the loopback review listener. The one exception is what the user's own
+  language servers open for Changed symbols (INV-PLAT-003, INV-PLAT-006).
 - Leave the repository's index, worktree files, configuration and refs unchanged. The one exception, if contract
   revision 3 is accepted, is the retention refs under `refs/rvw/` (INV-PLAT-004).
 - Design for at least 1,000 changed files of at least 10,000 lines each, plus hundreds of comments.
