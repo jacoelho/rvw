@@ -114,12 +114,14 @@ func (e *gitError) Error() string {
 
 func (e *gitError) Unwrap() error { return e.Err }
 
-// exitCode returns the git exit status, or -1 when the command did not exit normally.
-func (e *gitError) exitCode() int {
-	if exit, ok := errors.AsType[*exec.ExitError](e.Err); ok {
-		return exit.ExitCode()
+// exitedWith reports whether err is a git command's failure with exit status code.
+func exitedWith(err error, code int) bool {
+	ge, ok := errors.AsType[*gitError](err)
+	if !ok {
+		return false
 	}
-	return -1
+	exit, ok := errors.AsType[*exec.ExitError](ge.Err)
+	return ok && exit.ExitCode() == code
 }
 
 // failure is the error of a git command that failed. A failure caused by ctx ending is ctx's
@@ -173,7 +175,7 @@ func (r runner) collect(ctx context.Context, limit int64, extraEnv []string, std
 //
 // When read fails or leaves output unread, the process is killed and reaped and read's error is
 // returned, joined with git's own failure when git had already exited with one. A command that
-// exits with a failure is failure's error, so (*gitError).exitCode still applies.
+// exits with a failure is failure's error, so exitedWith still applies.
 func (r runner) stream(ctx context.Context, limit int64, extraEnv []string, stdin io.Reader, read func(*bufio.Reader) error, args ...string) (string, error) {
 	cmd := r.command(ctx, extraEnv, args...)
 	cmd.Stdin = stdin

@@ -178,7 +178,7 @@ func (s *Snapshot) grepText(ctx context.Context, n SearchText, tree string, path
 			return nil
 		})
 	}, args...)
-	if ge, ok := errors.AsType[*gitError](err); ok && ge.exitCode() == 1 {
+	if exitedWith(err, 1) {
 		return nil // no line matched in any file
 	}
 	return err

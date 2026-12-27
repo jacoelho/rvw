@@ -76,7 +76,7 @@ func (s *Snapshot) grepGenerated(ctx context.Context, tree string, pathspecs []s
 			return nil
 		})
 	}, args...)
-	if ge, ok := errors.AsType[*gitError](err); ok && ge.exitCode() == 1 {
+	if exitedWith(err, 1) {
 		return nil // no line matched in any file
 	}
 	return err
