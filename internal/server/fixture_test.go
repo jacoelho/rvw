@@ -20,6 +20,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jacoelho/rvw/internal/gittest"
 	"github.com/jacoelho/rvw/internal/iface"
 	"github.com/jacoelho/rvw/internal/review"
 	"github.com/jacoelho/rvw/internal/round"
@@ -27,33 +28,10 @@ import (
 	"github.com/jacoelho/rvw/internal/source"
 )
 
-// gitEnv isolates every git process, including those the source package starts in-process, from
-// the developer's configuration and pins commit identities and dates.
-var gitEnv = map[string]string{
-	"GIT_CONFIG_GLOBAL":   "/dev/null",
-	"GIT_CONFIG_NOSYSTEM": "1",
-	// No detached auto-maintenance writing into fixtures after a test returns.
-	"GIT_CONFIG_COUNT":    "2",
-	"GIT_CONFIG_KEY_0":    "maintenance.auto",
-	"GIT_CONFIG_VALUE_0":  "false",
-	"GIT_CONFIG_KEY_1":    "gc.auto",
-	"GIT_CONFIG_VALUE_1":  "0",
-	"GIT_AUTHOR_NAME":     "Test Author",
-	"GIT_AUTHOR_EMAIL":    "author@example.com",
-	"GIT_AUTHOR_DATE":     "2026-01-02T03:04:05Z",
-	"GIT_COMMITTER_NAME":  "Test Committer",
-	"GIT_COMMITTER_EMAIL": "committer@example.com",
-	"GIT_COMMITTER_DATE":  "2026-01-02T03:04:05Z",
-}
-
 func TestMain(m *testing.M) {
-	// Set once for the process: t.Setenv would forbid parallel tests, and the source package's
-	// git runner inherits os.Environ.
-	for k, v := range gitEnv {
-		if err := os.Setenv(k, v); err != nil {
-			fmt.Fprintln(os.Stderr, err)
-			os.Exit(1)
-		}
+	if err := gittest.Setenv(); err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(1)
 	}
 	os.Exit(m.Run())
 }

@@ -541,6 +541,24 @@ func TestDeadlineStopsGo(t *testing.T) {
 	stopGo(t, context.DeadlineExceeded)
 }
 
+// endingContext ends with err when done closes, so that a test ends it at a known point instead of after a time.
+type endingContext struct {
+	context.Context
+	done chan struct{}
+	err  error
+}
+
+func (c *endingContext) Done() <-chan struct{} { return c.done }
+
+func (c *endingContext) Err() error {
+	select {
+	case <-c.done:
+		return c.err
+	default:
+		return nil
+	}
+}
+
 func stopGo(t *testing.T, want error) {
 	t.Helper()
 	bin, scratch := t.TempDir(), t.TempDir()
@@ -560,34 +578,28 @@ wait
 	t.Setenv("PATH", bin)
 	t.Setenv("PID_LOG", marker)
 	old, nw := pair(goMod)
-	duration := 5 * time.Second
-	if errors.Is(want, context.DeadlineExceeded) {
-		duration = time.Second
-	}
-	ctx, cancel := context.WithTimeout(t.Context(), duration)
-	defer cancel()
+	ctx := &endingContext{Context: t.Context(), done: make(chan struct{}), err: want}
 	done := make(chan error, 1)
 	start := time.Now()
 	go func() {
 		_, err := interfaces.Extractor{TempDir: scratch}.Extract(ctx, iface.Request{Old: old, New: nw, Limit: iface.MaxTreeBytes, Dirs: []string{"p"}})
 		done <- err
 	}()
-	for {
+	for late := time.After(time.Minute); ; {
 		if data, err := os.ReadFile(marker); err == nil && len(data) > 0 {
 			break
 		}
 		select {
 		case err := <-done:
 			t.Fatalf("load ended before cancellation: %v", err)
+		case <-late:
+			close(ctx.done)
+			t.Fatalf("go did not start within a minute: %v", <-done)
 		case <-time.After(time.Millisecond):
 		}
 	}
 	stop := time.Now()
-	if errors.Is(want, context.DeadlineExceeded) {
-		stop, _ = ctx.Deadline()
-	} else {
-		cancel()
-	}
+	close(ctx.done)
 	if err := <-done; !errors.Is(err, want) {
 		t.Fatalf("unexpected cancellation result: %v", err)
 	}

@@ -10,6 +10,7 @@ import (
 
 	"github.com/jacoelho/rvw/internal/language"
 	"github.com/jacoelho/rvw/internal/lsp"
+	"github.com/jacoelho/rvw/internal/lsp/lsptest"
 )
 
 // worktree writes files into a directory whose path has no symbolic link, as Git gives it.
@@ -101,7 +102,7 @@ func TestNamesAreThoseOfTheGivenText(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			server, _ := lsp.For(language.Of(tc.file.Path))
-			installed(t, server)
+			lsptest.Installed(t, server.Name())
 			dir := worktree(t, tc.disk)
 			before := contents(t, dir)
 			found, _, err := server.Names(t.Context(), dir, tc.documents, tc.file, []int{strings.LastIndex(string(tc.file.Text), tc.name)})
@@ -127,7 +128,7 @@ func TestNamesAreThoseOfTheGivenText(t *testing.T) {
 func TestRefusedImplementationsLeaveTheDefinition(t *testing.T) {
 	t.Parallel()
 	server, _ := lsp.For(language.Go)
-	installed(t, server)
+	lsptest.Installed(t, server.Name())
 	dir := worktree(t, map[string]string{"go.mod": "module example.com/a\n\ngo 1.24\n", "a.go": "package a\n"})
 	const text = "package a\n\nvar one = 1\n\nvar two = one\n"
 	found, _, err := server.Names(t.Context(), dir, nil, lsp.Document{Path: "a.go", Text: []byte(text)}, []int{strings.LastIndex(text, "one")})
@@ -139,10 +140,8 @@ func TestRefusedImplementationsLeaveTheDefinition(t *testing.T) {
 	}
 }
 
-const reply = "reply() { printf 'Content-Length: %d\\r\\n\\r\\n%s' \"${#1}\" \"$1\"; }\n"
-
 func TestServerThatWritesBeforeItReads(t *testing.T) {
-	server := fake(t, reply+`reply '{"id":1,"result":{"capabilities":{}}}'
+	server := fake(t, lsptest.Reply+`reply '{"id":1,"result":{"capabilities":{}}}'
 long=$(printf '%0100000d' 0)
 for _ in 1 2 3 4; do reply '{"method":"window/logMessage","params":{"message":"'$long'"}}'; done
 reply '{"method":"experimental/serverStatus","params":{"health":"ok","quiescent":true}}'
@@ -150,7 +149,7 @@ head -c 1000000 >/dev/null
 reply '{"id":2,"result":{"contents":{"kind":"plaintext","value":"fn a()"}}}'
 reply '{"id":3,"result":null}'
 reply '{"id":4,"result":null}'
-cat >/dev/null
+exec cat >/dev/null
 `)
 	documents := []lsp.Document{{Path: "b.rs", Text: []byte(strings.Repeat("// b\n", 200_000))}}
 	found, _, err := server.Names(t.Context(), t.TempDir(), documents, lsp.Document{Path: "a.rs", Text: []byte("fn a() {}")}, []int{3})
@@ -160,13 +159,13 @@ cat >/dev/null
 }
 
 func TestProjectThatDoesNotLoad(t *testing.T) {
-	server := fake(t, reply+`reply '{"id":1,"result":{"capabilities":{}}}'
+	server := fake(t, lsptest.Reply+`reply '{"id":1,"result":{"capabilities":{}}}'
 reply '{"method":"experimental/serverStatus","params":{"health":"ok","quiescent":false}}'
 reply '{"method":"experimental/serverStatus","params":{"health":"error","quiescent":true,"message":"no Cargo.lock\nmore"}}'
 reply '{"id":2,"result":null}'
 reply '{"id":3,"result":[]}'
 reply '{"id":4,"result":null}'
-cat >/dev/null
+exec cat >/dev/null
 `)
 	_, _, err := server.Names(t.Context(), t.TempDir(), nil, lsp.Document{Path: "a.rs", Text: []byte("fn a() {}")}, []int{3})
 	if err == nil || err.Error() != "rust-analyzer: no Cargo.lock" {
@@ -175,12 +174,12 @@ cat >/dev/null
 }
 
 func TestRefusedNamesGiveTheReason(t *testing.T) {
-	server := fake(t, reply+`reply '{"id":1,"result":{"capabilities":{}}}'
+	server := fake(t, lsptest.Reply+`reply '{"id":1,"result":{"capabilities":{}}}'
 reply '{"method":"experimental/serverStatus","params":{"health":"ok","quiescent":true}}'
 reply '{"id":2,"error":{"code":0,"message":"no package for a.rs"}}'
 reply '{"id":3,"error":{"code":0,"message":"no package for a.rs"}}'
 reply '{"id":4,"error":{"code":0,"message":"no package for a.rs"}}'
-cat >/dev/null
+exec cat >/dev/null
 `)
 	_, _, err := server.Names(t.Context(), t.TempDir(), nil, lsp.Document{Path: "a.rs", Text: []byte("fn a() {}")}, []int{3})
 	if err == nil || !strings.Contains(err.Error(), "no package for a.rs") {
@@ -191,7 +190,7 @@ cat >/dev/null
 func TestInvalidOtherDocumentLeavesTheAnswer(t *testing.T) {
 	t.Parallel()
 	server, _ := lsp.For(language.Go)
-	installed(t, server)
+	lsptest.Installed(t, server.Name())
 	dir := worktree(t, map[string]string{"go.mod": "module example.com/a\n\ngo 1.24\n", "a.go": "package a\n", "b.go": "package a\n"})
 	const text = "package a\n\nvar two = One\n"
 	documents := []lsp.Document{{Path: "b.go", Text: []byte("package a\n\n// caf\xe9\nvar One = 1\n")}}
@@ -205,12 +204,12 @@ func TestInvalidOtherDocumentLeavesTheAnswer(t *testing.T) {
 }
 
 func TestProjectThatLoadsInPart(t *testing.T) {
-	server := fake(t, reply+`reply '{"id":1,"result":{"capabilities":{}}}'
+	server := fake(t, lsptest.Reply+`reply '{"id":1,"result":{"capabilities":{}}}'
 reply '{"method":"experimental/serverStatus","params":{"health":"error","quiescent":true,"message":"no Cargo.lock\nmore"}}'
 reply '{"id":2,"result":{"contents":{"kind":"plaintext","value":"fn a()"}}}'
 reply '{"id":3,"result":[]}'
 reply '{"id":4,"result":[]}'
-cat >/dev/null
+exec cat >/dev/null
 `)
 	found, problem, err := server.Names(t.Context(), t.TempDir(), nil, lsp.Document{Path: "a.rs", Text: []byte("fn a() {}")}, []int{3})
 	if err != nil || found[0].About != "fn a()" || problem != "no Cargo.lock" {

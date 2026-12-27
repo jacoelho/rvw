@@ -22,18 +22,19 @@ lint: $(BIN)/golangci-lint
 $(BIN)/golangci-lint: go.mod .golangci.yml Makefile | $(BIN)
 	$(GO) install github.com/golangci/golangci-lint/v2/cmd/golangci-lint@$(GOLANGCI_LINT_VERSION)
 
-# The tests of cmd/rvw and acceptance build and run rvw themselves, and those of internal/lsp run the
-# installed language servers, so Go's test cache misses changes to these programs. They run apart from the other tests, some of which hold a time limit.
-CACHED_TESTS = $$($(GO) list ./... | grep -v -e '/cmd/rvw$$' -e '/internal/lsp$$' -e '/rvw/acceptance/')
+# The tests of cmd/rvw and acceptance build and run rvw themselves, and those of internal/lsp and
+# internal/symbols run the installed language servers, so Go's test cache misses changes to these programs. They run apart from the other tests, some of which hold a time limit.
+UNCACHED_TESTS = ./cmd/rvw ./internal/lsp ./internal/symbols
+CACHED_TESTS = $$($(GO) list ./... | grep -vxF "$$($(GO) list $(UNCACHED_TESTS) ./acceptance/...)")
 
 test:
 	$(GO) test $(CACHED_TESTS)
-	$(GO) test -count=1 ./cmd/rvw ./internal/lsp
+	$(GO) test -count=1 $(UNCACHED_TESTS)
 	$(GO) test -count=1 ./acceptance/...
 
 test-race:
 	$(GO) test -race $(CACHED_TESTS)
-	$(GO) test -race -count=1 ./cmd/rvw ./internal/lsp
+	$(GO) test -race -count=1 $(UNCACHED_TESTS)
 	$(GO) test -race -count=1 ./acceptance/...
 
 vet:
