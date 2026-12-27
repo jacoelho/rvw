@@ -63,7 +63,7 @@ func TestReviewInARexPane(t *testing.T) {
 	comment(t, pane)
 	checkTokenHidden(t, w, p, "rex")
 	time.Sleep(time.Until(opened.Add(sendAfter)))
-	send(pane)
+	pane.SendReview()
 
 	if code := p.WaitExit(); code != 0 {
 		t.Errorf("rvw exited %d after the review was sent, want 0; stderr:\n%s", code, p.Stderr())
@@ -114,14 +114,14 @@ func TestReviewInAHerdrPaneInsideRex(t *testing.T) {
 	pane.Send(strings.Join(run[1:], " ") + support.KeyEnter)
 	comment(t, pane)
 	checkTokenHidden(t, w, p, "herdr")
-	send(pane)
+	pane.SendReview()
 
 	p.WaitExit()
 	if got, want := p.Stdout(), result(w); got != want {
 		t.Errorf("stdout = %q, want %q; stderr:\n%s", got, want, p.Stderr())
 	}
 	waitPaneClosed(t, w, pane)
-	checkNotCalled(t, w, "rex")
+	w.CheckNotCalled("rex")
 }
 
 func TestReviewWaitsForAttachWhenRexCannotSplit(t *testing.T) {
@@ -138,7 +138,7 @@ func TestReviewWaitsForAttachWhenRexCannotSplit(t *testing.T) {
 	checkStderr(t, p, "no such block", "rvw attach")
 	terminal := w.StartTerminal(support.TerminalOptions{}, binary, "attach")
 	comment(t, terminal)
-	send(terminal)
+	terminal.SendReview()
 
 	if code := p.WaitExit(); code != 0 {
 		t.Errorf("rvw exited %d after the review was finished, want 0", code)
@@ -172,11 +172,7 @@ func TestReviewWaitsForAttachWhenTheTerminalUIDoesNotStart(t *testing.T) {
 // changedWorld has an uncommitted change to one file.
 func changedWorld(t *testing.T) *support.World {
 	t.Helper()
-	w := support.NewWorld(t)
-	w.Write("kettle.txt", "water\nboils slowly\nsteam\n")
-	w.Commit("base")
-	w.Write("kettle.txt", "water\n"+changedLine+"\nsteam\n")
-	return w
+	return support.NewChangedWorld(t, "kettle.txt", "water\nboils slowly\nsteam\n", "water\n"+changedLine+"\nsteam\n")
 }
 
 // fakeHerdr accepts every command. A split answers with the ID of the new pane, and nothing runs there.
@@ -254,29 +250,9 @@ func startIn(w *support.World, dir, program string, args ...string) *support.Ter
 func comment(t *testing.T, pane *support.Terminal) {
 	t.Helper()
 	pane.WaitFor("the uncommitted change, with the list focused", func(s support.Screen) bool {
-		return s.Alternate && s.Contains("kettle.txt") && s.Contains(changedLine) && hint(s, "enter go to diff")
+		return s.Alternate && s.Contains("kettle.txt") && s.Contains(changedLine) && support.InList(s)
 	})
-	pane.Send(support.KeyTab)
-	pane.WaitFor("the diff with the focus", func(s support.Screen) bool { return hint(s, "tab list") })
-	pane.MoveCursorDownTo(changedLine)
-	pane.Send("c")
-	pane.WaitFor("an editor", func(s support.Screen) bool { return hint(s, "ctrl+s save") })
-	pane.Send(commentBody + support.KeyCtrlS)
-	pane.WaitFor("the saved comment", func(s support.Screen) bool {
-		return s.Contains(commentBody) && hint(s, "? keys") && !hint(s, "ctrl+s save")
-	})
-}
-
-func send(pane *support.Terminal) {
-	pane.Send(support.KeyCtrlS)
-	pane.WaitFor("the Finish screen", func(s support.Screen) bool { return s.Contains("Finish review") })
-	pane.Send(support.KeyCtrlS)
-}
-
-// hint reports whether the bottom row holds text.
-func hint(s support.Screen, text string) bool {
-	rows := s.Rows()
-	return strings.Contains(rows[len(rows)-1], text)
+	pane.CommentOn(changedLine, commentBody)
 }
 
 // result is the Markdown review of the uncommitted change with the human's comment. It stages the change to
@@ -340,15 +316,6 @@ func waitPaneClosed(t *testing.T, w *support.World, pane *support.Terminal) {
 	t.Errorf("%v after the review was sent, the pane's shell still runs and herdr pane close did not name %s; herdr calls: %q; screen:\n%s",
 		limit, herdrPane, w.Arguments("herdr"), pane.Screen())
 	pane.Kill()
-}
-
-func checkNotCalled(t *testing.T, w *support.World, programs ...string) {
-	t.Helper()
-	for _, program := range programs {
-		if got := w.Calls(program); len(got) != 0 {
-			t.Errorf("rvw called %s with %q, want no call", program, got)
-		}
-	}
 }
 
 // checkStderr looks for text in the final messages, ignoring case.

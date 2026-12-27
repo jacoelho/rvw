@@ -51,6 +51,16 @@ func NewWorld(t *testing.T) *World {
 	return w
 }
 
+// NewChangedWorld returns a world with one committed file and an uncommitted change to it.
+func NewChangedWorld(t *testing.T, path, before, after string) *World {
+	t.Helper()
+	w := NewWorld(t)
+	w.Write(path, before)
+	w.Commit("base")
+	w.Write(path, after)
+	return w
+}
+
 // FakeProgram puts an executable script for /bin/sh first in the PATH of the world's processes. It starts
 // the script once without running its commands: macOS checks a new executable at its first start, which on a
 // busy machine takes longer than the waits that the tests measure.

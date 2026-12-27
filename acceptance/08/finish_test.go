@@ -125,7 +125,7 @@ func TestCopyKeepsReviewAndDiscardEndsIt(t *testing.T) {
 	}
 
 	pressButton(t, terminal, "Discard review")
-	terminal.WaitFor("a question after Discard review", asking)
+	terminal.WaitFor("a question after Discard review", support.Asking)
 	terminal.Send("y")
 	if code := p.WaitExit(); code != 3 {
 		t.Errorf("the starter exited %d after the review was discarded, want 3; stderr:\n%s", code, p.Stderr())
@@ -184,20 +184,6 @@ func typeSummary(terminal *support.Terminal) {
 	terminal.WaitFor("the typed summary", support.ShowsAll(firstLine, secondLine))
 }
 
-func bottomRow(s support.Screen) string {
-	rows := s.Rows()
-	return rows[len(rows)-1]
-}
-
-// asking reports whether the bottom row offers y and n, the keys of a question.
-func asking(s support.Screen) bool {
-	hints := strings.Split(strings.TrimSpace(bottomRow(s)), "  ")
-	offers := func(key string) bool {
-		return slices.ContainsFunc(hints, func(hint string) bool { return strings.HasPrefix(hint, key+" ") })
-	}
-	return offers("y") && offers("n")
-}
-
 // pressButton moves the focus to the button named label with Tab and presses Enter. How a focused button
 // looks is the program's choice, so it goes round all buttons once and takes the look that label has at
 // one stop only.
@@ -239,7 +225,7 @@ func nextButton(t *testing.T, terminal *support.Terminal) support.Screen {
 	return terminal.WaitFor("a focused button after Tab", onButton)
 }
 
-func onButton(s support.Screen) bool { return strings.Contains(bottomRow(s), "enter use") }
+func onButton(s support.Screen) bool { return s.Offers("enter use") }
 
 // focus describes what has the focus in Finish by the hint for Tab, which each part words differently,
 // and by the looks of the buttons. A blinking cursor or a message does not change it.
@@ -247,7 +233,7 @@ func focus(t *testing.T, s support.Screen) string {
 	t.Helper()
 	var out strings.Builder
 	for _, hint := range []string{"tab comments", "tab buttons", "tab next"} {
-		fmt.Fprint(&out, strings.Contains(bottomRow(s), hint))
+		fmt.Fprint(&out, s.Offers(hint))
 	}
 	for _, label := range buttons {
 		out.WriteString(buttonLook(t, s, label))

@@ -91,29 +91,6 @@ func waitForAnalysis(terminal *support.Terminal) {
 	terminal.WaitFor("the interface changes in the header", offered)
 }
 
-func bottomRow(s support.Screen) string {
-	rows := s.Rows()
-	return rows[len(rows)-1]
-}
-
-func inList(s support.Screen) bool {
-	row := bottomRow(s)
-	return strings.Contains(row, "enter go to diff") || strings.Contains(row, "enter fold")
-}
-
-func inDiff(s support.Screen) bool { return strings.Contains(bottomRow(s), "tab list") }
-
-func editing(s support.Screen) bool { return strings.Contains(bottomRow(s), "ctrl+s save") }
-
-func focusDiff(terminal *support.Terminal) {
-	screen := terminal.WaitFor("the list or the diff with the focus", func(s support.Screen) bool { return inList(s) || inDiff(s) })
-	if inDiff(screen) {
-		return
-	}
-	terminal.Send(support.KeyTab)
-	terminal.WaitFor("the diff with the focus after Tab", inDiff)
-}
-
 // listPanel is the part of each row left of the first line between panels.
 func listPanel(s support.Screen) []string {
 	rows := s.Rows()
@@ -166,7 +143,7 @@ var lineNumbers = regexp.MustCompile(`^[ \d]*[-+]? `)
 // moveInList moves the cursor from the top of the list down to the row with text.
 func moveInList(terminal *support.Terminal, text string) {
 	const home = "\x1b[H"
-	terminal.WaitFor("the list with the focus", inList)
+	terminal.WaitFor("the list with the focus", support.InList)
 	terminal.Send(home)
 	terminal.WaitFor("the cursor at the top of the list after Home", func(s support.Screen) bool {
 		y, _, found := s.CursorRow()

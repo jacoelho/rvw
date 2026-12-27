@@ -58,7 +58,7 @@ func TestStepsInterfaceAndEarlierComments(t *testing.T) {
 	terminal := w.StartTerminal(support.TerminalOptions{Columns: 140, Rows: 60}, binary, "attach")
 
 	screen := terminal.WaitFor("the list with the focus and its last step file", func(s support.Screen) bool {
-		return inList(s) && listShows(s, "lamp/wick.txt") && listShows(s, "spare")
+		return support.InList(s) && listShows(s, "lamp/wick.txt") && listShows(s, "spare")
 	})
 	if got := listed(screen, append([]string{"spare"}, steps...)); !slices.Equal(got, append(slices.Clone(steps), "spare")) {
 		t.Errorf("the list shows, top to bottom, %q; want the steps in the seed's order before the other files: %q", got, steps)
@@ -182,13 +182,13 @@ func TestReadmeKeys(t *testing.T) {
 	p := w.Start(binary, "uncommitted", "--seed", seed)
 	terminal := w.StartTerminal(support.TerminalOptions{Columns: 160, Rows: 80}, binary, "attach")
 
-	terminal.WaitFor("the first file", func(s support.Screen) bool { return inList(s) && shows("assam")(s) && s.Contains(lateRemark) })
+	terminal.WaitFor("the first file", func(s support.Screen) bool { return support.InList(s) && shows("assam")(s) && s.Contains(lateRemark) })
 	terminal.Send("j")
 	terminal.WaitFor("the second file after j", shows("bancha"))
 	terminal.Send("k")
 	terminal.WaitFor("the first file after k", shows("assam"))
 
-	focusDiff(terminal)
+	terminal.FocusDiff()
 	hunk := hunkAtCursor(terminal.Screen())
 	for _, step := range []struct {
 		key  string
@@ -204,9 +204,9 @@ func TestReadmeKeys(t *testing.T) {
 	}
 
 	terminal.Send("c")
-	terminal.WaitFor("the editor after c", editing)
+	terminal.WaitFor("the editor after c", support.Editing)
 	terminal.Send(support.KeyEscape)
-	terminal.WaitFor("the review without a question after Esc in the empty editor", inDiff)
+	terminal.WaitFor("the review without a question after Esc in the empty editor", support.InDiff)
 
 	p.Must(http.MethodPut, "/api/viewed", fmt.Sprintf(`{"files":[%d],"viewed":true}`, load(p).index(t, "bancha.txt")), http.StatusNoContent)
 	terminal.WaitFor("one viewed file in the header", func(s support.Screen) bool { return s.Contains("1/4 viewed") })
@@ -214,7 +214,7 @@ func TestReadmeKeys(t *testing.T) {
 	terminal.WaitFor("the next file that is not viewed after v", shows("ceylon"))
 	waitViewed(t, p, "v on assam.txt", "assam.txt", "bancha.txt")
 
-	focusDiff(terminal)
+	terminal.FocusDiff()
 	terminal.Send("w")
 	terminal.WaitFor("the start and the end of the long line after w", func(s support.Screen) bool { return s.Contains(start) && s.Contains(end) })
 	terminal.Send("w")
@@ -297,10 +297,10 @@ func TestViewKeysAndKeyWindow(t *testing.T) {
 		terminal.WaitFor(fmt.Sprintf("%s after %q", step.what, step.key), step.shown)
 	}
 
-	focusDiff(terminal)
+	terminal.FocusDiff()
 	fromDiff := readKeyWindow(terminal)
 	terminal.Send(support.KeyTab)
-	terminal.WaitFor("the list with the focus", inList)
+	terminal.WaitFor("the list with the focus", support.InList)
 	fromList := readKeyWindow(terminal)
 	for panel, got := range map[string][]string{"diff": fromDiff, "list": fromList} {
 		for key := range strings.FieldsSeq(readmeKeys + " " + globalKeys + " " + panelKeys) {
@@ -312,10 +312,10 @@ func TestViewKeysAndKeyWindow(t *testing.T) {
 	checkOrder(t, "diff", fromDiff, []string{"n", "s", "V"}, []string{"t", "f"})
 	checkOrder(t, "list", fromList, []string{"t"}, []string{"n", "f"})
 
-	focusDiff(terminal)
+	terminal.FocusDiff()
 	terminal.Resize(40, 30)
 	terminal.WaitFor(`the bottom row "c comment  tab list  ? keys" at 40 columns`, func(s support.Screen) bool {
-		return strings.TrimSpace(bottomRow(s)) == "c comment  tab list  ? keys"
+		return slices.Equal(s.Hints(), []string{"c comment", "tab list", "? keys"})
 	})
 }
 
@@ -347,7 +347,7 @@ func TestSearchFindsFilesLinesAndText(t *testing.T) {
 	binary := support.BuildCurrent(t)
 	w.Start(binary, "uncommitted")
 	terminal := w.StartTerminal(support.TerminalOptions{}, binary, "attach")
-	terminal.WaitFor("the review", inList)
+	terminal.WaitFor("the review", support.InList)
 	search := func(query, what string, found func(rows []string) bool) support.Screen {
 		terminal.Send(keyCtrlK)
 		terminal.WaitFor("the search dialog after Ctrl+K", dialogOpen)

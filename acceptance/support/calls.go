@@ -32,4 +32,12 @@ func (w *World) Calls(name string) []string {
 	return calls
 }
 
+// CheckNotCalled fails the test when a program that RecordCalls set up was called.
+func (w *World) CheckNotCalled(name string) {
+	w.t.Helper()
+	if calls := w.Calls(name); len(calls) != 0 {
+		w.t.Errorf("rvw called %s with %q, want no call", name, calls)
+	}
+}
+
 func (w *World) callLog(name string) string { return filepath.Join(w.Root, name+"-calls") }

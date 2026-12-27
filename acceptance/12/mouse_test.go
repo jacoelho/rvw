@@ -72,10 +72,7 @@ func TestMouseSelectsAFileScrollsAndCommentsOnARange(t *testing.T) {
 	}
 	mouse(terminal, buttonLeft, numbers[len(numbers)-1], released)
 	terminal.Send("c")
-	terminal.WaitFor("an editor after c", func(s support.Screen) bool {
-		rows := s.Rows()
-		return strings.Contains(rows[len(rows)-1], "ctrl+s save")
-	})
+	terminal.WaitFor("an editor after c", support.Editing)
 	terminal.Send("Which harvest?" + support.KeyCtrlS)
 
 	comments := p.WaitComments("a comment", func(c []support.Comment) bool { return len(c) > 0 })

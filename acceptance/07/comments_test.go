@@ -14,8 +14,6 @@ import (
 	"github.com/jacoelho/rvw/acceptance/support"
 )
 
-const editorHint = "ctrl+s save"
-
 // tall shows a 60-line file, its comments and an editor without scrolling.
 var tall = support.TerminalOptions{Columns: 120, Rows: 90}
 
@@ -50,7 +48,7 @@ func TestEscapeAsksBeforeItDropsText(t *testing.T) {
 	terminal.WaitFor("three lines in the editor", kept)
 	ask(terminal, support.KeyEscape)
 	terminal.Send("n")
-	terminal.WaitFor("all three lines in the editor after n", func(s support.Screen) bool { return editing(s) && kept(s) })
+	terminal.WaitFor("all three lines in the editor after n", func(s support.Screen) bool { return support.Editing(s) && kept(s) })
 	ask(terminal, support.KeyEscape)
 	terminal.Send("y")
 	terminal.WaitFor("no editor and no text after y", func(s support.Screen) bool {
@@ -77,7 +75,7 @@ func TestQuitWarnsOnlyAboutUnsavedText(t *testing.T) {
 		t.Errorf("the quit question with an empty editor warns about unsaved text:\n%s", s)
 	}
 	terminal.Send("n")
-	terminal.WaitFor("the empty editor after n", editing)
+	terminal.WaitFor("the empty editor after n", support.Editing)
 
 	terminal.Send("half a thou")
 	written := inOrder(leaf(5), "half a thou", leaf(6))
@@ -86,7 +84,7 @@ func TestQuitWarnsOnlyAboutUnsavedText(t *testing.T) {
 		t.Errorf("the quit question does not say that unsaved text will be lost:\n%s", s)
 	}
 	terminal.Send("n")
-	terminal.WaitFor("the text in the editor after n", func(s support.Screen) bool { return editing(s) && written(s) })
+	terminal.WaitFor("the text in the editor after n", func(s support.Screen) bool { return support.Editing(s) && written(s) })
 	ask(terminal, support.KeyCtrlC)
 	terminal.Send("y")
 	if code := terminal.WaitExit(); code != 0 {
@@ -105,12 +103,12 @@ func TestEditAndDeleteAgentComments(t *testing.T) {
 	focusDiff(terminal)
 	terminal.WaitFor("both agent comments", func(s support.Screen) bool { return s.Contains("return") && s.Contains("Warm the pot.") })
 	onComment := func(s support.Screen) bool {
-		return strings.Contains(bottomRow(s), "enter edit") && strings.Contains(bottomRow(s), "x delete")
+		return s.Offers("enter edit") && s.Offers("x delete")
 	}
 
 	terminal.MoveCursorDown("the keys of the first comment in the bottom row", onComment)
 	terminal.Send(support.KeyEnter)
-	terminal.WaitFor("an editor", editing)
+	terminal.WaitFor("an editor", support.Editing)
 	terminal.Send(strings.Repeat(support.KeyDown, 3) + support.KeyEnd + "!" + support.KeyCtrlS)
 	p.WaitComments("the edited first comment", func(comments []support.Comment) bool {
 		return slices.ContainsFunc(comments, func(c support.Comment) bool { return c.Author == "human" })
@@ -267,43 +265,24 @@ func checkComments(t *testing.T, got []support.Comment, want ...support.Comment)
 	}
 }
 
-func bottomRow(s support.Screen) string {
-	rows := s.Rows()
-	return rows[len(rows)-1]
-}
-
-func editing(s support.Screen) bool { return strings.Contains(bottomRow(s), editorHint) }
-
-// asking reports whether the bottom row offers y and n, the keys of a question.
-func asking(s support.Screen) bool {
-	hints := strings.Split(strings.TrimSpace(bottomRow(s)), "  ")
-	offers := func(key string) bool {
-		return slices.ContainsFunc(hints, func(hint string) bool { return strings.HasPrefix(hint, key+" ") })
-	}
-	return offers("y") && offers("n")
-}
-
 // closed reports whether neither an editor nor a question is open.
 func closed(s support.Screen) bool {
-	return strings.Contains(bottomRow(s), "? keys") && !editing(s) && !asking(s)
+	return s.Offers("? keys") && !support.Editing(s) && !support.Asking(s)
 }
 
 func ask(terminal *support.Terminal, key string) support.Screen {
 	terminal.Send(key)
-	return terminal.WaitFor(fmt.Sprintf("a question after %q", key), asking)
+	return terminal.WaitFor(fmt.Sprintf("a question after %q", key), support.Asking)
 }
 
 func openEditor(terminal *support.Terminal) {
 	terminal.Send("c")
-	terminal.WaitFor("an editor after c", editing)
+	terminal.WaitFor("an editor after c", support.Editing)
 }
 
 func focusDiff(terminal *support.Terminal) {
-	terminal.WaitFor("the list with the focus", func(s support.Screen) bool { return strings.Contains(bottomRow(s), "enter go to diff") })
-	terminal.Send(support.KeyTab)
-	terminal.WaitFor("the diff with the focus", func(s support.Screen) bool {
-		return strings.Contains(bottomRow(s), "tab list") && support.CursorOn("leaf")(s)
-	})
+	terminal.FocusDiff()
+	terminal.WaitFor("the cursor on a leaf of the diff", support.CursorOn("leaf"))
 }
 
 func inOrder(texts ...string) func(support.Screen) bool {

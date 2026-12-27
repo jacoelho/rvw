@@ -128,9 +128,5 @@ func TestAttachRefusesAnotherVersion(t *testing.T) {
 
 func changedWorld(t *testing.T) *support.World {
 	t.Helper()
-	w := support.NewWorld(t)
-	w.Write("kettle.txt", "boils slowly\n")
-	w.Commit("base")
-	w.Write("kettle.txt", "boils at once\n")
-	return w
+	return support.NewChangedWorld(t, "kettle.txt", "boils slowly\n", "boils at once\n")
 }
