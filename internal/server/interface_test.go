@@ -64,6 +64,10 @@ func TestInterfaceChanges(t *testing.T) {
 		Old *quoteDTO `json:"old"`
 		New *quoteDTO `json:"new"`
 	}
+	resp = f.do(http.MethodGet, "/api/interface/quotes?"+strings.Repeat("i=x&", 129), "")
+	if resp.status != http.StatusBadRequest || strings.TrimSpace(string(resp.body)) != "give 1 to 128 i parameters" {
+		t.Errorf("129 wrong indexes: status %d, body %q; want 400 that names the limit", resp.status, resp.body)
+	}
 	resp = f.do(http.MethodGet, "/api/interface/quotes?i=1&i=0", "")
 	f.mustStatus(resp, http.StatusOK, "interface quotes")
 	var got []ifaceQuoteDTO

@@ -109,6 +109,9 @@ func (s *Server) getDerivedQuotes(ctx context.Context, g *generation, r h.Reques
 	if err != nil {
 		return nil, err
 	}
+	if err = s.takeSlot(ctx); err != nil {
+		return nil, err
+	}
 	asked := make([]iface.Derived, len(indexes))
 	for k, i := range indexes {
 		asked[k] = derived[i]

@@ -20,10 +20,9 @@ func (s *Server) getSearch(ctx context.Context, g *generation, r h.Request[h.Emp
 	if len(texts) != 1 {
 		return reviewapi.SearchResult{}, refuse(http.StatusBadRequest, "q must be given once")
 	}
-	if err := s.acquire(ctx); err != nil {
+	if err := s.takeSlot(ctx); err != nil {
 		return reviewapi.SearchResult{}, err
 	}
-	defer s.release()
 	res, err := g.snap.Search(ctx, texts[0])
 	if err != nil {
 		return reviewapi.SearchResult{}, err

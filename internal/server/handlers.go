@@ -209,6 +209,9 @@ func (s *Server) getFile(ctx context.Context, g *generation, r h.Request[h.Empty
 	}); err != nil {
 		return reviewapi.FileDiff{}, err
 	}
+	if err := s.takeSlot(ctx); err != nil {
+		return reviewapi.FileDiff{}, err
+	}
 	d, scope, unavailable, err := g.fileDiff(ctx, i, asked)
 	if err != nil {
 		return reviewapi.FileDiff{}, err
@@ -368,6 +371,9 @@ func (s *Server) getContext(ctx context.Context, g *generation, r h.Request[h.Em
 	if to < from {
 		return reviewapi.ContextLines{}, refuse(http.StatusBadRequest, "to is before from")
 	}
+	if err := s.takeSlot(ctx); err != nil {
+		return reviewapi.ContextLines{}, err
+	}
 	d, scope, _, err := g.fileDiff(ctx, i, asked)
 	if err != nil {
 		return reviewapi.ContextLines{}, err
@@ -443,10 +449,9 @@ func (s *Server) createComment(ctx context.Context, r h.Request[h.RawBody]) (rev
 	}
 	if k := p.Kind(); k == review.TargetLine || k == review.TargetRange {
 		// Validating a line reads the file's diff, so it shares the file-view bound.
-		if err = s.acquire(ctx); err != nil {
+		if err = s.takeSlot(ctx); err != nil {
 			return review.Comment{}, err
 		}
-		defer s.release()
 	}
 	return s.cfg.Session.CreateComment(ctx, r.HTTP().PathValue("id"), p, req.Body)
 }
@@ -548,6 +553,10 @@ const maxQuoteIDs = 128
 
 // quoteIndexes reads the name parameters of a quotes request: 1 to maxQuoteIDs indexes below n, each of kind.
 func quoteIndexes(r h.Request[h.Empty], name, kind string, n int) ([]int, error) {
+	wrongCount := refuse(http.StatusBadRequest, fmt.Sprintf("give 1 to %d %s parameters", maxQuoteIDs, name))
+	if len(r.HTTP().URL.Query()[name]) > maxQuoteIDs {
+		return nil, wrongCount
+	}
 	var indexes []int
 	if err := r.Parse(func(p *h.Params) {
 		indexes = p.QueryAll(name, func(v string) (int, error) {
@@ -560,8 +569,8 @@ func quoteIndexes(r h.Request[h.Empty], name, kind string, n int) ([]int, error)
 	}); err != nil {
 		return nil, err
 	}
-	if len(indexes) == 0 || len(indexes) > maxQuoteIDs {
-		return nil, refuse(http.StatusBadRequest, fmt.Sprintf("give 1 to %d %s parameters", maxQuoteIDs, name))
+	if len(indexes) == 0 {
+		return nil, wrongCount
 	}
 	return indexes, nil
 }
@@ -571,6 +580,9 @@ func quoteIndexes(r h.Request[h.Empty], name, kind string, n int) ([]int, error)
 func (s *Server) getInterfaceQuotes(ctx context.Context, _ *generation, r h.Request[h.Empty]) ([]reviewapi.InterfaceQuote, error) {
 	indexes, err := quoteIndexes(r, "i", "an interface change", len(s.cfg.Session.InterfaceChanges()))
 	if err != nil {
+		return nil, err
+	}
+	if err = s.takeSlot(ctx); err != nil {
 		return nil, err
 	}
 	quotes, err := s.cfg.Session.InterfaceQuotes(ctx, indexes)
@@ -603,6 +615,9 @@ func toQuoteJSON(q *review.Quote) *reviewapi.Quote {
 
 // getResult returns the Markdown result of the current draft for Copy.
 func (s *Server) getResult(ctx context.Context, _ *generation, _ h.Request[h.Empty]) (h.Stream, error) {
+	if err := s.takeSlot(ctx); err != nil {
+		return h.Stream{}, err
+	}
 	res, err := s.cfg.Session.Result(ctx)
 	if err != nil {
 		return h.Stream{}, err

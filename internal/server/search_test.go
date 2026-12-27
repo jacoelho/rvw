@@ -123,6 +123,7 @@ func TestSearchRejectsInvalidText(t *testing.T) {
 		"empty":     "?q=",
 		"two runes": "?q=ab",
 		"q twice":   "?q=abc&q=abc",
+		"too long":  "?q=" + strings.Repeat("a", 257),
 		"not UTF-8": "?q=ab%FFcd",
 	} {
 		r := f.do(http.MethodGet, "/api/search"+query, "")
@@ -235,6 +236,22 @@ func TestInvalidSearchTakesNoSlot(t *testing.T) {
 	r := await(t, sendAsync(f, "/api/search?q=ab"), "invalid search while both slots are held")
 	if r.status != http.StatusBadRequest {
 		t.Errorf("status %d, want 400", r.status)
+	}
+}
+
+// TestMalformedRequestTakesNoSlot: a request that is certain to be refused gets its reply while both slots are held.
+func TestMalformedRequestTakesNoSlot(t *testing.T) {
+	f := newFixture(t, smallRepo(t), fixtureOptions{})
+	f.serveHandler()
+	holdBothSlots(t, f)
+	for path, want := range map[string]int{
+		"/api/file": http.StatusBadRequest, "/api/file?i=99": http.StatusNotFound, "/api/file/context?i=0&from=2&to=1": http.StatusBadRequest,
+		"/api/code?side=bad&path=a.txt": http.StatusBadRequest, "/api/interface/quotes?i=x": http.StatusBadRequest,
+		"/api/interface/derived/quotes?d=x": http.StatusBadRequest,
+	} {
+		if r := await(t, sendAsync(f, path), path+" while both slots are held"); r.status != want {
+			t.Errorf("%s: status %d, want %d", path, r.status, want)
+		}
 	}
 }
 

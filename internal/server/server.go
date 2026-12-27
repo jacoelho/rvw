@@ -239,22 +239,6 @@ func (s *Server) Abandon() Outcome {
 	return Interrupted
 }
 
-// acquire takes a file slot, or returns why it could not before ctx ended. Every handler that runs
-// git holds a slot while it does, with four exceptions: Finish, which the session phase serialises
-// and whose delivery must not wait behind UI reads; a refresh, beside which no slot holder runs; the
-// change check, which runs one at a time and at most once per check interval; and questions to a
-// language server, which have slots of their own.
-func (s *Server) acquire(ctx context.Context) error {
-	select {
-	case s.slots <- struct{}{}:
-		return nil
-	case <-ctx.Done():
-		return fmt.Errorf("wait for a file slot: %w", context.Cause(ctx))
-	}
-}
-
-func (s *Server) release() { <-s.slots }
-
 func (s *Server) end(o Outcome) {
 	s.endOnce.Do(func() { s.ended <- o })
 }

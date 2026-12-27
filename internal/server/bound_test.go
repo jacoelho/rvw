@@ -3,8 +3,10 @@ package server
 import (
 	"context"
 	"errors"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
@@ -77,5 +79,21 @@ func TestAnalysisWaitsForTheSessionReply(t *testing.T) {
 	}))).Do(http.MethodGet, "/api/session", nil)
 	if !served() {
 		t.Error("analysis may not start after the session reply")
+	}
+}
+
+func TestPanicIsLoggedWithItsStack(t *testing.T) {
+	var log strings.Builder
+	s := Server{log: slog.New(slog.NewTextHandler(&log, nil))}
+	router, err := h.New(h.Config{OnError: s.logFailure})
+	if err != nil {
+		t.Fatal(err)
+	}
+	router.Get("/api/file", func(context.Context, h.Request[h.Empty]) (h.Response[h.Empty], error) { panic("boom") })
+	htest.New(t, router).Do(http.MethodGet, "/api/file", nil).Expect(t, http.StatusInternalServerError)
+	for _, want := range []string{"boom", "path=/api/file", "TestPanicIsLoggedWithItsStack"} {
+		if !strings.Contains(log.String(), want) {
+			t.Errorf("the log lacks %q:\n%s", want, log.String())
+		}
 	}
 }

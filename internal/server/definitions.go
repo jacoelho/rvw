@@ -64,6 +64,9 @@ func (s *Server) getCode(ctx context.Context, g *generation, r h.Request[h.Empty
 	}); err != nil {
 		return reviewapi.ContextLines{}, err
 	}
+	if err := s.takeSlot(ctx); err != nil {
+		return reviewapi.ContextLines{}, err
+	}
 	data, err := g.snap.Tree(side).Read(ctx, path)
 	if err != nil {
 		return reviewapi.ContextLines{}, err

@@ -44,8 +44,7 @@ func (s *Server) handler(addr string) (http.Handler, error) {
 	}
 	r.Use(s.authenticated(addr))
 	bound := r.Group("", h.Use(s.unrefreshed))
-	shown := bound.Group("", h.Use(s.named))
-	slot := h.Use(s.slotted)
+	shown := bound.Group("", h.Use(s.named, s.slotted))
 
 	// Requests that read a generation's file indexes or facts, or write the draft, are bound to the
 	// generation the client shows; the session document is the current one's. A question to a language server names
@@ -55,14 +54,14 @@ func (s *Server) handler(addr string) (http.Handler, error) {
 	shown.Get("/api/draft", s.about(s.getDraft))
 	shown.Get("/api/arrangement", s.about(s.getArrangement))
 	shown.Get("/api/files", s.about(s.getFiles))
-	shown.Get("/api/file", s.about(s.getFile), slot)
-	shown.Get("/api/file/context", s.about(s.getContext), slot)
+	shown.Get("/api/file", s.about(s.getFile))
+	shown.Get("/api/file/context", s.about(s.getContext))
 	r.Get("/api/file/symbols", s.asking(s.getSymbols))
 	r.Get("/api/file/definitions", s.asking(s.getDefinitions))
-	shown.Get("/api/code", s.about(s.getCode), slot)
-	shown.Get("/api/interface/quotes", s.about(s.getInterfaceQuotes), slot)
+	shown.Get("/api/code", s.about(s.getCode))
+	shown.Get("/api/interface/quotes", s.about(s.getInterfaceQuotes))
 	shown.Get("/api/interface/derived", s.about(s.getDerived))
-	shown.Get("/api/interface/derived/quotes", s.about(s.getDerivedQuotes), slot)
+	shown.Get("/api/interface/derived/quotes", s.about(s.getDerivedQuotes))
 	shown.Get("/api/packages", s.about(s.getPackages))
 	shown.Get("/api/search", s.about(s.getSearch))
 	shown.Put("/api/comments/{id}", s.about(s.putComment), h.Consumes(jsonType))
@@ -72,7 +71,7 @@ func (s *Server) handler(addr string) (http.Handler, error) {
 	shown.Put("/api/hide-whitespace", s.about(s.putHideWhitespace))
 	shown.Post("/api/earlier/{eid}/copy", s.about(s.postEarlierCopy))
 	shown.Put("/api/summary", s.about(s.putSummary))
-	shown.Get("/api/result.md", s.about(s.getResult), slot)
+	shown.Get("/api/result.md", s.about(s.getResult))
 	shown.Post("/api/finish", s.about(s.postFinish), h.Use(s.ending))
 	r.Post("/api/refresh", s.postRefresh)
 	r.Post("/api/cancel", s.postCancel, h.Use(s.ending))
@@ -160,16 +159,39 @@ func decide(ctx context.Context, o Outcome) {
 	}
 }
 
-// slotted serves next in a file slot, held until the reply is written.
+type slotKey struct{}
+
+// slotted serves next, which may take a file slot with takeSlot, and frees that slot once the reply is written.
 func (s *Server) slotted(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if err := s.acquire(r.Context()); err != nil {
-			http.Error(w, cancelled, http.StatusServiceUnavailable)
-			return
-		}
-		defer s.release()
-		next.ServeHTTP(w, r)
+		var held bool
+		defer func() {
+			if held {
+				<-s.slots
+			}
+		}()
+		next.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), slotKey{}, &held)))
 	})
+}
+
+// takeSlot takes a file slot for the request of ctx, served by slotted, or returns why it could not before ctx
+// ended. A handler takes it once, after its input is valid, so a refused request neither waits nor holds a slot.
+// Every handler that runs git takes one, with four exceptions: Finish, which the session phase serialises
+// and whose delivery must not wait behind UI reads; a refresh, beside which no slot holder runs; the
+// change check, which runs one at a time and at most once per check interval; and questions to a
+// language server, which have slots of their own.
+func (s *Server) takeSlot(ctx context.Context) error {
+	held, ok := ctx.Value(slotKey{}).(*bool)
+	if !ok {
+		return errors.New("the request's route has no file slot")
+	}
+	select {
+	case s.slots <- struct{}{}:
+		*held = true
+		return nil
+	case <-ctx.Done():
+		return fmt.Errorf("wait for a file slot: %w", context.Cause(ctx))
+	}
 }
 
 // endpoint answers a request about g.
