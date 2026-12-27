@@ -120,13 +120,18 @@ func authorOf(s string) (Author, error) {
 	}
 }
 
-// encodeDraft is the persisted form of st; comments are in result order.
-func encodeDraft(st state, comments []Comment, viewed []viewedFile) draftFile {
+// encode is st, whose file indexes refer to snap, as a draft file; comments are in result order.
+func encode(snap *source.Snapshot, st state) draftFile {
 	d := draftFile{
 		Version: draftVersion, Summary: st.summary, HideWhitespace: st.hideWhitespace,
-		Comments: make([]draftComment, 0, len(comments)), Viewed: viewed,
+		Comments: make([]draftComment, 0, len(st.comments)), Viewed: []viewedFile{},
 	}
-	for _, c := range comments {
+	for i := range snap.FileCount() {
+		if m, ok := st.viewed[i]; ok {
+			d.Viewed = append(d.Viewed, viewedFileOf(snap.File(i), m))
+		}
+	}
+	for _, c := range sorted(st) {
 		d.Comments = append(d.Comments, draftComment{
 			ID: c.ID, Author: string(c.Author), Target: draftTargetOf(c.Target), Body: c.Body, Seq: c.Seq,
 			CopiedFrom: c.CopiedFrom,

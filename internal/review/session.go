@@ -449,17 +449,6 @@ func (s *Session) commit(next state) error {
 	return nil
 }
 
-// encode is st, whose file indexes refer to snap, as a draft file.
-func encode(snap *source.Snapshot, st state) draftFile {
-	viewed := []viewedFile{}
-	for i := range snap.FileCount() {
-		if m, ok := st.viewed[i]; ok {
-			viewed = append(viewed, viewedFileOf(snap.File(i), m))
-		}
-	}
-	return encodeDraft(st, sorted(st), viewed)
-}
-
 // sorted returns comments in result order, by Comment.SortKey.
 func sorted(st state) []Comment {
 	out := slices.Collect(maps.Values(st.comments))
