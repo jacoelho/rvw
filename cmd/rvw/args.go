@@ -27,7 +27,8 @@ Options:
   --json             print the review result as JSON instead of Markdown
   --seed <file|->    add agent comments from a JSON seed document (- reads stdin;
                      name a file starting with - as ./-x)
-  --no-lsp           do not start language servers; changed symbols are then not available
+  --no-lsp           do not start language servers; changed symbols and
+                     definitions are then not available
   -h, --help         show this help
 
 Started by a person in a terminal, rvw shows the review there. Started by an agent in Rex or herdr,

@@ -265,6 +265,16 @@ func (t text) offset(p position) int {
 	return at
 }
 
+// position returns the server's position of a byte offset.
+func (t text) position(at int, units func(rune) int) position {
+	moved := 0
+	for _, r := range string(t.data[:at]) {
+		moved += units(r)
+	}
+	line := sort.SearchInts(t.starts, moved+1) - 1
+	return position{Line: line, Character: moved - t.starts[line]}
+}
+
 func (t text) extent(s span) (extent, error) {
 	start, end := t.offset(s.Start), t.offset(s.End)
 	if start < 0 || end < start {

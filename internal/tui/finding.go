@@ -276,6 +276,13 @@ func (m *root) closeDialog() {
 	m.dialog = dialogNone
 	m.searchRead.stop()
 	m.symbolsRead.stop()
+	m.definitionsRead.stop()
+}
+
+// askQuit replaces the open dialog, whose late reply would otherwise replace the question.
+func (m *root) askQuit() {
+	m.closeDialog()
+	m.dialog = dialogQuit
 }
 
 // symbolsAt is what the changed symbols window lists and where its cursor is.

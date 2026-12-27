@@ -1,6 +1,7 @@
-// Package lsp asks a language's own language server for the declarations of one file. The
-// server is told only the text it is given: it starts in an empty directory, without a workspace, and
-// lives for one question. What else it reads, writes or fetches is up to the program the user installed.
+// Package lsp asks a language's own language server about source: for the declarations of one text, or for
+// what the names on a line of a project mean. The server starts in an empty directory and lives for one
+// question. Only a question about names tells it where the project is. What it reads, writes, runs or
+// fetches is up to the program the user installed and to the project's own configuration.
 package lsp
 
 import (
@@ -21,8 +22,10 @@ import (
 )
 
 const (
-	// timeout bounds one question, including the server's start.
-	timeout = 10 * time.Second
+	// symbolsTimeout and namesTimeout bound one question, including the server's start. A question about names
+	// waits for the server to load a project.
+	symbolsTimeout = 10 * time.Second
+	namesTimeout   = 2 * time.Minute
 	// killDelay bounds the wait for the pipes of a killed server.
 	killDelay = time.Second
 	// maxStderr is how much of a server's error output is kept to explain a failure.
@@ -35,9 +38,11 @@ type Server struct {
 	name, needs           string
 	languageID, extension string // for the one document that a server is given
 	separator             string
+	project               string // the file that marks a project's directory
 	args                  []string
 	bareVariables         bool // a variable's range leaves out its statement, and imports are variables
 	loneCR                bool // a CR without LF ends a line (LSP 3.17, Text Documents); the others count only LF
+	reportsLoading        bool // it sends serverStatus, and its answers are incomplete until that is quiescent
 }
 
 // Name returns the name of the server's program.
@@ -47,9 +52,12 @@ func (s Server) Name() string { return s.name }
 func For(id language.ID) (Server, bool) {
 	switch id {
 	case language.Go:
-		return Server{name: "gopls", args: []string{"serve"}, needs: "gopls", languageID: "go", extension: ".go", separator: "."}, true
+		return Server{name: "gopls", args: []string{"serve"}, needs: "gopls", languageID: "go", extension: ".go", separator: ".", project: "go.mod"}, true
 	case language.Rust:
-		return Server{name: "rust-analyzer", needs: "rust-analyzer", languageID: "rust", extension: ".rs", separator: "::"}, true
+		return Server{
+			name: "rust-analyzer", needs: "rust-analyzer", languageID: "rust", extension: ".rs", separator: "::", project: "Cargo.toml",
+			reportsLoading: true, initializationOptions: quietRust,
+		}, true
 	case language.TypeScript:
 		return typeScript("typescript", ".ts"), true
 	case language.TSX:
@@ -59,13 +67,22 @@ func For(id language.ID) (Server, bool) {
 	}
 }
 
+// quietRust turns off what rust-analyzer builds or writes for a project: its build scripts and macros, its
+// checks, and a missing Cargo.lock.
+var quietRust = object{
+	"cargo":       object{"buildScripts": disabled, "metadataExtraArgs": []string{"--locked"}},
+	"checkOnSave": false,
+	"procMacro":   disabled,
+}
+
+var disabled = object{"enable": false}
+
 func typeScript(languageID, extension string) Server {
-	// Declarations need no type definitions. Without the tsserver setting automaticTypeAcquisition, tsc
-	// installs them with npm (decision Q-79).
+	// Without the tsserver setting automaticTypeAcquisition, tsc installs type definitions with npm (decision Q-79).
 	options := object{"userPreferences": object{"tsserver": object{"automaticTypeAcquisition": object{"enabled": false}}}}
 	return Server{
 		name: "tsc", args: []string{"--lsp", "--stdio"}, needs: "tsc 7 or later",
-		languageID: languageID, extension: extension, separator: ".",
+		languageID: languageID, extension: extension, separator: ".", project: "tsconfig.json",
 		initializationOptions: options, bareVariables: true, loneCR: true,
 	}
 }
@@ -76,21 +93,26 @@ func (s Server) Symbols(ctx context.Context, data []byte) ([]outline.Symbol, err
 	if !utf8.Valid(data) {
 		return nil, errors.New("the file is not valid UTF-8")
 	}
-	path, err := exec.LookPath(s.name)
-	if err != nil {
-		return nil, fmt.Errorf("%s is not on PATH", s.needs)
-	}
-	found, err := s.ask(ctx, path, data)
+	var found answer
+	err := s.ask(ctx, symbolsTimeout, func(c *conn, dir string) (err error) {
+		found, err = s.documentSymbols(c, dir, data)
+		return err
+	})
 	if err != nil {
 		return nil, err
 	}
 	return s.symbols(data, found)
 }
 
-func (s Server) ask(ctx context.Context, path string, data []byte) (found answer, err error) {
+// ask runs the server for one question, which gets the empty directory that the server starts in.
+func (s Server) ask(ctx context.Context, timeout time.Duration, question func(c *conn, dir string) error) (err error) {
+	path, err := exec.LookPath(s.name)
+	if err != nil {
+		return fmt.Errorf("%s is not on PATH", s.needs)
+	}
 	dir, err := os.MkdirTemp("", "rvw-lsp-")
 	if err != nil {
-		return answer{}, err
+		return err
 	}
 	defer func() { err = errors.Join(err, os.RemoveAll(dir)) }()
 	ctx, cancel := context.WithTimeout(ctx, timeout)
@@ -106,41 +128,43 @@ func (s Server) ask(ctx context.Context, path string, data []byte) (found answer
 	cmd.Stderr = stderr
 	in, err := cmd.StdinPipe()
 	if err != nil {
-		return answer{}, err
+		return err
 	}
 	out, err := cmd.StdoutPipe()
 	if err != nil {
-		return answer{}, err
+		return err
 	}
 	if err = cmd.Start(); err != nil {
-		return answer{}, fmt.Errorf("start %s: %w", s.name, err)
+		return fmt.Errorf("start %s: %w", s.name, err)
 	}
-	found, err = s.documentSymbols(newConn(in, out), dir, data)
+	c := newConn(in, out)
+	err = question(c, dir)
 	late := ctx.Err()
 	cancel()
 	waitErr := cmd.Wait()
+	c.close()
 	leftErr := endGroup(cmd.Process.Pid)
 	// The server was killed, so its status says nothing. There is none when waiting itself failed.
 	if cmd.ProcessState == nil {
-		return answer{}, fmt.Errorf("wait for %s: %w", s.name, waitErr)
+		return fmt.Errorf("wait for %s: %w", s.name, waitErr)
 	}
 	if leftErr != nil {
-		return answer{}, fmt.Errorf("%s: %w", s.name, leftErr)
+		return fmt.Errorf("%s: %w", s.name, leftErr)
 	}
 	switch {
 	case err == nil:
-		return found, nil
+		return nil
 	case errors.Is(late, context.DeadlineExceeded):
-		return answer{}, fmt.Errorf("%s did not answer within %s", s.name, timeout)
+		return fmt.Errorf("%s did not answer within %s", s.name, timeout)
 	case late != nil:
-		return answer{}, late
+		return late
 	case errors.Is(err, errNotServer):
 		if why, _, _ := strings.Cut(strings.TrimSpace(stderr.kept.String()), "\n"); why != "" {
-			return answer{}, fmt.Errorf("%s is not on PATH; the program found there says: %s", s.needs, strings.TrimSuffix(why, "."))
+			return fmt.Errorf("%s is not on PATH; the program found there says: %s", s.needs, strings.TrimSuffix(why, "."))
 		}
-		return answer{}, fmt.Errorf("%s is not on PATH; the program found there does not speak the language server protocol", s.needs)
+		return fmt.Errorf("%s is not on PATH; the program found there does not speak the language server protocol", s.needs)
 	default:
-		return answer{}, fmt.Errorf("%s: %w", s.name, err)
+		return fmt.Errorf("%s: %w", s.name, err)
 	}
 }
 

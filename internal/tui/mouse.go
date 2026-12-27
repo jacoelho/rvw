@@ -69,6 +69,9 @@ func (m *root) wheel(at tea.Mouse) {
 	switch {
 	case m.dialog == dialogKeys, m.dialog == dialogMoved:
 		m.keysTop += down * wheelRows
+	case m.dialog == dialogCode:
+		m.scrollCode(down * wheelRows)
+		m.codeSideways(right * sidewaysStep)
 	case m.dialog != dialogNone:
 		m.move(down)
 	case m.finish != nil:

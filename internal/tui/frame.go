@@ -195,6 +195,10 @@ func (m *root) frame() string {
 		return m.searchBox(screen)
 	case dialogSymbols:
 		return m.symbolsBox(screen)
+	case dialogDefinitions:
+		return m.definitionsBox(screen)
+	case dialogCode:
+		return m.codeBox(screen)
 	case dialogNone:
 	}
 	return screen
@@ -543,6 +547,7 @@ func (m *root) overlay(screen, title string, text []string) string {
 
 // box draws a border with a title around lines that are width cells wide, over the screen.
 func (m *root) box(screen, title string, text []string, width int) string {
+	title = trimEnd(m.theme.Meter.Fit(title, width-1))
 	lines := []string{"╭─ " + title + " " + strings.Repeat("─", max(0, width-m.theme.Meter.Width(title)-1)) + "╮"}
 	for _, l := range text {
 		lines = append(lines, "│ "+l+" │")

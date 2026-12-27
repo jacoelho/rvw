@@ -41,6 +41,8 @@ const (
 	dialogNeighbours
 	dialogSearch
 	dialogSymbols
+	dialogDefinitions // the names on a line
+	dialogCode        // where one of them is defined or implemented
 	dialogMoved
 	dialogEnded // the review is over, and the human has yet to read how
 )
@@ -75,26 +77,28 @@ type root struct { //nolint:govet // fieldalignment: grouped by what the fields 
 	loaded      bool
 	reloading   bool // a review request is running
 
-	fileRead     read
-	contextRead  read
-	rowsRead     read
-	searchRead   read
-	symbolsRead  read
-	pageRead     read
-	quoteRead    read
-	packagesRead read
-	drawingReads [viewPackages + 1]read // by the view of the drawing
-	wanted       int                    // file of the last request
-	shown        int                    // file in the diff view, or none
-	file         reviewapi.FileDiff     // of shown
-	placeholder  string                 // in the place of the file while there is none
-	seek         seek
+	fileRead        read
+	contextRead     read
+	rowsRead        read
+	searchRead      read
+	symbolsRead     read
+	definitionsRead read // also for the code of their window
+	pageRead        read
+	quoteRead       read
+	packagesRead    read
+	drawingReads    [viewPackages + 1]read // by the view of the drawing
+	wanted          int                    // file of the last request
+	shown           int                    // file in the diff view, or none
+	file            reviewapi.FileDiff     // of shown
+	placeholder     string                 // in the place of the file while there is none
+	seek            seek
 
-	filter    string          // what the list is filtered by
-	filtering *lineedit.Model // nil when the filter does not have the keys
-	unmatched string          // the filter that matches no file
-	search    *palette.Model  // of dialogSearch
-	symbols   symbolsAt
+	filter      string          // what the list is filtered by
+	filtering   *lineedit.Model // nil when the filter does not have the keys
+	unmatched   string          // the filter that matches no file
+	search      *palette.Model  // of dialogSearch
+	symbols     symbolsAt
+	definitions definitionsAt
 
 	outdated       bool                // the change moved on after this snapshot
 	round          string              // what happened since the previous views, empty when nothing did
@@ -202,6 +206,8 @@ func (m *root) update(msg tea.Msg) tea.Cmd {
 		return m.contextLoaded(msg)
 	case symbolsLoaded:
 		return m.symbolsLoaded(msg)
+	case definitionsLoaded, codeLoaded:
+		return m.readInDefinitions(msg)
 	case filesFound:
 		return m.filesFound(msg)
 	case matchesFound:
@@ -314,7 +320,7 @@ func (m *root) showReview(msg reviewLoaded) tea.Cmd {
 	m.showNoFile(loadingText)
 	m.outdated, m.movedClosed, m.roundClosed, m.scope = false, false, false, reviewapi.ScopeSince
 	m.whitespace, m.whitespaceDone = nil, false
-	for _, r := range []*read{&m.fileRead, &m.contextRead, &m.rowsRead, &m.searchRead, &m.symbolsRead, &m.pageRead, &m.quoteRead, &m.packagesRead} {
+	for _, r := range []*read{&m.fileRead, &m.contextRead, &m.rowsRead, &m.searchRead, &m.symbolsRead, &m.definitionsRead, &m.pageRead, &m.quoteRead, &m.packagesRead} {
 		r.stop()
 	}
 	for i := range m.drawingReads {
@@ -390,7 +396,7 @@ func (m *root) follow() tea.Cmd {
 // showNoFile puts a text where the file was, and closes the window about the file.
 func (m *root) showNoFile(text string) {
 	m.shown, m.placeholder = none, text
-	if m.dialog == dialogSymbols {
+	if m.dialog == dialogSymbols || m.dialog == dialogDefinitions || m.dialog == dialogCode {
 		m.closeDialog()
 	}
 }
@@ -408,8 +414,12 @@ func (m *root) showFile(msg fileLoaded) tea.Cmd {
 	m.diff.Show(m.session.Files[m.shown], msg.diff)
 	m.showComments()
 	arrived := m.arrive()
-	if m.dialog == dialogSymbols {
+	switch m.dialog {
+	case dialogSymbols:
 		return tea.Batch(arrived, m.loadSymbols())
+	case dialogDefinitions, dialogCode:
+		m.closeDialog()
+	default:
 	}
 	return arrived
 }
@@ -510,6 +520,10 @@ func (m *root) mode() mode {
 		return modeSearch
 	case dialogSymbols:
 		return modeSymbols
+	case dialogDefinitions:
+		return modeDefinitions
+	case dialogCode:
+		return modeCode
 	case dialogMoved:
 		return modeMoved
 	case dialogEnded:
@@ -619,7 +633,7 @@ func (m *root) act(a action) tea.Cmd {
 	case actSplit:
 		m.diff.ToggleSplit()
 	case actAskQuit:
-		m.dialog = dialogQuit
+		m.askQuit()
 	case actClose:
 		m.closeDialog()
 	case actQuit:
@@ -711,6 +725,8 @@ func (m *root) actOnReview(a action) tea.Cmd {
 		return m.openSymbol()
 	case actOtherSide:
 		m.symbols.old = !m.symbols.old
+	case actDefinitions, actOpenName, actOtherPlaces, actNextPlace, actPreviousPlace, actOpenPlace:
+		return m.actInDefinitions(a)
 	default:
 	}
 	return nil
@@ -720,6 +736,10 @@ func (m *root) sideways(a action) {
 	step := sidewaysStep
 	if a == actLeft {
 		step = -step
+	}
+	if m.dialog == dialogCode {
+		m.codeSideways(step)
+		return
 	}
 	if charts := m.charts(); charts != nil {
 		charts.drawing.Sideways(step)
@@ -774,6 +794,10 @@ func (m *root) move(n int) tea.Cmd {
 		m.search.Move(n)
 	case dialogSymbols:
 		m.symbols.row = rows.Clamp(m.symbols.row+n, len(m.symbols.list.Entries))
+	case dialogDefinitions:
+		m.definitions.name = rows.Clamp(m.definitions.name+n, len(m.definitions.found.Names))
+	case dialogCode:
+		m.scrollCode(n)
 	case dialogFiles:
 		m.choice.at = rows.Clamp(m.choice.at+n, len(m.choice.files))
 	case dialogNeighbours:

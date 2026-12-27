@@ -71,29 +71,61 @@ type answer struct {
 
 type object = map[string]any
 
+// conn writes in the background: a server that fills its output before it reads on would otherwise wait
+// for rvw while rvw waits for it.
 type conn struct {
-	in  io.Writer
-	out *bufio.Reader
-	id  int
+	in      chan<- []byte
+	written <-chan struct{}
+	out     *bufio.Reader
+	id      int
 }
+
+// maxQueued is how many messages wait for the server to read them.
+const maxQueued = 64
 
 func newConn(in io.Writer, out io.Reader) *conn {
-	return &conn{in: in, out: bufio.NewReader(io.LimitReader(out, maxOutput))}
+	queue, written := make(chan []byte, maxQueued), make(chan struct{})
+	go func() {
+		defer close(written)
+		var err error
+		for m := range queue {
+			if err == nil {
+				// A server that stopped reading has ended, which the next read reports.
+				_, err = in.Write(m)
+			}
+		}
+	}()
+	return &conn{in: queue, written: written, out: bufio.NewReader(io.LimitReader(out, maxOutput))}
 }
 
-func (c *conn) send(message object) error {
-	message["jsonrpc"] = "2.0"
-	body, err := json.Marshal(message)
-	if err != nil {
-		return err
+// close waits for the writer, which ends when the server has.
+func (c *conn) close() {
+	close(c.in)
+	<-c.written
+}
+
+// send queues the messages as one item, so that many of them do not fill the queue.
+func (c *conn) send(messages ...object) error {
+	var framed []byte
+	for _, message := range messages {
+		message["jsonrpc"] = "2.0"
+		body, err := json.Marshal(message)
+		if err != nil {
+			return err
+		}
+		framed = append(fmt.Appendf(framed, "Content-Length: %d\r\n\r\n", len(body)), body...)
 	}
-	_, err = fmt.Fprintf(c.in, "Content-Length: %d\r\n\r\n%s", len(body), body)
-	return err
+	c.in <- framed
+	return nil
 }
 
 // notify sends a message that has no reply.
 func (c *conn) notify(method string, params object) error {
-	return c.send(object{"method": method, "params": params})
+	return c.send(notification(method, params))
+}
+
+func notification(method string, params object) object {
+	return object{"method": method, "params": params}
 }
 
 // textDocument is the protocol's name for the file.
@@ -105,6 +137,7 @@ type message struct {
 	} `json:"error"`
 	Method string         `json:"method"`
 	ID     jsontext.Value `json:"id"`
+	Params jsontext.Value `json:"params"`
 	Result jsontext.Value `json:"result"`
 }
 
@@ -136,14 +169,10 @@ func (c *conn) request(method string, params object, result any) error {
 		return err
 	}
 	for {
-		m, err := c.receive()
+		m, err := c.next()
 		switch {
 		case err != nil:
 			return err
-		case m.Method != "" && m.ID != nil:
-			if err := c.send(object{"id": m.ID, "result": nil}); err != nil {
-				return err
-			}
 		case m.Method != "" || string(m.ID) != strconv.Itoa(c.id):
 		case m.Error != nil:
 			return replyError(method + ": " + m.Error.Message)
@@ -153,55 +182,81 @@ func (c *conn) request(method string, params object, result any) error {
 	}
 }
 
+// next returns the server's next notification or reply.
+func (c *conn) next() (message, error) {
+	for {
+		m, err := c.receive()
+		if err != nil || m.Method == "" || m.ID == nil {
+			return m, err
+		}
+		if err := c.send(object{"id": m.ID, "result": nil}); err != nil {
+			return message{}, err
+		}
+	}
+}
+
 // replyError is an error that the server itself reported.
 type replyError string
 
 func (e replyError) Error() string { return string(e) }
 
-func (s Server) documentSymbols(c *conn, dir string, data []byte) (answer, error) {
+// initialize opens the conversation and returns how far a character moves the server's positions. A nil
+// root names no project.
+func (s Server) initialize(c *conn, root any, capabilities object) (units func(rune) int, err error) {
 	var server struct {
 		Capabilities struct {
 			PositionEncoding string `json:"positionEncoding"`
 		} `json:"capabilities"`
 	}
-	params := object{
-		"processId": os.Getpid(),
-		"rootUri":   nil,
-		"capabilities": object{
-			"general":    object{"positionEncodings": []string{encodingUTF8, encodingUTF16}},
-			textDocument: object{"documentSymbol": object{"hierarchicalDocumentSymbolSupport": true}},
-		},
-	}
+	capabilities["general"] = object{"positionEncodings": []string{encodingUTF8, encodingUTF16}}
+	params := object{"processId": os.Getpid(), "rootUri": root, "capabilities": capabilities}
 	if s.initializationOptions != nil {
 		params["initializationOptions"] = s.initializationOptions
 	}
-	err := c.request("initialize", params, &server)
+	err = c.request("initialize", params, &server)
 	if _, replied := errors.AsType[replyError](err); replied {
-		return answer{}, err
+		return nil, err
 	}
 	if err != nil {
-		return answer{}, fmt.Errorf("%w (%w)", errNotServer, err)
+		return nil, fmt.Errorf("%w (%w)", errNotServer, err)
 	}
-	var found answer
 	switch encoding := cmp.Or(server.Capabilities.PositionEncoding, encodingUTF16); encoding {
 	case encodingUTF8:
-		found.units = utf8.RuneLen
+		units = utf8.RuneLen
 	case encodingUTF16:
-		found.units = utf16.RuneLen
+		units = utf16.RuneLen
 	default:
-		return answer{}, fmt.Errorf("it counts positions in %q, which rvw did not offer", encoding)
+		return nil, fmt.Errorf("it counts positions in %q, which rvw did not offer", encoding)
 	}
 	if err = c.notify("initialized", object{}); err != nil {
-		return answer{}, err
+		return nil, err
 	}
-	uri := (&url.URL{Scheme: "file", Path: dir + "/source" + s.extension}).String()
-	err = c.notify("textDocument/didOpen", object{textDocument: object{
-		"uri": uri, "languageId": s.languageID, "version": 1, "text": string(data),
-	}})
+	return units, nil
+}
+
+func identifier(uri string) object { return object{"uri": uri} }
+
+func fileURI(path string) string { return (&url.URL{Scheme: "file", Path: path}).String() }
+
+// opened is the notification that gives the server a file's text.
+func (s Server) opened(uri string, text []byte) object {
+	document := identifier(uri)
+	document["languageId"], document["version"], document["text"] = s.languageID, 1, string(text)
+	return notification("textDocument/didOpen", object{textDocument: document})
+}
+
+func (s Server) documentSymbols(c *conn, dir string, data []byte) (found answer, err error) {
+	found.units, err = s.initialize(c, nil, object{
+		textDocument: object{"documentSymbol": object{"hierarchicalDocumentSymbolSupport": true}},
+	})
 	if err != nil {
 		return answer{}, err
 	}
-	document := object{"uri": uri}
+	uri := fileURI(dir + "/source" + s.extension)
+	if err = c.send(s.opened(uri, data)); err != nil {
+		return answer{}, err
+	}
+	document := identifier(uri)
 	if err = c.request("textDocument/documentSymbol", object{textDocument: document}, &found.symbols); err != nil {
 		return answer{}, err
 	}

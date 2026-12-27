@@ -39,7 +39,7 @@ Options:
 | --- | --- |
 | `--json` | print the result as JSON instead of Markdown |
 | `--seed <file\|->` | add agent comments from a JSON seed document; `-` reads stdin |
-| `--no-lsp` | do not start language servers; changed symbols are then not available |
+| `--no-lsp` | do not start language servers; changed symbols and definitions are then not available |
 | `-h`, `--help` | show help |
 
 When you type the command in a terminal, the review opens there, and the result is printed when it closes; you can
@@ -95,6 +95,7 @@ The file list shows beside the diff from 100 columns, and one of them shows belo
 | `s`, `w`, `h` | side by side or unified; wrap long lines; hide whitespace changes |
 | `t`, `a` | the agent's order or the tree; the changes since your previous view or all changes |
 | `S` | the changed declarations of a Go, Rust or TypeScript file |
+| `g` | where the names on the line are defined and implemented |
 | `1` `2` `3` `4` | the files, the agent's diagrams, the interface changes, the Go packages |
 | `i` | in the packages: list all importers and imports of the package, and go to one |
 | `r` | refresh to a new snapshot |
@@ -131,6 +132,10 @@ What the review shows:
   language server on `PATH`: `gopls` for Go, `rust-analyzer` for Rust, and `tsc` 7 or newer for TypeScript. `rvw` gives them the reviewed text only, and does not
   restrict what else they do. Start the review with `--no-lsp` to keep them from running. Imports and
   other top-level lines are not listed.
+- **Definitions.** `g` on a line of Go, Rust or TypeScript shows the code that defines a name on it; `tab` shows its implementations, and
+  `enter` opens the place in the diff when its file is part of the change. The code is that of the reviewed version. A name from the standard library or a
+  dependency shows its documentation. This uses the same language servers, which read your worktree as they do in an editor, so the project's
+  configuration can make them run programs. The first question in a project can take longer, while the server loads it.
 - **Finish.** Write a summary, edit or delete any comment, including the agent's, then send the review, copy it as Markdown, or do both.
   You can also discard the review here.
 
@@ -228,7 +233,7 @@ with `/rvw-human-review` and ask for review steps and diagrams in the same promp
   configuration. Uncommitted changes are snapshotted through a private copy of the index, which
   the change check also uses and which is deleted when the snapshot is released.
 - `rvw` itself opens no network connection but the loopback listener. The language servers it starts for
-  Changed symbols are not confined; `--no-lsp` starts none. Every request needs a random token,
+  Changed symbols and definitions are not confined; `--no-lsp` starts none. Every request needs a random token,
   which stands only in a file that your user alone can read; the Host header and cross-origin writes (Sec-Fetch-Site and Origin) are
   checked.
 

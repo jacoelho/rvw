@@ -39,11 +39,6 @@ func (s *Server) getSymbols(w http.ResponseWriter, r *http.Request, g *generatio
 	if !ok {
 		return
 	}
-	if err := s.acquire(r.Context()); err != nil {
-		s.fail(w, r, err)
-		return
-	}
-	defer s.release()
 	d, scope, _, err := g.fileDiff(r.Context(), i, asked)
 	if err != nil {
 		s.fail(w, r, err)

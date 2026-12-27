@@ -9,7 +9,7 @@ var allModes = []mode{modeList, modeListGroup, modeDiff, modeOldSide, modeNewSid
 	modeEditor, modeFinishSummary, modeFinishComments, modeFinishButtons, modeDeleteAllQuestion, modeDiscardQuestion,
 	modeNotDelivered, modeLastWords, modeQuitQuestion, modeDropQuestion, modeDeleteQuestion, modeKeysWindow, modeChooser,
 	modeNode, modeNodeWithoutFiles, modeDrawing, modeFiles, modePackage, modePackageWithoutFiles, modePackageDrawing, modeNeighbours, modeEarlier, modeOldEarlier, modeGap, modeOldGap, modeFilter,
-	modeSearch, modeSymbols, modeMoved, modeChanges, modeDetails}
+	modeSearch, modeSymbols, modeDefinitions, modeCode, modeMoved, modeChanges, modeDetails}
 
 const everything = ^content(0)
 
