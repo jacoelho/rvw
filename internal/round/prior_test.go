@@ -404,8 +404,8 @@ func TestRoundStatesAndPresetMarks(t *testing.T) {
 			if got := p.PresetMarks(); !slices.Equal(got, want) {
 				t.Errorf("PresetMarks = %v, want %v", got, want)
 			}
-			if p.HideWhitespace() != hide || !p.LastAt().Equal(at) || p.Empty() {
-				t.Errorf("HideWhitespace %v LastAt %v Empty %v", p.HideWhitespace(), p.LastAt(), p.Empty())
+			if p.HideWhitespace() != hide || !p.LastAt().Equal(at) {
+				t.Errorf("HideWhitespace %v LastAt %v", p.HideWhitespace(), p.LastAt())
 			}
 		})
 	}
@@ -419,7 +419,7 @@ func TestEmptyPrior(t *testing.T) {
 	r.commit("base")
 	r.write("a.txt", "b\n")
 	p := round.NewPrior(r.uncommitted(r.open()), round.Ledger{}, nil)
-	if st, _ := p.State(0); st != round.StateUnreviewed || len(p.PresetMarks()) != 0 || len(p.Earlier()) != 0 || !p.Empty() {
-		t.Errorf("state %v marks %v earlier %v empty %v", st, p.PresetMarks(), p.Earlier(), p.Empty())
+	if st, _ := p.State(0); st != round.StateUnreviewed || len(p.PresetMarks()) != 0 || len(p.Earlier()) != 0 || !p.LastAt().IsZero() {
+		t.Errorf("state %v marks %v earlier %v last at %v", st, p.PresetMarks(), p.Earlier(), p.LastAt())
 	}
 }

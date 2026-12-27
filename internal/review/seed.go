@@ -62,15 +62,6 @@ func orProblem[T any](parse func(jsontext.Value) (T, error)) func(jsontext.Value
 	}
 }
 
-// newSeed returns a seed of well-formed comments, numbered in order.
-func newSeed(comments ...SeedComment) Seed {
-	s := Seed{comments: make([]entry[SeedComment], len(comments))}
-	for k, c := range comments {
-		s.comments[k].value = c
-	}
-	return s
-}
-
 // Len returns the number of comments in the document.
 func (s Seed) Len() int { return len(s.comments) }
 

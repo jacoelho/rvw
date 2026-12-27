@@ -187,9 +187,6 @@ func staticStatus(f source.ChangedFile, e Earlier) Status {
 	}
 }
 
-// Empty reports whether the ledger recorded no round.
-func (p *Prior) Empty() bool { return p.ledger.Empty() }
-
 // LastAt is the time of the last recorded round.
 func (p *Prior) LastAt() time.Time { return p.ledger.LastAt() }
 
