@@ -108,3 +108,12 @@ func TestBoundedOutline(t *testing.T) {
 		t.Fatalf("kept %d, omitted %d, %v", len(diff.Changes), diff.Omitted, err)
 	}
 }
+
+func TestLongNamesAreOmitted(t *testing.T) {
+	t.Parallel()
+	long := strings.Repeat("X", 100_000)
+	diff, err := compare(t.Context(), nil, []byte("A"+long+" 1\nB"+long+" 1\nC 1\n"))
+	if err != nil || len(diff.Changes) != 2 || diff.Changes[1].Name != "C" || diff.Omitted != 1 {
+		t.Fatalf("kept %d, omitted %d, %v; want the first long name and C, and 1 omitted", len(diff.Changes), diff.Omitted, err)
+	}
+}

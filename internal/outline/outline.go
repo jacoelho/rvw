@@ -41,10 +41,15 @@ type Change struct {
 	Name     string
 }
 
-// MaxChanges is the most entries a Diff retains.
-const MaxChanges = 500
+const (
+	// maxChanges is the most entries a Diff retains.
+	maxChanges = 500
+	// maxNamesBytes is the most text that all names in a Diff have together. It leaves 128 bytes for the
+	// rest of each entry within the 256 KiB that REQ-PERF-002 lets a Diff retain.
+	maxNamesBytes = 256<<10 - 128*maxChanges
+)
 
-// Diff retains at most MaxChanges entries, in source order.
+// Diff retains at most maxChanges entries and maxNamesBytes of names, in source order.
 type Diff struct {
 	Changes []Change
 	Omitted int
@@ -80,6 +85,7 @@ func Compare(ctx context.Context, old, head Side) (Diff, error) {
 // Unpaired old locations merge by physical line with the new file's declarations.
 func compare(before, after []Symbol) Diff {
 	var out Diff
+	names := 0
 	p := pair(before, after)
 	for i, j := 0, 0; i < len(before) || j < len(after); {
 		var change Change
@@ -100,10 +106,11 @@ func compare(before, after []Symbol) Diff {
 		if change.Name == "" {
 			continue
 		}
-		if len(out.Changes) == MaxChanges {
+		if len(out.Changes) == maxChanges || names+len(change.Name) > maxNamesBytes {
 			out.Omitted++
 			continue
 		}
+		names += len(change.Name)
 		out.Changes = append(out.Changes, change)
 	}
 	return out

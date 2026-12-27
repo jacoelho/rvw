@@ -352,7 +352,7 @@ func (m *root) symbolsBox(screen string) string {
 		say("Edits include formatting and ignore build selection. Imports and other top-level lines are not listed.")
 	}
 	if s.Omitted > 0 {
-		say(fmt.Sprintf("%d omitted at the 500-entry or 256 KiB limit.", s.Omitted))
+		say(fmt.Sprintf("%d not listed: over the size limit of this list.", s.Omitted))
 	}
 	height := max(1, m.dialogHeight()-len(lines))
 	top := rows.Scroll(0, m.symbols.row, height, len(s.Entries))
