@@ -24,6 +24,7 @@ import (
 	"time"
 
 	"github.com/jacoelho/rvw/acceptance/support"
+	"github.com/jacoelho/rvw/internal/gittest"
 )
 
 // rvwBin is the rvw binary under test, which TestMain builds.
@@ -51,20 +52,6 @@ func runTests(m *testing.M) int {
 		return 1
 	}
 	return m.Run()
-}
-
-// gitVars isolates git from the user's configuration and fixes identity and dates.
-// Commits would start Git's detached auto-maintenance, which writes into fixture repositories
-// after the test returns (repacking objects tests delete, racing TempDir cleanup).
-var gitVars = []string{
-	"GIT_CONFIG_GLOBAL=/dev/null",
-	"GIT_CONFIG_NOSYSTEM=1",
-	"GIT_CONFIG_COUNT=2",
-	"GIT_CONFIG_KEY_0=maintenance.auto", "GIT_CONFIG_VALUE_0=false",
-	"GIT_CONFIG_KEY_1=gc.auto", "GIT_CONFIG_VALUE_1=0",
-	"GIT_AUTHOR_NAME=Test", "GIT_AUTHOR_EMAIL=test@example.com",
-	"GIT_COMMITTER_NAME=Test", "GIT_COMMITTER_EMAIL=test@example.com",
-	"GIT_AUTHOR_DATE=2026-01-02T03:04:05Z", "GIT_COMMITTER_DATE=2026-01-02T03:04:05Z",
 }
 
 // world is one isolated environment: a HOME (so drafts land in a temp dir) and a repository.
@@ -99,7 +86,7 @@ func (w *world) env(extra ...string) []string {
 		}
 		env = append(env, kv)
 	}
-	env = append(env, gitVars...)
+	env = append(env, gittest.Environ()...)
 	env = append(env, "HOME="+w.home)
 	return append(env, extra...)
 }

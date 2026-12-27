@@ -58,6 +58,7 @@ Each fact has one owner. Other modules ask the owner; none recomputes its rules.
 | `internal/symbols` | When changed symbols and definitions are available and the sentence that says why not, a changed declaration's first changed line, which words of a line are names, the bounds of a question about them, which places are part of the review | Starting or reading a language server, pairing, HTTP, request slots |
 | `internal/outline` | Pairing and comparing the declarations of one Git file pair, the entry and name-size limits | Any language's syntax, Git |
 | `internal/lsp` | Which server a language uses, its process and time limit, the protocol, the project directory it is given, and what its replies mean: declarations (Q-79), and the definitions and implementations of names (Q-80) | Pairing, installing or confining a server, Git |
+| `internal/gittest`, `internal/lsp/lsptest` (tests only) | The environment of the git processes that tests start; the stand-in language server | Fixture repositories, the server's answers, the environment of `acceptance` |
 | `internal/language/go/packages` | The package graph (REQ-PKG-001): which directories are packages, their import paths, the imports between them, what the change did to each, which packages a client shows first, the limits of one derivation | Drawing, type analysis, the Go toolchain |
 | `internal/server` | Loopback authentication, HTTP translation and validation, file slots, generation replacement, which files had a comment when a generation was made, the arrangement's version counter, background reads and analysis worker lifetime, session shutdown | Domain rules |
 | `internal/arrangement` | Where the file list shows each file and the shown order (review steps, the tree, rvw's groups) as pure functions of the files' facts, the steps and the filter; how well a file's paths match a search | How a fact is found, HTTP, what a client has collapsed |
@@ -437,8 +438,8 @@ See [the candidate amendments](contract.md#req-api-001--packages-eligible-for-de
 | --- | --- | --- |
 | Which libraries could be compared? | `interfaces.Candidates` → `server.factRuns` → `iface.Derive` → `interfaces.Extract` | `interfaces_test.go`, `server/derive_test.go` |
 | What changed and where? | `declarations.go`, `methods.go` and `findings.go` in the extractor → `review.Placer` → `iface.Report` → `server/derive.go` → `tui/ifaceview` | `methods_test.go`, `server/derive_test.go` |
-| Which implementation changed? | `getSymbols` in `server/symbols.go` → `symbols.Asker.Changes` → `lsp` → `outline.Compare` → `tui/finding.go` | `lsp` and `outline` tests, `symbols_test.go` |
-| Where is this name defined or implemented? | `getDefinitions` and `getCode` in `server/definitions.go` → `symbols.Asker.Definitions` → `source.WorktreeDiffers` → `lsp.Names` → `tui/definitions.go` | `lsp/names_test.go`, `source/worktree_test.go`, `server/definitions_test.go`, `tui/definitions_internal_test.go` |
+| Which implementation changed? | `getSymbols` in `server/symbols.go` → `symbols.Asker.Changes` → `lsp` → `outline.Compare` → `tui/finding.go` | `lsp` and `outline` tests, `symbols/symbols_test.go`, `server/symbols_test.go` |
+| Where is this name defined or implemented? | `getDefinitions` and `getCode` in `server/definitions.go` → `symbols.Asker.Definitions` → `source.WorktreeDiffers` → `lsp.Names` → `tui/definitions.go` | `lsp/names_test.go`, `source/worktree_test.go`, `symbols/definitions_test.go`, `server/definitions_test.go`, `tui/definitions_internal_test.go` |
 
 `factRuns` starts content reads independently. It queues analysis when a generation starts and
 releases the queue after the first session response write attempt. Refresh cancels superseded

@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -14,19 +13,9 @@ import (
 
 	"github.com/jacoelho/rvw/internal/language"
 	"github.com/jacoelho/rvw/internal/lsp"
+	"github.com/jacoelho/rvw/internal/lsp/lsptest"
 	"github.com/jacoelho/rvw/internal/outline"
 )
-
-// installed skips the test when the server is missing outside CI.
-func installed(t *testing.T, server lsp.Server) {
-	t.Helper()
-	if _, err := exec.LookPath(server.Name()); err != nil {
-		if os.Getenv("CI") != "" {
-			t.Fatal(err)
-		}
-		t.Skip(err)
-	}
-}
 
 func compare(t *testing.T, id language.ID, old, head string) []outline.Change {
 	t.Helper()
@@ -34,7 +23,7 @@ func compare(t *testing.T, id language.ID, old, head string) []outline.Change {
 	if !ok {
 		t.Fatalf("no server for %v", id)
 	}
-	installed(t, server)
+	lsptest.Installed(t, server.Name())
 	parse := func(data []byte) ([]outline.Symbol, error) { return server.Symbols(t.Context(), data) }
 	diff, err := outline.Compare(t.Context(), outline.Side{Parse: parse, Data: []byte(old)}, outline.Side{Parse: parse, Data: []byte(head)})
 	if err != nil {
@@ -159,11 +148,7 @@ func TestBrokenSourceStillHasDeclarations(t *testing.T) {
 // fake installs a script as rust-analyzer.
 func fake(t *testing.T, script string) lsp.Server {
 	t.Helper()
-	bin := t.TempDir()
-	if err := os.WriteFile(filepath.Join(bin, "rust-analyzer"), []byte("#!/bin/bash\n"+script), 0o700); err != nil {
-		t.Fatal(err)
-	}
-	t.Setenv("PATH", bin+":/usr/bin:/bin")
+	lsptest.Install(t, "rust-analyzer", script)
 	server, _ := lsp.For(language.Rust)
 	return server
 }
@@ -177,11 +162,7 @@ func TestProgramWithoutTheProtocol(t *testing.T) {
 }
 
 func TestRangesOutsideTheFile(t *testing.T) {
-	server := fake(t, `reply() { printf 'Content-Length: %d\r\n\r\n%s' "${#1}" "$1"; }
-reply '{"id":1,"result":{"capabilities":{"positionEncoding":"utf-8"}}}'
-reply '{"id":2,"result":[{"name":"a","kind":12,"range":{"start":{"line":0,"character":0},"end":{"line":9,"character":1}},"selectionRange":{"start":{"line":0,"character":0},"end":{"line":0,"character":1}}}]}'
-cat >/dev/null
-`)
+	server := fake(t, lsptest.Replies(`"result":[{"name":"a","kind":12,"range":{"start":{"line":0,"character":0},"end":{"line":9,"character":1}},"selectionRange":{"start":{"line":0,"character":0},"end":{"line":0,"character":1}}}]`))
 	if _, err := server.Symbols(t.Context(), []byte("fn a() {}")); err == nil || !strings.Contains(err.Error(), "not in the file") {
 		t.Fatalf("error %v, want the range refused", err)
 	}
@@ -270,7 +251,7 @@ func TestVariableLooksAtItsStatement(t *testing.T) {
 func TestServerThatRefusesTheClient(t *testing.T) {
 	server := fake(t, `body='{"id":1,"error":{"message":"unsupported client"}}'
 printf 'Content-Length: %d\r\n\r\n%s' "${#body}" "$body"
-cat >/dev/null
+exec cat >/dev/null
 `)
 	_, err := server.Symbols(t.Context(), []byte("fn a() {}"))
 	if err == nil || !strings.Contains(err.Error(), "unsupported client") || strings.Contains(err.Error(), "PATH") {
