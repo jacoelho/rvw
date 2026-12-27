@@ -77,8 +77,7 @@ func TestKeysWindowListsEveryKeyOnceForAPanel(t *testing.T) {
 		}
 		for _, m := range allModes {
 			for _, e := range available(m, everything) {
-				question := e.name == "y" || e.name == "n"
-				if !question && m != modeNotDelivered && m != modeMoved && m != modeFiles && m != modeKeysWindow && !listed[e.name] {
+				if m != modeNotDelivered && m != modeMoved && m != modeFiles && m != modeKeysWindow && !listed[e.name] {
 					t.Errorf("mode %d: the keys window leaves out %q of mode %d", shown, e.name, m)
 				}
 			}

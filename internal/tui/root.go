@@ -240,7 +240,7 @@ func (m *root) press(msg tea.KeyPressMsg) tea.Cmd {
 	m.flash, m.dragging = "", false
 	a := resolve(m.mode(), m.has(), msg.String())
 	switch {
-	case msg.IsRepeat && msg.String() == keyCtrlS:
+	case msg.IsRepeat && (a == actSave || a == actFinish || a == actSend):
 		return nil
 	case m.finish != nil && m.dialog == dialogNone && m.editor == nil:
 		if !m.finish.busy {
