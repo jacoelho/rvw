@@ -28,6 +28,11 @@ func Shim(t *testing.T, arms string) (log string) {
 	if err := os.WriteFile(filepath.Join(dir, "git"), []byte(script), 0o700); err != nil { //nolint:gosec // A program must be executable.
 		t.Fatal(err)
 	}
+	// macOS checks a new program when it first runs, which on a busy machine takes longer than the time limits of
+	// the commands under test.
+	if err := exec.CommandContext(t.Context(), filepath.Join(dir, "git"), "--version").Run(); err != nil { //nolint:gosec // The shim.
+		t.Fatal(err)
+	}
 	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
 	return log
 }
