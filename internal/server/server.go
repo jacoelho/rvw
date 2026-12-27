@@ -44,7 +44,6 @@ const (
 // Timeouts and limits.
 const (
 	maxRequestBody  = 1 << 20
-	highlightBudget = 2 * time.Second
 	shutdownTimeout = 5 * time.Second
 	// defaultFinishWait is Config.FinishWait's default.
 	defaultFinishWait = 30 * time.Second

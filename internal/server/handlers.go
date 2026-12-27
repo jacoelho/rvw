@@ -327,10 +327,10 @@ func (s *Server) highlighter(g *generation, i int) highlighter {
 
 func (h highlighter) enabled() bool { return highlight.Supports(h.lang) }
 
-// lines tokenizes one side within highlightBudget, logging a failure. Only the lines keep accepts
+// lines tokenizes one side within highlight.Budget, logging a failure. Only the lines keep accepts
 // get spans.
 func (h highlighter) lines(ctx context.Context, data []byte, keep func(line int) bool) ([][]highlight.Span, error) {
-	ctx, cancel := context.WithTimeout(ctx, highlightBudget)
+	ctx, cancel := context.WithTimeout(ctx, highlight.Budget)
 	defer cancel()
 	spans, err := highlight.Lines(ctx, h.lang, validText(data), keep)
 	if err != nil {
@@ -339,7 +339,7 @@ func (h highlighter) lines(ctx context.Context, data []byte, keep func(line int)
 	return spans, err
 }
 
-// highlightSides tokenizes each present side's whole content, each within highlightBudget.
+// highlightSides tokenizes each present side's whole content, each within highlight.Budget.
 // Highlighting is all or nothing per file, so a failure on either side drops both.
 func highlightSides(ctx context.Context, h highlighter, d source.FileDiff) (oldSpans, newSpans [][]highlight.Span, ok bool) {
 	if !h.enabled() {

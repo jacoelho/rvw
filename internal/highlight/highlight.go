@@ -10,6 +10,7 @@ package highlight
 import (
 	"context"
 	"fmt"
+	"time"
 
 	"github.com/jacoelho/rvw/internal/language"
 )
@@ -34,6 +35,9 @@ const (
 	ClassType     Class = "t"
 	ClassOperator Class = "o"
 )
+
+// Budget is how long a caller lets Lines run on one side of a file.
+const Budget = 2 * time.Second
 
 // Lines tokenizes the whole of text as lang and returns one span list per line, split on LF.
 // The whole text is read, since a token may span lines, but only the lines keep accepts get
