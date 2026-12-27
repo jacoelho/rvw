@@ -3,6 +3,7 @@ package tui
 import (
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 
@@ -111,7 +112,7 @@ func TestEnterOnAPackageOpensItsFiles(t *testing.T) {
 	t.Parallel()
 	m := showingPackages(t, 140, 50)
 	press(m, tea.KeyEnd, tea.KeyEnter)
-	wantText(t, m, "Files in two", "▸ a.go", "  c.go")
+	wantText(t, m, "2 files in two", "▸ a.go", "  c.go")
 	press(m, tea.KeyDown, tea.KeyEnter)
 	if m.view != viewFiles || m.wanted != 2 {
 		t.Errorf("Enter on c.go shows view %d, file %d", m.view, m.wanted)
@@ -232,6 +233,68 @@ func TestListOfNeighboursSaysWhichPartItShows(t *testing.T) {
 	wantText(t, m, "8 importers of hub, 1 to 6")
 	press(m, tea.KeyEnd)
 	wantText(t, m, "8 importers of hub, 3 to 8", "▸   user6")
+}
+
+func TestEveryLongListSaysWhichPartItShows(t *testing.T) {
+	t.Parallel()
+	const width, height = 60, 10
+	names := make([]string, 9)
+	for i := range names {
+		names[i] = fmt.Sprintf("row%d", i+1)
+	}
+	withFile := func(t *testing.T, key rune) *root {
+		t.Helper()
+		m := started(t, width, height, "a.go")
+		loadShown(m, gapDiff())
+		press(m, tea.KeyTab, key)
+		return m
+	}
+	for title, c := range map[string]struct {
+		open        func(t *testing.T) *root
+		first, last string
+	}{
+		"9 files in two": {first: "1 to 6", last: "4 to 9", open: func(t *testing.T) *root {
+			t.Helper()
+			m := newRoot(t.Context(), nil)
+			m.Update(tea.WindowSizeMsg{Width: width, Height: height})
+			msg, node := review(1, names...), reviewapi.Node{Label: "two"}
+			for i := range names {
+				node.Files = append(node.Files, i)
+			}
+			msg.session.Diagrams = []reviewapi.Diagram{{Title: "Flow", Nodes: []reviewapi.Node{node}}}
+			m.Update(msg)
+			press(m, tea.KeyEnter)
+			return m
+		}},
+		"Changed symbols  9": {first: "1 to 4", last: "6 to 9", open: func(t *testing.T) *root {
+			t.Helper()
+			m := withFile(t, 'S')
+			var found reviewapi.Symbols
+			for _, name := range names {
+				found.Entries = append(found.Entries, reviewapi.Symbol{Name: name, New: &reviewapi.SymbolSite{Line: 1, First: 1}})
+			}
+			m.Update(symbolsLoaded{request: m.symbolsRead.number, symbols: found})
+			return m
+		}},
+		"Names on the line  9": {first: "1 to 6", last: "4 to 9", open: func(t *testing.T) *root {
+			t.Helper()
+			m := withFile(t, 'g')
+			var found reviewapi.Definitions
+			for _, name := range names {
+				found.Names = append(found.Names, reviewapi.Definition{Name: name})
+			}
+			m.Update(definitionsLoaded{request: m.definitionsRead.number, found: found})
+			return m
+		}},
+	} {
+		t.Run(title, func(t *testing.T) {
+			t.Parallel()
+			m := c.open(t)
+			wantText(t, m, title+", "+c.first, "▸ row1")
+			press(m, slices.Repeat([]rune{tea.KeyDown}, len(names)-1)...)
+			wantText(t, m, title+", "+c.last, "▸ row9")
+		})
+	}
 }
 
 func TestPackageBeforeStaysDrawnUntilTheNextIsLaidOut(t *testing.T) {

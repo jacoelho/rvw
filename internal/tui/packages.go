@@ -11,7 +11,6 @@ import (
 	"github.com/jacoelho/rvw/internal/tui/diagramview"
 	"github.com/jacoelho/rvw/internal/tui/importgraph"
 	"github.com/jacoelho/rvw/internal/tui/rows"
-	"github.com/jacoelho/rvw/internal/tui/theme"
 )
 
 // packagesView is the state of the Packages view in the root (REQ-PKG-006).
@@ -212,34 +211,26 @@ func (m *root) neighboursBox(screen string) string {
 	list, name := v.neighbours(), importgraph.Name(v.graph.Package(v.selected()))
 	title := fmt.Sprintf("%d %s of ", len(list), v.side.Of(len(list)))
 	if len(list) == 0 {
-		return m.overlay(screen, m.boxTitle(title+name), []string{"None."})
-	}
-	height := m.dialogHeight()
-	top := rows.Scroll(0, v.at, height, len(list))
-	end := min(len(list), top+height)
-	shown := ""
-	if end-top < len(list) {
-		shown = fmt.Sprintf(", %d to %d", top+1, end)
+		return m.overlay(screen, m.boxTitle(title+name, ""), []string{"None."})
 	}
 	most := m.width - 4
-	title += m.theme.Meter.CutStart(name, max(1, most-2-m.theme.Meter.Width(title+shown))) + shown
-	texts, width := make([]string, len(list)), m.theme.Meter.Width(title)+2
+	texts, longest := make([]string, len(list)), 0
 	for i, n := range list {
 		texts[i] = m.neighbourText(n, most-4)
-		width = max(width, 4+m.theme.Meter.Width(texts[i]))
+		longest = max(longest, m.theme.Meter.Width(texts[i]))
 	}
-	width = min(width, most)
-	lines := make([]string, 0, end-top)
-	for i := top; i < end; i++ {
-		cursor := theme.CursorNone
-		if i == v.at {
-			cursor = theme.CursorActive
-		}
+	longest = min(longest, most-4)
+	lines, position := listRows(v.at, m.dialogHeight(), len(list), func(i int) string {
 		change := list[i].Change
 		if change == "" {
 			change = v.graph.Package(list[i].Package).Change
 		}
-		lines = append(lines, cursor.Sign()+" "+diagramview.Mark(m.theme, string(change))+m.theme.Meter.Fit(texts[i], width-4))
+		return diagramview.Mark(m.theme, string(change)) + m.theme.Meter.Fit(texts[i], longest)
+	})
+	title += m.theme.Meter.CutStart(name, max(1, most-2-m.theme.Meter.Width(title+position))) + position
+	width := min(most, max(m.theme.Meter.Width(title)+2, longest+4))
+	for i := range lines {
+		lines[i] += strings.Repeat(" ", width-longest-4)
 	}
 	return m.box(screen, title, lines, width)
 }

@@ -11,7 +11,6 @@ import (
 	"github.com/jacoelho/rvw/internal/tui/diagramview"
 	"github.com/jacoelho/rvw/internal/tui/diffview"
 	"github.com/jacoelho/rvw/internal/tui/rows"
-	"github.com/jacoelho/rvw/internal/tui/theme"
 )
 
 // view is what the two panels show.
@@ -208,20 +207,14 @@ func (m *root) drawingPanel(width int) string {
 
 // filesBox draws the question which of several files to open.
 func (m *root) filesBox(screen string) string {
-	files, height := m.choice.files, m.dialogHeight()
-	top := rows.Scroll(0, m.choice.at, height, len(files))
-	var lines []string
-	for i := top; i < min(len(files), top+height); i++ {
-		cursor := theme.CursorNone
-		if i == m.choice.at {
-			cursor = theme.CursorActive
-		}
-		lines = append(lines, cursor.Sign()+" "+m.theme.Meter.CutStart(m.session.Files[files[i]].Path(), m.width-6))
-	}
-	return m.overlay(screen, m.boxTitle("Files in "+m.choice.of), lines)
+	files := m.choice.files
+	lines, position := listRows(m.choice.at, m.dialogHeight(), len(files), func(i int) string {
+		return m.theme.Meter.CutStart(m.session.Files[files[i]].Path(), m.width-6)
+	})
+	return m.overlay(screen, m.boxTitle(fmt.Sprintf("%d files in %s", len(files), m.choice.of), position), lines)
 }
 
-// boxTitle returns the title of a window, cut to fit it.
-func (m *root) boxTitle(title string) string {
-	return trimEnd(m.theme.Meter.Fit(title, min(askWidth, m.width-8)))
+// boxTitle returns the title of a window, with the name at its end cut to leave room for the position.
+func (m *root) boxTitle(title, position string) string {
+	return trimEnd(m.theme.Meter.Fit(title, min(askWidth, m.width-8-m.theme.Meter.Width(position)))) + position
 }
