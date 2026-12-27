@@ -165,7 +165,7 @@ func TestReviewWaitsForAttachWhenTheTerminalUIDoesNotStart(t *testing.T) {
 		t.Errorf("rvw gave up on the pane %v after its start, want at least %v", waited, earliest)
 	}
 	checkStderr(t, p, "did not start", "rvw attach")
-	post(t, p, "/api/cancel")
+	p.Must(http.MethodPost, "/api/cancel", "", http.StatusNoContent)
 	p.WaitExit()
 }
 
@@ -340,13 +340,6 @@ func waitPaneClosed(t *testing.T, w *support.World, pane *support.Terminal) {
 	t.Errorf("%v after the review was sent, the pane's shell still runs and herdr pane close did not name %s; herdr calls: %q; screen:\n%s",
 		limit, herdrPane, w.Arguments("herdr"), pane.Screen())
 	pane.Kill()
-}
-
-func post(t *testing.T, p *support.Process, path string) {
-	t.Helper()
-	if reply := p.Do(support.Request{Method: http.MethodPost, Path: path}); reply.Status >= http.StatusBadRequest {
-		t.Fatalf("POST %s: status %d: %s", path, reply.Status, reply.Body)
-	}
 }
 
 func checkNotCalled(t *testing.T, w *support.World, programs ...string) {

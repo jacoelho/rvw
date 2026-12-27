@@ -38,9 +38,9 @@ func TestStepsInterfaceAndEarlierComments(t *testing.T) {
 	binary := support.BuildCurrent(t)
 
 	first := w.Start(binary, "branch", "main")
-	must(t, first, http.MethodPut, "/api/comments/earlier", fmt.Sprintf(`{"target":{"target":"line","file":%d,"side":"new","line":1},"body":%q}`,
-		load(t, first).index(t, "cups/blue.txt"), remark), "If-None-Match", "*")
-	must(t, first, http.MethodPost, "/api/finish", "")
+	first.CreateComment("earlier", fmt.Sprintf(`{"target":{"target":"line","file":%d,"side":"new","line":1},"body":%q}`,
+		load(first).index(t, "cups/blue.txt"), remark))
+	first.Must(http.MethodPost, "/api/finish", "", http.StatusOK)
 	if code := first.WaitExit(); code != 0 {
 		t.Fatalf("the earlier round exited %d, want 0; stderr:\n%s", code, first.Stderr())
 	}
@@ -50,11 +50,11 @@ func TestStepsInterfaceAndEarlierComments(t *testing.T) {
 	seed := w.SeedFile("seed.json", fmt.Sprintf(`{"steps":[{"title":%q,"files":[%q,%q]},{"title":%q,"files":[%q,%q,%q]}]}`,
 		steps[0], steps[1], steps[2], steps[3], steps[4], steps[5], steps[6]))
 	p := w.Start(binary, "branch", "main", "--seed", seed)
-	review := load(t, p)
+	review := load(p)
 	if got, want := len(review.Files), len(steps)-2+fillers; got != want {
 		t.Fatalf("the review has %d changed files, want %d", got, want)
 	}
-	must(t, p, http.MethodPut, "/api/viewed", fmt.Sprintf(`{"files":[%d],"viewed":true}`, review.index(t, "lamp/wick.txt")))
+	p.Must(http.MethodPut, "/api/viewed", fmt.Sprintf(`{"files":[%d],"viewed":true}`, review.index(t, "lamp/wick.txt")), http.StatusNoContent)
 	terminal := w.StartTerminal(support.TerminalOptions{Columns: 140, Rows: 60}, binary, "attach")
 
 	screen := terminal.WaitFor("the list with the focus and its last step file", func(s support.Screen) bool {
@@ -102,8 +102,7 @@ func TestRefreshAndHideWhitespace(t *testing.T) {
 	w.Write("tea.txt", text("steeped long", "leaf 40"))
 	binary := support.BuildCurrent(t)
 	p := w.Start(binary, "uncommitted")
-	must(t, p, http.MethodPut, "/api/comments/remark", fmt.Sprintf(`{"target":{"target":"line","file":0,"side":"new","line":5},"body":%q}`, remark),
-		"If-None-Match", "*")
+	p.CreateComment("remark", fmt.Sprintf(`{"target":{"target":"line","file":0,"side":"new","line":5},"body":%q}`, remark))
 	terminal := w.StartTerminal(support.TerminalOptions{Rows: 60}, binary, "attach")
 	terminal.WaitFor("the changed line and its comment", func(s support.Screen) bool { return s.Contains("steeped long") && s.Contains(remark) })
 
@@ -121,7 +120,7 @@ func TestRefreshAndHideWhitespace(t *testing.T) {
 		return s.Contains("steeped twice") && !s.Contains("steeped long") && showsChange(s, "leaf 40") && s.Contains(remark)
 	})
 	want := []support.Comment{{ID: "remark", Author: "human", Body: remark, Target: support.Target{Kind: "file", Path: "tea.txt"}}}
-	if got := load(t, p).Comments; !slices.Equal(got, want) {
+	if got := load(p).Comments; !slices.Equal(got, want) {
 		t.Errorf("comments after the refresh:\n%+v\nwant:\n%+v", got, want)
 	}
 
@@ -209,7 +208,7 @@ func TestReadmeKeys(t *testing.T) {
 	terminal.Send(support.KeyEscape)
 	terminal.WaitFor("the review without a question after Esc in the empty editor", inDiff)
 
-	must(t, p, http.MethodPut, "/api/viewed", fmt.Sprintf(`{"files":[%d],"viewed":true}`, load(t, p).index(t, "bancha.txt")))
+	p.Must(http.MethodPut, "/api/viewed", fmt.Sprintf(`{"files":[%d],"viewed":true}`, load(p).index(t, "bancha.txt")), http.StatusNoContent)
 	terminal.WaitFor("one viewed file in the header", func(s support.Screen) bool { return s.Contains("1/4 viewed") })
 	terminal.Send("v")
 	terminal.WaitFor("the next file that is not viewed after v", shows("ceylon"))

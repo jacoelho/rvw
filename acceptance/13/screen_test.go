@@ -3,8 +3,6 @@
 package parity_test
 
 import (
-	"encoding/json/v2"
-	"net/http"
 	"os/exec"
 	"regexp"
 	"slices"
@@ -32,13 +30,9 @@ type session struct {
 	Viewed   []int             `json:"viewed"`
 }
 
-func load(t *testing.T, p *support.Process) session {
-	t.Helper()
-	reply := p.Do(support.Request{Method: http.MethodGet, Path: "/api/session"})
+func load(p *support.Process) session {
 	var out session
-	if err := json.Unmarshal([]byte(reply.Body), &out); err != nil || reply.Status != http.StatusOK {
-		t.Fatalf("GET /api/session: status %d, %v: %s", reply.Status, err, reply.Body)
-	}
+	p.Get("/api/session", &out)
 	return out
 }
 
@@ -62,24 +56,13 @@ func (s session) viewedPaths() []string {
 	return paths
 }
 
-func must(t *testing.T, p *support.Process, method, path, body string, header ...string) {
-	t.Helper()
-	request := support.Request{Method: method, Path: path, Body: body, Header: http.Header{}}
-	for pair := range slices.Chunk(header, 2) {
-		request.Header.Set(pair[0], pair[1])
-	}
-	if reply := p.Do(request); reply.Status >= http.StatusBadRequest {
-		t.Fatalf("%s %s: status %d: %s", method, path, reply.Status, reply.Body)
-	}
-}
-
 func waitViewed(t *testing.T, p *support.Process, action string, want ...string) {
 	t.Helper()
 	const limit = 10 * time.Second
 	want = slices.Sorted(slices.Values(want))
 	var got []string
 	for deadline := time.Now().Add(limit); time.Now().Before(deadline); time.Sleep(20 * time.Millisecond) {
-		if got = load(t, p).viewedPaths(); slices.Equal(got, want) {
+		if got = load(p).viewedPaths(); slices.Equal(got, want) {
 			return
 		}
 	}

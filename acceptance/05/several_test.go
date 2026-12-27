@@ -5,7 +5,6 @@
 package several_test
 
 import (
-	"encoding/json/v2"
 	"fmt"
 	"net/http"
 	"os"
@@ -78,13 +77,7 @@ func TestLostTerminalEndsReview(t *testing.T) {
 			const body = "Say how long it takes."
 			w := changedWorld(t)
 			p := w.Start(binary, "uncommitted")
-			reply := p.Do(support.Request{
-				Method: http.MethodPut, Path: "/api/comments/lost-terminal", Header: http.Header{"If-None-Match": {"*"}},
-				Body: `{"target":{"target":"line","file":0,"side":"new","line":1},"body":"` + body + `"}`,
-			})
-			if reply.Status >= http.StatusBadRequest {
-				t.Fatalf("save a comment: status %d: %s", reply.Status, reply.Body)
-			}
+			p.CreateComment("lost-terminal", `{"target":{"target":"line","file":0,"side":"new","line":1},"body":"`+body+`"}`)
 			terminal := w.StartTerminal(support.TerminalOptions{}, binary, "attach")
 			terminal.WaitFor("the changed file", func(s support.Screen) bool { return s.Contains("kettle.txt") })
 
@@ -99,7 +92,7 @@ func TestLostTerminalEndsReview(t *testing.T) {
 			if got := p.Stdout(); got != "" {
 				t.Errorf("stdout after the only client was lost = %q, want none", got)
 			}
-			if got := savedComments(t, w.Start(binary, "uncommitted")); len(got) != 1 || got[0] != body {
+			if got := w.Start(binary, "uncommitted").CommentBodies(); len(got) != 1 || got[0] != body {
 				t.Errorf("comments after the next start = %q, want only the saved %q", got, body)
 			}
 		})
@@ -127,9 +120,7 @@ func TestAttachRefusesAnotherVersion(t *testing.T) {
 	if reply := p.Do(support.Request{Method: http.MethodGet, Path: "/api/status"}); reply.Status != http.StatusOK {
 		t.Errorf("GET /api/status after the refusal: status %d: %s", reply.Status, reply.Body)
 	}
-	if reply := p.Do(support.Request{Method: http.MethodPost, Path: "/api/finish"}); reply.Status >= http.StatusBadRequest {
-		t.Fatalf("finish the review after the refusal: status %d: %s", reply.Status, reply.Body)
-	}
+	p.Must(http.MethodPost, "/api/finish", "", http.StatusOK)
 	if code := p.WaitExit(); code != 0 {
 		t.Errorf("the review finished after the refusal exited %d, want 0; stderr:\n%s", code, p.Stderr())
 	}
@@ -142,22 +133,4 @@ func changedWorld(t *testing.T) *support.World {
 	w.Commit("base")
 	w.Write("kettle.txt", "boils at once\n")
 	return w
-}
-
-func savedComments(t *testing.T, p *support.Process) []string {
-	t.Helper()
-	reply := p.Do(support.Request{Method: http.MethodGet, Path: "/api/session"})
-	var session struct {
-		Comments []struct {
-			Body string `json:"body"`
-		} `json:"comments"`
-	}
-	if err := json.Unmarshal([]byte(reply.Body), &session); err != nil {
-		t.Fatalf("GET /api/session: status %d: %v: %s", reply.Status, err, reply.Body)
-	}
-	bodies := make([]string, len(session.Comments))
-	for i, c := range session.Comments {
-		bodies[i] = c.Body
-	}
-	return bodies
 }

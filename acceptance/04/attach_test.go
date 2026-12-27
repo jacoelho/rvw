@@ -5,7 +5,6 @@
 package attach_test
 
 import (
-	"encoding/json/v2"
 	"fmt"
 	"net/http"
 	"os"
@@ -54,10 +53,8 @@ func TestAttachToReviewOfThisWorktree(t *testing.T) {
 		}
 	}
 
-	saveSummary(t, here, "Steep it longer.")
-	if reply := here.Do(support.Request{Method: http.MethodPost, Path: "/api/finish"}); reply.Status >= http.StatusBadRequest {
-		t.Fatalf("finish the review: status %d: %s", reply.Status, reply.Body)
-	}
+	here.PutSummary("Steep it longer.")
+	here.Must(http.MethodPost, "/api/finish", "", http.StatusOK)
 	if code := here.WaitExit(); code != 0 {
 		t.Errorf("the finished rvw exited %d, want 0; stderr:\n%s", code, here.Stderr())
 	}
@@ -81,7 +78,7 @@ func TestAttachWithoutReview(t *testing.T) {
 		{name: "finished", prepare: func(t *testing.T, w *support.World) {
 			t.Helper()
 			p := w.Start(binary, "uncommitted")
-			p.Do(support.Request{Method: http.MethodPost, Path: "/api/finish"})
+			p.Must(http.MethodPost, "/api/finish", "", http.StatusOK)
 			if code := p.WaitExit(); code != 0 {
 				t.Fatalf("the finished rvw exited %d, want 0; stderr:\n%s", code, p.Stderr())
 			}
@@ -123,7 +120,7 @@ func TestQuitAsksAndKeepsDraft(t *testing.T) {
 		t.Parallel()
 		w := changedWorld(t)
 		p := w.Start(binary, "uncommitted")
-		saveSummary(t, p, summary)
+		p.PutSummary(summary)
 		other := attach(t, w, binary)
 		terminal := attach(t, w, binary)
 		declineQuit(t, terminal)
@@ -141,7 +138,7 @@ func TestQuitAsksAndKeepsDraft(t *testing.T) {
 		t.Parallel()
 		w := changedWorld(t)
 		p := w.Start(binary, "uncommitted")
-		saveSummary(t, p, summary)
+		p.PutSummary(summary)
 		terminal := attach(t, w, binary)
 		declineQuit(t, terminal)
 		askToQuit(t, terminal, support.KeyCtrlC)
@@ -162,15 +159,8 @@ func TestQuitAsksAndKeepsDraft(t *testing.T) {
 		}
 
 		resumed := w.Start(binary, "uncommitted")
-		reply := resumed.Do(support.Request{Method: http.MethodGet, Path: "/api/session"})
-		var session struct {
-			Summary string `json:"summary"`
-		}
-		if err := json.Unmarshal([]byte(reply.Body), &session); err != nil {
-			t.Fatalf("GET /api/session: status %d: %v: %s", reply.Status, err, reply.Body)
-		}
-		if session.Summary != summary {
-			t.Errorf("summary after the next start = %q, want the saved %q", session.Summary, summary)
+		if got := resumed.Summary(); got != summary {
+			t.Errorf("summary after the next start = %q, want the saved %q", got, summary)
 		}
 	})
 }
@@ -272,14 +262,6 @@ func declineQuit(t *testing.T, terminal *support.Terminal) {
 	terminal.WaitFor("the screen from before the quit question:\n"+before.String()+"\nafter declining", func(s support.Screen) bool {
 		return s.String() == before.String()
 	})
-}
-
-func saveSummary(t *testing.T, p *support.Process, summary string) {
-	t.Helper()
-	reply := p.Do(support.Request{Method: http.MethodPut, Path: "/api/summary", Body: fmt.Sprintf(`{"summary":%q}`, summary)})
-	if reply.Status != http.StatusNoContent {
-		t.Fatalf("PUT /api/summary: status %d: %s", reply.Status, reply.Body)
-	}
 }
 
 func eventually(condition func() bool) bool {

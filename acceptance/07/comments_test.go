@@ -29,7 +29,7 @@ func TestEditorUnderLineSavesTwoLines(t *testing.T) {
 	terminal.Send("first" + support.KeyEnter + "second")
 	terminal.WaitFor("line 40, first, second and line 41 below each other", inOrder(leaf(40), "first", "second", leaf(41)))
 	terminal.Send(support.KeyCtrlS)
-	got := p.WaitComments(t, "a comment", func(c []support.Comment) bool { return len(c) > 0 })
+	got := p.WaitComments("a comment", func(c []support.Comment) bool { return len(c) > 0 })
 	checkComments(t, got, support.Comment{Body: "first\nsecond", Target: onLine("tea.txt", "new", 40)})
 }
 
@@ -56,7 +56,7 @@ func TestEscapeAsksBeforeItDropsText(t *testing.T) {
 	terminal.WaitFor("no editor and no text after y", func(s support.Screen) bool {
 		return closed(s) && !s.Contains("steep it") && !s.Contains("stir it") && !s.Contains("sip it")
 	})
-	checkComments(t, p.Comments(t))
+	checkComments(t, p.Comments())
 }
 
 func TestQuitWarnsOnlyAboutUnsavedText(t *testing.T) {
@@ -92,7 +92,7 @@ func TestQuitWarnsOnlyAboutUnsavedText(t *testing.T) {
 	if code := terminal.WaitExit(); code != 0 {
 		t.Errorf("rvw attach exited %d after y, want 0", code)
 	}
-	checkComments(t, p.Comments(t))
+	checkComments(t, p.Comments())
 }
 
 func TestEditAndDeleteAgentComments(t *testing.T) {
@@ -112,27 +112,27 @@ func TestEditAndDeleteAgentComments(t *testing.T) {
 	terminal.Send(support.KeyEnter)
 	terminal.WaitFor("an editor", editing)
 	terminal.Send(strings.Repeat(support.KeyDown, 3) + support.KeyEnd + "!" + support.KeyCtrlS)
-	p.WaitComments(t, "the edited first comment", func(comments []support.Comment) bool {
+	p.WaitComments("the edited first comment", func(comments []support.Comment) bool {
 		return slices.ContainsFunc(comments, func(c support.Comment) bool { return c.Author == "human" })
 	})
 	edited := support.Comment{Body: "    if x {\n        return\n    }!", Target: onLine("tea.txt", "new", 5)}
 	second := support.Comment{Author: "agent", Body: "Warm the pot.", Target: onLine("tea.txt", "new", 9)}
-	checkComments(t, p.Comments(t), edited, second)
+	checkComments(t, p.Comments(), edited, second)
 	terminal.WaitFor("the edited comment instead of the editor", func(s support.Screen) bool { return closed(s) && s.Contains("}!") })
 
 	terminal.MoveCursorDown("a line below the first comment", support.CursorOn("leaf"))
 	terminal.MoveCursorDown("the keys of the second comment in the bottom row", onComment)
 	ask(terminal, "x")
-	checkComments(t, p.Comments(t), edited, second)
+	checkComments(t, p.Comments(), edited, second)
 	terminal.Send("n")
 	terminal.WaitFor("the second comment after n", func(s support.Screen) bool { return onComment(s) && s.Contains("Warm the pot.") })
-	checkComments(t, p.Comments(t), edited, second)
+	checkComments(t, p.Comments(), edited, second)
 	ask(terminal, "x")
 	terminal.Send("y")
 	terminal.WaitFor("the first comment and not the second after y", func(s support.Screen) bool {
 		return closed(s) && s.Contains("}!") && !s.Contains("Warm the pot.")
 	})
-	checkComments(t, p.Comments(t), edited)
+	checkComments(t, p.Comments(), edited)
 }
 
 func TestTwoTerminalsShareComments(t *testing.T) {
@@ -151,7 +151,7 @@ func TestTwoTerminalsShareComments(t *testing.T) {
 		step.from.MoveCursorDownTo(leaf(3 + 7*i))
 		openEditor(step.from)
 		step.from.Send(body + support.KeyCtrlS)
-		p.WaitComments(t, body, func(c []support.Comment) bool { return len(c) == i+1 })
+		p.WaitComments(body, func(c []support.Comment) bool { return len(c) == i+1 })
 		saved := time.Now()
 		step.to.WaitFor("the comment of the "+step.name+" terminal", func(s support.Screen) bool { return s.Contains(body) })
 		if took := time.Since(saved); took > limit {
@@ -182,7 +182,7 @@ func TestCommentOnRangesAndSides(t *testing.T) {
 		openEditor(terminal)
 		terminal.Send(body + support.KeyCtrlS)
 		saved++
-		p.WaitComments(t, fmt.Sprintf("%d comments", saved), func(c []support.Comment) bool { return len(c) == saved })
+		p.WaitComments(fmt.Sprintf("%d comments", saved), func(c []support.Comment) bool { return len(c) == saved })
 		terminal.WaitFor("the saved comment instead of the editor", func(s support.Screen) bool { return closed(s) && s.Contains(body) })
 	}
 
@@ -210,7 +210,7 @@ func TestCommentOnRangesAndSides(t *testing.T) {
 	terminal.MoveCursorDownTo(after)
 	save("On the new side.")
 
-	checkComments(t, p.Comments(t),
+	checkComments(t, p.Comments(),
 		support.Comment{Body: "Extended down.", Target: support.Target{Kind: "range", Path: "tea.txt", Side: "new", Start: 40, End: 44}},
 		support.Comment{Body: "Extended up.", Target: support.Target{Kind: "range", Path: "tea.txt", Side: "new", Start: 50, End: 54}},
 		support.Comment{Body: "On the old side.", Target: onLine("urn.txt", "old", 10)},

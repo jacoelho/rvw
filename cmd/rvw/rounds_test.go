@@ -3,7 +3,6 @@
 package main
 
 import (
-	"encoding/json/v2"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -18,20 +17,18 @@ func roundsWorld(t *testing.T) *world {
 	t.Helper()
 	w := newWorld(t)
 	for _, f := range []string{"a.go", "b.go", "c.go"} {
-		w.write(f, "package x\n")
+		w.Write(f, "package x\n")
 	}
-	w.commit("base")
-	w.git("checkout", "-q", "-b", "feature")
+	w.Commit("base")
+	w.Git("checkout", "-q", "-b", "feature")
 	for _, f := range []string{"a.go", "b.go", "c.go"} {
-		w.write(f, "package x\n\n// "+f+" one\n// "+f+" two\n")
+		w.Write(f, "package x\n\n// "+f+" one\n// "+f+" two\n")
 	}
-	w.commit("feature")
+	w.Commit("feature")
 	return w
 }
 
-func (w *world) ledgerDir() string {
-	return filepath.Join(w.home, "Library", "Application Support", "rvw", "ledgers")
-}
+func (w *world) ledgerDir() string { return w.stateDir("ledgers") }
 
 // roundSession is the part of the session document review rounds add.
 type roundSession struct {
@@ -55,9 +52,7 @@ type roundSession struct {
 func (p *proc) roundSession() roundSession {
 	p.t.Helper()
 	var s roundSession
-	if err := json.Unmarshal(p.must(http.MethodGet, "/api/session", "", http.StatusOK), &s); err != nil {
-		p.t.Fatal(err)
-	}
+	p.Get("/api/session", &s)
 	return s
 }
 
@@ -75,9 +70,7 @@ func (p *proc) finishOK() {
 	if r := p.finish(); !r.Delivered {
 		p.t.Fatalf("finish %+v; want delivered", r)
 	}
-	if code := p.exitCode(); code != 0 {
-		p.t.Fatalf("exit %d, want 0; stderr:\n%s", code, p.stderr)
-	}
+	p.expectExit(0)
 }
 
 // assertNoRound checks that nothing was recorded: no ledger and no retention ref (REQ-RND-002).
@@ -86,7 +79,7 @@ func (w *world) assertNoRound() {
 	if ledgers, _ := filepath.Glob(filepath.Join(w.ledgerDir(), "*.json")); len(ledgers) != 0 {
 		w.t.Errorf("ledgers %v after a review that was not delivered; want none", ledgers)
 	}
-	if refs := w.git("for-each-ref", "--format=%(refname)", "refs/rvw/"); refs != "" {
+	if refs := w.Git("for-each-ref", "--format=%(refname)", "refs/rvw/"); refs != "" {
 		w.t.Errorf("retention refs %q after a review that was not delivered; want none", refs)
 	}
 }
@@ -100,24 +93,22 @@ func TestReviewRounds(t *testing.T) {
 	w := roundsWorld(t)
 	const b = 1 // git orders changed files by path
 
-	p := w.start(procOptions{}, "branch", "main")
-	p.waitServing()
+	p := w.start("branch", "main")
 	if s := p.roundSession(); s.LastReviewAt != "" || len(s.Earlier) != 0 || !mapsEqual(s.states(), unreviewed) {
 		t.Fatalf("first session = %+v; want no round", s)
 	}
-	p.must(http.MethodPut, "/api/viewed", `{"files":[0,1],"viewed":true}`, http.StatusNoContent)
-	p.must(http.MethodPut, "/api/viewed", `{"files":[2],"viewed":true}`, http.StatusNoContent)
-	p.must(http.MethodPut, "/api/viewed", `{"files":[2],"viewed":false}`, http.StatusNoContent)
-	p.must(http.MethodPut, "/api/hide-whitespace", `{"hide":true}`, http.StatusNoContent)
+	p.Must(http.MethodPut, "/api/viewed", `{"files":[0,1],"viewed":true}`, http.StatusNoContent)
+	p.Must(http.MethodPut, "/api/viewed", `{"files":[2],"viewed":true}`, http.StatusNoContent)
+	p.Must(http.MethodPut, "/api/viewed", `{"files":[2],"viewed":false}`, http.StatusNoContent)
+	p.Must(http.MethodPut, "/api/hide-whitespace", `{"hide":true}`, http.StatusNoContent)
 	p.finishOK()
-	if refs := strings.Fields(w.git("for-each-ref", "--format=%(refname)", "refs/rvw/")); len(refs) != 1 {
+	if refs := strings.Fields(w.Git("for-each-ref", "--format=%(refname)", "refs/rvw/")); len(refs) != 1 {
 		t.Fatalf("retention refs %q after round 1, want one", refs)
 	}
 
-	w.write("a.go", "package x\n\n// a.go one\n// a.go two, edited\n")
-	w.commit("agent edit")
-	p = w.start(procOptions{}, "branch", "main")
-	p.waitServing()
+	w.Write("a.go", "package x\n\n// a.go one\n// a.go two, edited\n")
+	w.Commit("agent edit")
+	p = w.start("branch", "main")
 	s := p.roundSession()
 	if want := map[string]string{"a.go": "changed", "b.go": "same", "c.go": ""}; !mapsEqual(s.states(), want) {
 		t.Errorf("round 2 states = %v; want %v", s.states(), want)
@@ -131,12 +122,11 @@ func TestReviewRounds(t *testing.T) {
 	if !s.HideWhitespace {
 		t.Error("round 2 starts with whitespace shown; want round 1's Hide whitespace setting (REQ-DIFF-012)")
 	}
-	p.createComment("h1", `{"target":{"target":"line","file":0,"side":"new","line":4},"body":"Rename this."}`)
-	p.createComment("h2", `{"target":{"target":"review"},"body":"Overall fine."}`)
+	p.CreateComment("h1", `{"target":{"target":"line","file":0,"side":"new","line":4},"body":"Rename this."}`)
+	p.CreateComment("h2", `{"target":{"target":"review"},"body":"Overall fine."}`)
 	p.finishOK()
 
-	p = w.start(procOptions{}, "branch", "main")
-	p.waitServing()
+	p = w.start("branch", "main")
 	s = p.roundSession()
 	bodies := map[string]string{}
 	for _, e := range s.Earlier {
@@ -157,15 +147,12 @@ func TestReviewRounds(t *testing.T) {
 			eid = e.ID
 		}
 	}
-	p.must(http.MethodPost, "/api/earlier/"+eid+"/copy", `{"id":"k1"}`, http.StatusOK)
-	p.must(http.MethodPost, "/api/earlier/"+eid+"/copy", `{"id":"k2"}`, http.StatusOK)
+	p.Must(http.MethodPost, "/api/earlier/"+eid+"/copy", `{"id":"k1"}`, http.StatusOK)
+	p.Must(http.MethodPost, "/api/earlier/"+eid+"/copy", `{"id":"k2"}`, http.StatusOK)
 	if got := p.session().Comments; len(got) != 1 || got[0].Body != "Rename this." {
 		t.Errorf("draft after copying twice = %+v; want the one copy", got)
 	}
-	p.signal(syscall.SIGINT)
-	if code := p.exitCode(); code != 130 {
-		t.Fatalf("exit %d, want 130", code)
-	}
+	p.interrupt()
 }
 
 // unreviewed is the states of roundsWorld's files with no round.
@@ -191,18 +178,17 @@ func TestRoundNotRecordedWithoutDelivery(t *testing.T) {
 		end  func(p *proc)
 		code int
 	}{
-		"cancelled":   {func(p *proc) { p.must(http.MethodPost, "/api/cancel", "", http.StatusNoContent) }, 3},
-		"interrupted": {func(p *proc) { p.signal(syscall.SIGINT) }, 130},
+		"cancelled":   {func(p *proc) { p.Must(http.MethodPost, "/api/cancel", "", http.StatusNoContent) }, 3},
+		"interrupted": {func(p *proc) { p.Signal(syscall.SIGINT) }, 130},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			w := roundsWorld(t)
-			p := w.start(procOptions{}, "branch", "main")
-			p.waitServing()
-			p.must(http.MethodPut, "/api/viewed", `{"files":[0],"viewed":true}`, http.StatusNoContent)
-			p.createComment("h1", `{"target":{"target":"review"},"body":"Not delivered."}`)
+			p := w.start("branch", "main")
+			p.Must(http.MethodPut, "/api/viewed", `{"files":[0],"viewed":true}`, http.StatusNoContent)
+			p.CreateComment("h1", `{"target":{"target":"review"},"body":"Not delivered."}`)
 			end.end(p)
-			if code := p.exitCode(); code != end.code {
+			if code := p.WaitExit(); code != end.code {
 				t.Fatalf("exit %d, want %d", code, end.code)
 			}
 			w.assertNoRound()
@@ -223,18 +209,17 @@ func TestUnwritableLedger(t *testing.T) {
 	if err := os.WriteFile(w.ledgerDir(), []byte("not a directory"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	p := w.start(procOptions{}, "branch", "main")
-	p.waitServing()
-	p.must(http.MethodPut, "/api/viewed", `{"files":[0],"viewed":true}`, http.StatusNoContent)
-	p.createComment("h1", `{"target":{"target":"review"},"body":"Looks right."}`)
+	p := w.start("branch", "main")
+	p.Must(http.MethodPut, "/api/viewed", `{"files":[0],"viewed":true}`, http.StatusNoContent)
+	p.CreateComment("h1", `{"target":{"target":"review"},"body":"Looks right."}`)
 	p.finishOK()
-	if !strings.Contains(p.stdout.String(), "Looks right.") {
-		t.Errorf("stdout lacks the review:\n%s", p.stdout.String())
+	if !strings.Contains(p.Stdout(), "Looks right.") {
+		t.Errorf("stdout lacks the review:\n%s", p.Stdout())
 	}
-	if !strings.Contains(p.stderr.String(), "ledger") {
-		t.Errorf("stderr does not report the ledger failure:\n%s", p.stderr)
+	if !strings.Contains(p.Stderr(), "ledger") {
+		t.Errorf("stderr does not report the ledger failure:\n%s", p.Stderr())
 	}
-	if refs := w.git("for-each-ref", "--format=%(refname)", "refs/rvw/"); refs != "" {
+	if refs := w.Git("for-each-ref", "--format=%(refname)", "refs/rvw/"); refs != "" {
 		t.Errorf("retention refs %q without a ledger; want none", refs)
 	}
 }
@@ -248,21 +233,20 @@ func TestLedgerWriteFailsAfterDelivery(t *testing.T) {
 		t.Skip("root ignores directory permissions")
 	}
 	w := roundsWorld(t)
-	p := w.start(procOptions{}, "branch", "main")
-	p.waitServing()
+	p := w.start("branch", "main")
 	// The session has read the ledger directory; recording cannot create its new ledger file.
 	if err := os.Chmod(w.ledgerDir(), 0o500); err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = os.Chmod(w.ledgerDir(), 0o700) })
-	p.must(http.MethodPut, "/api/viewed", `{"files":[0],"viewed":true}`, http.StatusNoContent)
-	p.createComment("h1", `{"target":{"target":"review"},"body":"Delivered anyway."}`)
+	p.Must(http.MethodPut, "/api/viewed", `{"files":[0],"viewed":true}`, http.StatusNoContent)
+	p.CreateComment("h1", `{"target":{"target":"review"},"body":"Delivered anyway."}`)
 	p.finishOK()
-	if !strings.Contains(p.stdout.String(), "Delivered anyway.") {
-		t.Errorf("stdout lacks the review:\n%s", p.stdout.String())
+	if !strings.Contains(p.Stdout(), "Delivered anyway.") {
+		t.Errorf("stdout lacks the review:\n%s", p.Stdout())
 	}
-	if !strings.Contains(p.stderr.String(), "review ledger") {
-		t.Errorf("stderr does not report the ledger write failure:\n%s", p.stderr)
+	if !strings.Contains(p.Stderr(), "review ledger") {
+		t.Errorf("stderr does not report the ledger write failure:\n%s", p.Stderr())
 	}
 	if ledgers, _ := filepath.Glob(filepath.Join(w.ledgerDir(), "*.json")); len(ledgers) != 0 {
 		t.Errorf("ledgers %v after a failed write; want none", ledgers)
@@ -274,9 +258,8 @@ func TestLedgerWriteFailsAfterDelivery(t *testing.T) {
 func TestInvalidLedgerMovedAside(t *testing.T) {
 	t.Parallel()
 	w := roundsWorld(t)
-	p := w.start(procOptions{}, "branch", "main")
-	p.waitServing()
-	p.must(http.MethodPut, "/api/viewed", `{"files":[0,1,2],"viewed":true}`, http.StatusNoContent)
+	p := w.start("branch", "main")
+	p.Must(http.MethodPut, "/api/viewed", `{"files":[0,1,2],"viewed":true}`, http.StatusNoContent)
 	p.finishOK()
 	ledgers, err := filepath.Glob(filepath.Join(w.ledgerDir(), "*.json"))
 	if err != nil || len(ledgers) != 1 {
@@ -287,8 +270,7 @@ func TestInvalidLedgerMovedAside(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	p = w.start(procOptions{}, "branch", "main")
-	p.waitServing()
+	p = w.start("branch", "main")
 	s := p.roundSession()
 	if s.LastReviewAt != "" || len(s.Viewed) != 0 || !mapsEqual(s.states(), unreviewed) {
 		t.Errorf("session after an invalid ledger = %+v; want no round", s)
@@ -300,11 +282,8 @@ func TestInvalidLedgerMovedAside(t *testing.T) {
 	if got := readFile(t, moved[0]); got != garbage {
 		t.Errorf("moved-aside ledger holds %q; want the original bytes %q", got, garbage)
 	}
-	if !strings.Contains(p.stderr.String(), moved[0]) {
-		t.Errorf("stderr does not name %s:\n%s", moved[0], p.stderr)
+	if !strings.Contains(p.Stderr(), moved[0]) {
+		t.Errorf("stderr does not name %s:\n%s", moved[0], p.Stderr())
 	}
-	p.signal(syscall.SIGINT)
-	if code := p.exitCode(); code != 130 {
-		t.Fatalf("exit %d, want 130", code)
-	}
+	p.interrupt()
 }

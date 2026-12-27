@@ -5,18 +5,17 @@ package main
 import (
 	"fmt"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/jacoelho/rvw/acceptance/support"
 )
 
 type capture struct {
-	job *proc
-	dir string
+	job  *proc
+	dir  string
+	home string
 }
 
 func (w *world) capture(args ...string) capture {
@@ -31,46 +30,26 @@ run=$1
 shift
 umask 077
 exec "$@" >"$run/result" 2>"$run/diagnostics"`
-	cmd := exec.CommandContext(t.Context(), "/bin/sh", append([]string{"-c", script, "rvw-job", dir, rvwBin}, args...)...)
-	cmd.Dir = w.repo
-	cmd.Env = w.env()
-	p := &proc{t: t, home: w.home, cmd: cmd, done: make(chan struct{})}
-	p.start()
-	return capture{job: p, dir: dir}
+	job := w.Launch(support.LaunchOptions{}, "/bin/sh", append([]string{"-c", script, "rvw-job", dir, rvwBin}, args...)...)
+	return capture{job: &proc{Process: job, t: t}, dir: dir, home: w.Home}
 }
 
 func (c capture) attach(t *testing.T) {
 	t.Helper()
-	deadline := time.After(waitLimit)
-	for {
+	c.job.WaitFor("a private launch record", func() bool {
 		data, err := os.ReadFile(filepath.Join(c.dir, "diagnostics"))
 		if err != nil && !os.IsNotExist(err) {
 			t.Fatal(err)
 		}
-		if addr, token, found := support.FindReview(c.job.home, string(data)); found {
-			c.job.addr, c.job.token = addr, token
-			return
-		}
-		select {
-		case <-c.job.done:
-			t.Fatal("owner exited before attachment")
-		case <-t.Context().Done():
-			t.Fatal("trial cancelled")
-		case <-deadline:
-			t.Fatal("no private launch record")
-		case <-time.After(10 * time.Millisecond):
-		}
-	}
+		var found bool
+		c.job.Address, c.job.Token, found = support.FindReview(c.home, string(data))
+		return found
+	})
 }
 
 func (c capture) consume(t *testing.T, want int) string {
 	t.Helper()
-	select {
-	case <-c.job.done:
-	case <-time.After(waitLimit):
-		t.Fatal("job did not terminate")
-	}
-	if got := c.job.cmd.ProcessState.ExitCode(); got != want {
+	if got := c.job.WaitExit(); got != want {
 		t.Fatalf("status %d, want %d", got, want)
 	}
 	for _, name := range []string{"result", "diagnostics"} {
@@ -90,7 +69,7 @@ func (c capture) consume(t *testing.T, want int) string {
 
 func TestPrivateHandoff(t *testing.T) {
 	w := featureWorld(t)
-	base, head := w.git("rev-parse", "main^{tree}"), w.git("rev-parse", "HEAD^{tree}")
+	base, head := w.Git("rev-parse", "main^{tree}"), w.Git("rev-parse", "HEAD^{tree}")
 	var seed, md, result strings.Builder
 	fmt.Fprintf(&md, "# Review\n\nSource: branch main..HEAD (base %.7s, head %.7s)\n\n## Comments\n\n### Review\n", base, head)
 	fmt.Fprintf(&result, `{"source":{"kind":"last","uncommitted":false},"base_tree":"%s","head_tree":"%s","summary":"","comments":[`, base, head)
@@ -107,9 +86,9 @@ func TestPrivateHandoff(t *testing.T) {
 	}
 	seed.WriteString("]}")
 	result.WriteString("]}\n")
-	path := w.seedFile("large.json", seed.String())
+	path := w.SeedFile("large.json", seed.String())
 	for _, args := range [][]string{{"branch", "main"}, {"last"}} {
-		if p := w.run(append([]string{"validate", "--seed", path}, args...)...); p.exitCode() != 0 || p.stdout.String() != "" {
+		if p := w.run(append([]string{"validate", "--seed", path}, args...)...); p.WaitExit() != 0 || p.Stdout() != "" {
 			t.Fatal("validation failed")
 		}
 	}
@@ -117,7 +96,7 @@ func TestPrivateHandoff(t *testing.T) {
 	first.attach(t)
 	second := w.capture("last", "--seed", path, "--json")
 	second.attach(t)
-	if first.job.addr == second.job.addr || first.job.token == second.job.token {
+	if first.job.Address == second.job.Address || first.job.Token == second.job.Token {
 		t.Fatal("jobs shared a session")
 	}
 	conflict := w.capture("branch", "main")

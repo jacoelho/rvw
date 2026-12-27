@@ -78,7 +78,7 @@ func TestMouseSelectsAFileScrollsAndCommentsOnARange(t *testing.T) {
 	})
 	terminal.Send("Which harvest?" + support.KeyCtrlS)
 
-	comments := p.WaitComments(t, "a comment", func(c []support.Comment) bool { return len(c) > 0 })
+	comments := p.WaitComments("a comment", func(c []support.Comment) bool { return len(c) > 0 })
 	for i := range comments {
 		comments[i].ID = ""
 	}

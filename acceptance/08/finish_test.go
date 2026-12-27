@@ -5,7 +5,6 @@
 package finish_test
 
 import (
-	"encoding/json/v2"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -36,7 +35,7 @@ func TestSendPrintsReviewAndEndsBothPrograms(t *testing.T) {
 	binary := support.BuildCurrent(t)
 	p := w.Start(binary, "uncommitted")
 	saveComment(t, p)
-	mustDo(t, p, support.Request{Method: http.MethodPut, Path: "/api/viewed", Body: `{"files":[2],"viewed":true}`})
+	p.Must(http.MethodPut, "/api/viewed", `{"files":[2],"viewed":true}`, http.StatusNoContent)
 	terminal := w.StartTerminal(support.TerminalOptions{}, binary, "attach")
 
 	openFinish(terminal)
@@ -92,10 +91,10 @@ func TestUndeliveredReviewKeepsTerminalOpen(t *testing.T) {
 	}
 
 	next := w.Start(binary, "uncommitted")
-	if got := bodies(next.Comments(t)); !slices.Equal(got, []string{commentBody}) {
+	if got := next.CommentBodies(); !slices.Equal(got, []string{commentBody}) {
 		t.Errorf("comments of the next run = %q, want the draft's %q", got, commentBody)
 	}
-	if got := summary(t, next); got != savedSummary {
+	if got := next.Summary(); got != savedSummary {
 		t.Errorf("summary of the next run = %q, want the draft's %q", got, savedSummary)
 	}
 }
@@ -114,7 +113,7 @@ func TestCopyKeepsReviewAndDiscardEndsIt(t *testing.T) {
 
 	pressButton(t, terminal, "Copy")
 	copied := waitFile(t, clipboard)
-	want := mustDo(t, p, support.Request{Method: http.MethodGet, Path: "/api/result.md"}).Body
+	want := p.Must(http.MethodGet, "/api/result.md", "", http.StatusOK)
 	if copied != want {
 		t.Errorf("pbcopy got:\n%s\nwant the bytes of GET /api/result.md:\n%s", copied, want)
 	}
@@ -135,7 +134,7 @@ func TestCopyKeepsReviewAndDiscardEndsIt(t *testing.T) {
 		t.Errorf("stdout after the review was discarded = %q, want none", got)
 	}
 	next := w.Start(binary, "uncommitted")
-	if got := bodies(next.Comments(t)); len(got) != 0 {
+	if got := next.CommentBodies(); len(got) != 0 {
 		t.Errorf("comments of the next run = %q, want none", got)
 	}
 }
@@ -153,41 +152,9 @@ func changedWorld(t *testing.T) *support.World {
 	return w
 }
 
-func mustDo(t *testing.T, p *support.Process, request support.Request) support.Reply {
-	t.Helper()
-	reply := p.Do(request)
-	if reply.Status >= http.StatusBadRequest {
-		t.Fatalf("%s %s: status %d: %s", request.Method, request.Path, reply.Status, reply.Body)
-	}
-	return reply
-}
-
 func saveComment(t *testing.T, p *support.Process) {
 	t.Helper()
-	mustDo(t, p, support.Request{
-		Method: http.MethodPut, Path: "/api/comments/time", Header: http.Header{"If-None-Match": {"*"}},
-		Body: fmt.Sprintf(`{"target":{"target":"line","file":0,"side":"new","line":2},"body":%q}`, commentBody),
-	})
-}
-
-func bodies(comments []support.Comment) []string {
-	out := make([]string, len(comments))
-	for i, c := range comments {
-		out[i] = c.Body
-	}
-	return out
-}
-
-func summary(t *testing.T, p *support.Process) string {
-	t.Helper()
-	var session struct {
-		Summary string `json:"summary"`
-	}
-	reply := mustDo(t, p, support.Request{Method: http.MethodGet, Path: "/api/session"})
-	if err := json.Unmarshal([]byte(reply.Body), &session); err != nil {
-		t.Fatalf("GET /api/session: %v: %s", err, reply.Body)
-	}
-	return session.Summary
+	p.CreateComment("time", fmt.Sprintf(`{"target":{"target":"line","file":0,"side":"new","line":2},"body":%q}`, commentBody))
 }
 
 func waitFile(t *testing.T, path string) string {
