@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/jacoelho/h"
+	"github.com/jacoelho/h/htest"
 	"github.com/jacoelho/rvw/internal/review"
 	"github.com/jacoelho/rvw/internal/reviewapi"
 )
@@ -29,7 +30,7 @@ func TestRefreshWaitsForBoundRequest(t *testing.T) {
 		close(entered)
 		<-release
 	}))
-	go read.ServeHTTP(httptest.NewRecorder(), httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/api/draft", nil))
+	go htest.ForHandler(t, read).Do(http.MethodGet, "/api/draft", nil)
 	<-entered
 	post := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/api/refresh", nil)
 	post.Header.Set(reviewapi.GenerationHeader, "1")
@@ -69,11 +70,11 @@ func TestAnalysisWaitsForTheSessionReply(t *testing.T) {
 		defer s.facts.mu.Unlock()
 		return s.facts.served
 	}
-	s.opening(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {
+	htest.ForHandler(t, s.opening(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {
 		if served() {
 			t.Error("analysis may start before the session reply is written")
 		}
-	})).ServeHTTP(httptest.NewRecorder(), httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/api/session", nil))
+	}))).Do(http.MethodGet, "/api/session", nil)
 	if !served() {
 		t.Error("analysis may not start after the session reply")
 	}

@@ -116,6 +116,7 @@ linters:
             - github.com/charmbracelet/x/ansi$
             - github.com/jacoelho/h$
             - github.com/jacoelho/h/codec$
+            - github.com/jacoelho/h/htest$
             - github.com/jacoelho/h/problem$
             - github.com/jacoelho/lines/diagram$
             - github.com/jacoelho/lines/diagram/flowchart$

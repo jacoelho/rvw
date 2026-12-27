@@ -48,8 +48,9 @@ func (s *Server) handler(addr string) (http.Handler, error) {
 	slot := h.Use(s.slotted)
 
 	// Requests that read a generation's file indexes or facts, or write the draft, are bound to the
-	// generation the client shows, or ask a language server about it; the session document is the current one's. Status, cancel and
-	// presence are not: they work while a refresh runs and from a client showing any generation.
+	// generation the client shows; the session document is the current one's. A question to a language server names
+	// a generation but holds up no refresh. Status, cancel and presence are not bound: they work while a refresh
+	// runs and from a client showing any generation.
 	bound.Get("/api/session", s.getSession, h.Use(s.opening))
 	shown.Get("/api/draft", s.about(s.getDraft))
 	shown.Get("/api/arrangement", s.about(s.getArrangement))
@@ -72,9 +73,9 @@ func (s *Server) handler(addr string) (http.Handler, error) {
 	shown.Post("/api/earlier/{eid}/copy", s.about(s.postEarlierCopy))
 	shown.Put("/api/summary", s.about(s.putSummary))
 	shown.Get("/api/result.md", s.about(s.getResult), slot)
-	shown.Post("/api/finish", s.about(s.postFinish))
+	shown.Post("/api/finish", s.about(s.postFinish), h.Use(s.ending))
 	r.Post("/api/refresh", s.postRefresh)
-	r.Post("/api/cancel", s.postCancel)
+	r.Post("/api/cancel", s.postCancel, h.Use(s.ending))
 	r.Get("/api/status", s.getStatus)
 	r.Handle(http.MethodGet, "/api/presence", s.getPresence)
 	return r.Handler()
@@ -134,6 +135,29 @@ func (s *Server) opening(next http.Handler) http.Handler {
 		defer s.facts.sessionServed()
 		next.ServeHTTP(w, r)
 	})
+}
+
+type outcomeKey struct{}
+
+// ending serves next and then ends the session with the outcome that next decided, if it did: the limit on the
+// shutdown's duration must not run while the reply is written.
+func (s *Server) ending(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var decided Outcome
+		defer func() {
+			if decided != 0 {
+				s.end(decided)
+			}
+		}()
+		next.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), outcomeKey{}, &decided)))
+	})
+}
+
+// decide sets the outcome that ends the session once the request of ctx, served by ending, has its reply.
+func decide(ctx context.Context, o Outcome) {
+	if decided, ok := ctx.Value(outcomeKey{}).(*Outcome); ok {
+		*decided = o
+	}
 }
 
 // slotted serves next in a file slot, held until the reply is written.

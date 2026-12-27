@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/jacoelho/h/htest"
 	"github.com/jacoelho/rvw/internal/gittest"
 	"github.com/jacoelho/rvw/internal/review"
 	"github.com/jacoelho/rvw/internal/server"
@@ -59,12 +60,7 @@ func (s *benchServer) get(path string) []byte {
 	req := httptest.NewRequestWithContext(context.Background(), http.MethodGet, "http://"+benchAddr+path, nil)
 	req.Header.Set("Authorization", "Bearer "+testToken)
 	req.Header.Set("Rvw-Generation", "1")
-	rec := httptest.NewRecorder()
-	s.h.ServeHTTP(rec, req)
-	if rec.Code != http.StatusOK {
-		s.b.Fatalf("GET %s: status %d: %s", path, rec.Code, rec.Body.Bytes())
-	}
-	return rec.Body.Bytes()
+	return htest.ForHandler(s.b, s.h).Send(req).Expect(s.b, http.StatusOK).Body.Bytes()
 }
 
 // rewrittenLine is a ~1,000-char line whose words are unique to tag and n.

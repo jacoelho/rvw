@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jacoelho/h/htest"
 	"github.com/jacoelho/rvw/internal/gittest"
 	"github.com/jacoelho/rvw/internal/iface"
 	"github.com/jacoelho/rvw/internal/language/go/interfaces"
@@ -387,9 +388,25 @@ func TestManyUncheckedDirectories(t *testing.T) {
 	}
 }
 
-type brokenResponse struct{ *httptest.ResponseRecorder }
+// writeHook is a reply whose body goes to write.
+type writeHook struct {
+	http.ResponseWriter
+	write func([]byte) (int, error)
+}
 
-func (brokenResponse) Write([]byte) (int, error) { return 0, io.ErrClosedPipe }
+func (w writeHook) Write(b []byte) (int, error) { return w.write(b) }
+
+// sendHooked serves one request in process and gives the reply's body to write.
+func (f *fixture) sendHooked(method, path string, write func([]byte) (int, error)) *htest.Response {
+	f.t.Helper()
+	req := httptest.NewRequestWithContext(f.t.Context(), method, "http://"+f.addr+path, nil)
+	req.Header.Set("Authorization", "Bearer "+f.token)
+	req.Header.Set("Rvw-Generation", fmt.Sprint(f.gen))
+	handler := f.srv.HandlerForTest(f.addr)
+	return htest.ForHandler(f.t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		handler.ServeHTTP(writeHook{w, write}, r)
+	})).Send(req)
+}
 
 func TestSessionWriteFailureStillStartsAnalysis(t *testing.T) {
 	ex := extractFunc(func(_ context.Context, req iface.Request) (iface.Outcome, error) {
@@ -399,18 +416,8 @@ func TestSessionWriteFailureStillStartsAnalysis(t *testing.T) {
 	f := newFixture(t, spreadRepo(t), fixtureOptions{extractor: ex})
 	f.serveRun()
 	f.page("")
-	req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "http://"+f.addr+"/api/session", nil)
-	req.Header.Set("Authorization", "Bearer "+f.token)
-	w := brokenResponse{httptest.NewRecorder()}
-	func() {
-		defer func() {
-			if v := recover(); v != nil && v != http.ErrAbortHandler { //nolint:errorlint // A recovered value, compared as net/http does.
-				panic(v)
-			}
-		}()
-		f.srv.HandlerForTest(f.addr).ServeHTTP(w, req)
-	}()
-	if w.Code != http.StatusOK || waitDerived(t, f).State != "complete" {
+	r := f.sendHooked(http.MethodGet, "/api/session", func([]byte) (int, error) { return 0, io.ErrClosedPipe })
+	if !r.Aborted || waitDerived(t, f).State != "complete" {
 		t.Fatal("analysis depends on a successful session write")
 	}
 }

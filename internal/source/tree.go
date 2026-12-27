@@ -13,7 +13,7 @@ import (
 	"strings"
 )
 
-// maxTreeListing bounds one recursive ls-tree's output.
+// maxTreeListing bounds one ls-tree's output.
 const maxTreeListing = 256 << 20
 
 // ErrTreeLimit is wrapped by the errors of Tree.Write and Snapshot.WorktreeDiffers when the files would exceed

@@ -81,7 +81,7 @@ func BuildNeighbours(t *testing.T) (first, second string) {
 func commit(ctx context.Context, t *testing.T, repo, message string) {
 	t.Helper()
 	mustRun(t, repositoryGit(ctx, repo, "add", "-A"))
-	cmd := repositoryGit(ctx, repo, "commit", "-q", "--allow-empty", "-m", message)
+	cmd := repositoryGit(ctx, repo, "-c", "core.hooksPath=/dev/null", "commit", "-q", "--allow-empty", "-m", message)
 	cmd.Env = append(cmd.Env, gittest.Environ()...)
 	mustRun(t, cmd)
 }

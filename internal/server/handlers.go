@@ -614,13 +614,13 @@ func (s *Server) getResult(ctx context.Context, _ *generation, _ h.Request[h.Emp
 }
 
 // postFinish delivers the result and only then replies. A finish that reaches delivery ends the
-// session whether or not delivery succeeded; Run's shutdown waits for this reply.
+// session whether or not delivery succeeded, once this reply is written.
 func (s *Server) postFinish(ctx context.Context, _ *generation, _ h.Request[h.Empty]) (reviewapi.Delivery, error) {
 	// Delivery must not depend on the client staying connected.
 	d, err := s.cfg.Session.Finish(context.WithoutCancel(ctx), s.cfg.Deliver)
 	if deliveryErr, ok := errors.AsType[*review.DeliveryError](err); ok {
 		s.log.Error("review result not delivered", "err", deliveryErr)
-		s.end(DeliveryFailed)
+		decide(ctx, DeliveryFailed)
 		return reviewapi.Delivery{Error: "the review result was not delivered: " + deliveryErr.Err.Error()}, nil
 	}
 	if err != nil {
@@ -630,11 +630,11 @@ func (s *Server) postFinish(ctx context.Context, _ *generation, _ h.Request[h.Em
 		// The result was delivered; the draft expires later.
 		s.log.Warn("delete draft after delivery", "err", d.DraftErr)
 	}
-	s.end(Finished)
+	decide(ctx, Finished)
 	return reviewapi.Delivery{Delivered: true, Markdown: string(review.RenderMarkdown(d.Result))}, nil
 }
 
-func (s *Server) postCancel(context.Context, h.Request[h.Empty]) (h.Response[h.Empty], error) {
+func (s *Server) postCancel(ctx context.Context, _ h.Request[h.Empty]) (h.Response[h.Empty], error) {
 	err := s.cfg.Session.Cancel()
 	if errors.Is(err, review.ErrEnded) {
 		return h.Response[h.Empty]{}, err
@@ -643,7 +643,7 @@ func (s *Server) postCancel(context.Context, h.Request[h.Empty]) (h.Response[h.E
 		// The session has ended; a draft that could not be deleted expires later.
 		s.log.Warn("delete draft after cancel", "err", err)
 	}
-	s.end(Cancelled)
+	decide(ctx, Cancelled)
 	return h.NoContent[h.Empty](), nil
 }
 

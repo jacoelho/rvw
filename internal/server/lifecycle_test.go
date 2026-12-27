@@ -81,6 +81,23 @@ func TestFinishDeliversThenReplies(t *testing.T) {
 	assertStopped(t, f)
 }
 
+// TestSessionEndsAfterTheReply: Run stops only once the reply that ends the session is written.
+func TestSessionEndsAfterTheReply(t *testing.T) {
+	f := newFixture(t, smallRepo(t), fixtureOptions{})
+	done, _ := f.serveRun()
+	f.sendHooked(http.MethodPost, "/api/finish", func(b []byte) (int, error) {
+		select {
+		case <-done:
+			t.Error("Run returned while the reply was written")
+		case <-time.After(500 * time.Millisecond):
+		}
+		return len(b), nil
+	}).Expect(t, http.StatusOK)
+	if r := waitRun(t, done); r.err != nil || r.outcome != server.Finished {
+		t.Errorf("Run returned %v, %v; want finished", r.outcome, r.err)
+	}
+}
+
 // TestFinishEmptyReview: a review with no comments and no summary finishes, and its result is the
 // title and source alone.
 func TestFinishEmptyReview(t *testing.T) {
