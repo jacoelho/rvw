@@ -154,7 +154,7 @@ a `line` or `range` comment:
 
 ```json
 {"target": "line", "path": "internal/retry/retry.go", "side": "new", "line": 18,
- "body": "Question: should a failed payment be retried? I retry it up to 3 times. The alternative is to fail at once and let the caller decide. If the provider took the payment but its reply was lost, the customer pays twice. I traced internal/refund: it can return the second payment, but only after somebody notices the duplicate. I searched the repository and found no check for duplicates, so I assume nobody notices until the customer complains."}
+ "body": "Question: should a failed payment be retried? I retry it up to 3 times. The alternative is to fail at once and let the caller decide. If the provider took the payment but its reply was lost, the customer pays twice. The reply to the retry holds the id of the second payment, and I traced that internal/refund can return a payment by its id, but only after somebody notices the duplicate. I searched the repository and found no check for duplicates, so I assume nobody notices until the customer complains."}
 ```
 
 - Begin the body with `Question:`. State the choice you made and the alternative you did not take. Then say what follows if the
@@ -174,14 +174,16 @@ a `line` or `range` comment:
 - A restored draft ignores the seed's comments, so new questions and findings do not show there. Give those in your report.
 
 When the change touches a public contract, persisted data, security or concurrency, or is too large to read in one sitting, let another
-agent write the questions, if you can start one. Give it the task, the diff, the repository at the reviewed version and the rules
-above, not your reasoning. Ask for the decisions the diff makes that the task does not settle: the questions, and the ranked list of
-the decisions it left out, each with its place, its damage and the claims behind its rank. The author of a decision often does not
-see that it was one.
+agent write the questions, if you can start one. Give it the task, the diff, the repository at the reviewed version, the rules above
+and the check below, not your reasoning. Ask for the decisions the diff makes that the task does not settle: the questions, and the
+ranked list of the decisions it left out, each with its place, its damage, the claims behind its rank, what it searched to check them
+and what it assumes. The author of a decision often does not see that it was one.
 
-Before you seed the questions, your own or another agent's, check them and the lines they name against the code. Check every claim
-that something is lost, does not exist, is the only one, never happens, goes unnoticed, cannot be undone or can be repaired. Check
-such a claim also when it is your reason to leave a decision out:
+Before you give the human the questions, your own or another agent's, in the seed or in your report, check them and the lines they name
+against the code. Check every claim that something is lost, does not exist, is the only one, never happens, goes unnoticed, cannot be
+undone or can be repaired. Do the same for the three decisions ranked just below your questions, and for every decision that you ranked
+low because you believe that its damage is repaired, noticed or impossible. Note in the list what you searched and what you assume. In
+your report to the human, name each of these decisions that you left out because of an assumption. These are the checks:
 
 - List everything that the changed code writes, deletes or sends, such as files, tables, logs and calls to other systems. Search the
   rest of the code for what copies, detects or restores it. Look in each place for a case that proves the claim wrong. For a claim
@@ -189,10 +191,10 @@ such a claim also when it is your reason to leave a decision out:
 - When you find a case, correct the claim, or limit it to the case and the time for which it holds. When you find none, say what you
   searched, and mark what you could not check as an assumption.
 - When two of your comments disagree, check both against the code and correct the wrong one.
-- Say that a retry, a later run or a restore repairs the damage only after you followed it from the state that the failure leaves:
-  run it in a copy that cannot reach real data or systems, or trace it in the code.
+- Say that something repairs the damage, such as a retry, a later run, a restore, an undo command or a manual fix, only after you
+  followed it from the state that the failure leaves: run it in a copy that cannot reach real data or systems, or trace it in the code.
 - When a correction changes the damage, rank the decisions again and choose the questions by the rules above. Check each new or
-  rewritten question in the same way.
+  rewritten question, and each decision that moved up to the three below them, in the same way.
 
 ## Order the review in steps
 
