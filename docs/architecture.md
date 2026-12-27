@@ -120,8 +120,9 @@ Inside a boundary, values are trusted; there is no re-validation.
   live snapshot's. The server holds the served snapshot and what it derived from it as one `generation` (snapshot,
   round facts, content facts, the moved list, the sticky changed flag), replaced whole through an atomic pointer.
   - Requests: every route that reads or changes the review is in the group `bound`, which holds `refreshMu` shared until the
-    reply is written, and its handler checks the `Rvw-Generation` header (`about`: 400 when missing, 409 with the current
-    id when another). A request takes `refreshMu` before a file slot, never after. The session document is served for
+    reply is written. All but the session document are in its group `shown`, which checks the `Rvw-Generation` header
+    (`named`: 400 when missing, 409 with the current id when another) before the request waits for a slot or its body is
+    read. A request takes `refreshMu` before a file slot, never after. The session document is served for
     whichever generation is current and names it. Cancel, status and presence are not gated. Changed symbols and
     definitions check the header but do not hold `refreshMu` (`asking`), because a language server can take 2 minutes;
     their snapshot still reads after a refresh replaced it.

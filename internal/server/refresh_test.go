@@ -318,6 +318,10 @@ func TestRequestsNameTheirGeneration(t *testing.T) {
 	if r.status != http.StatusConflict || r.header.Get("Rvw-Generation") != "1" {
 		t.Errorf("refresh naming generation 7: status %d, Rvw-Generation %q; want 409, \"1\"", r.status, r.header.Get("Rvw-Generation"))
 	}
+	r = f.do(http.MethodPut, "/api/summary", `{"unknown":1}`, withHeader("Rvw-Generation", "7"))
+	if r.status != http.StatusConflict || r.header.Get("Rvw-Generation") != "1" {
+		t.Errorf("malformed write naming generation 7: status %d, Rvw-Generation %q; want 409, \"1\"", r.status, r.header.Get("Rvw-Generation"))
+	}
 	if s := f.session(); s.Generation != 1 || len(s.Files) != 1 {
 		t.Errorf("after the refused refresh: generation %d, %d files; want 1, 1", s.Generation, len(s.Files))
 	}

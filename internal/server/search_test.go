@@ -238,6 +238,27 @@ func TestInvalidSearchTakesNoSlot(t *testing.T) {
 	}
 }
 
+// TestReplacedGenerationTakesNoSlot: a client that shows a replaced generation learns it without waiting for a file slot.
+func TestReplacedGenerationTakesNoSlot(t *testing.T) {
+	f := newFixture(t, smallRepo(t), fixtureOptions{})
+	f.serveHandler()
+	holdBothSlots(t, f)
+	r := await(t, sendAsync(f, "/api/file?i=0", withHeader("Rvw-Generation", "7")), "a file of another generation while both slots are held")
+	if r.status != http.StatusConflict {
+		t.Errorf("status %d, want 409", r.status)
+	}
+}
+
+// TestMalformedQueryNamesTheQuery: the reason for a query that does not parse says that the query is at fault.
+func TestMalformedQueryNamesTheQuery(t *testing.T) {
+	f := newFixture(t, smallRepo(t), fixtureOptions{})
+	f.serveHandler()
+	r := f.do(http.MethodGet, "/api/file?i=0&scope=%zz", "")
+	if r.status != http.StatusBadRequest || !strings.HasPrefix(string(r.body), "query: ") {
+		t.Errorf("status %d, body %q; want 400 and a reason that starts with \"query: \"", r.status, r.body)
+	}
+}
+
 // TestSearchClientCancelStopsGit: when the client goes away during a search, its git process is
 // stopped and its file slot freed. It relies on the server's two file slots.
 func TestSearchClientCancelStopsGit(t *testing.T) {

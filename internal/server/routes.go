@@ -1,12 +1,14 @@
 package server
 
 import (
+	"cmp"
 	"context"
 	"crypto/subtle"
 	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"errors"
 	"fmt"
+	"maps"
 	"net/http"
 	"strconv"
 	"strings"
@@ -42,34 +44,35 @@ func (s *Server) handler(addr string) (http.Handler, error) {
 	}
 	r.Use(s.authenticated(addr))
 	bound := r.Group("", h.Use(s.unrefreshed))
+	shown := bound.Group("", h.Use(s.named))
 	slot := h.Use(s.slotted)
 
 	// Requests that read a generation's file indexes or facts, or write the draft, are bound to the
 	// generation the client shows, or ask a language server about it; the session document is the current one's. Status, cancel and
 	// presence are not: they work while a refresh runs and from a client showing any generation.
 	bound.Get("/api/session", s.getSession)
-	bound.Get("/api/draft", s.about(s.getDraft))
-	bound.Get("/api/arrangement", s.about(s.getArrangement))
-	bound.Get("/api/files", s.about(s.getFiles))
-	bound.Get("/api/file", s.about(s.getFile), slot)
-	bound.Get("/api/file/context", s.about(s.getContext), slot)
+	shown.Get("/api/draft", s.about(s.getDraft))
+	shown.Get("/api/arrangement", s.about(s.getArrangement))
+	shown.Get("/api/files", s.about(s.getFiles))
+	shown.Get("/api/file", s.about(s.getFile), slot)
+	shown.Get("/api/file/context", s.about(s.getContext), slot)
 	r.Get("/api/file/symbols", s.asking(s.getSymbols))
 	r.Get("/api/file/definitions", s.asking(s.getDefinitions))
-	bound.Get("/api/code", s.about(s.getCode), slot)
-	bound.Get("/api/interface/quotes", s.about(s.getInterfaceQuotes), slot)
-	bound.Get("/api/interface/derived", s.about(s.getDerived))
-	bound.Get("/api/interface/derived/quotes", s.about(s.getDerivedQuotes), slot)
-	bound.Get("/api/packages", s.about(s.getPackages))
-	bound.Get("/api/search", s.about(s.getSearch))
-	bound.Put("/api/comments/{id}", s.about(s.putComment), h.Consumes(jsonType))
-	bound.Delete("/api/comments/{id}", s.about(s.deleteComment))
-	bound.Post("/api/comments/delete", s.about(s.deleteComments))
-	bound.Put("/api/viewed", s.about(s.putViewed))
-	bound.Put("/api/hide-whitespace", s.about(s.putHideWhitespace))
-	bound.Post("/api/earlier/{eid}/copy", s.about(s.postEarlierCopy), slot)
-	bound.Put("/api/summary", s.about(s.putSummary))
-	bound.Get("/api/result.md", s.about(s.getResult), slot)
-	bound.Post("/api/finish", s.about(s.postFinish))
+	shown.Get("/api/code", s.about(s.getCode), slot)
+	shown.Get("/api/interface/quotes", s.about(s.getInterfaceQuotes), slot)
+	shown.Get("/api/interface/derived", s.about(s.getDerived))
+	shown.Get("/api/interface/derived/quotes", s.about(s.getDerivedQuotes), slot)
+	shown.Get("/api/packages", s.about(s.getPackages))
+	shown.Get("/api/search", s.about(s.getSearch))
+	shown.Put("/api/comments/{id}", s.about(s.putComment), h.Consumes(jsonType))
+	shown.Delete("/api/comments/{id}", s.about(s.deleteComment))
+	shown.Post("/api/comments/delete", s.about(s.deleteComments))
+	shown.Put("/api/viewed", s.about(s.putViewed))
+	shown.Put("/api/hide-whitespace", s.about(s.putHideWhitespace))
+	shown.Post("/api/earlier/{eid}/copy", s.about(s.postEarlierCopy), slot)
+	shown.Put("/api/summary", s.about(s.putSummary))
+	shown.Get("/api/result.md", s.about(s.getResult), slot)
+	shown.Post("/api/finish", s.about(s.postFinish))
 	r.Post("/api/refresh", s.postRefresh)
 	r.Post("/api/cancel", s.postCancel)
 	r.Get("/api/status", s.getStatus)
@@ -112,6 +115,19 @@ func (s *Server) unrefreshed(next http.Handler) http.Handler {
 	})
 }
 
+// named refuses a request that does not name the current generation, before it waits for a file slot and before
+// its body is read, so a client learns that the review moved whatever else is wrong with its request.
+func (s *Server) named(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if refusal, ok := s.gen.Load().namedBy(r); !ok {
+			maps.Copy(w.Header(), refusal.Header)
+			http.Error(w, refusal.Title, refusal.Status)
+			return
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
 // slotted serves next in a file slot, held until the reply is written.
 func (s *Server) slotted(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -127,33 +143,40 @@ func (s *Server) slotted(next http.Handler) http.Handler {
 // endpoint answers a request about g.
 type endpoint[In, Out any] func(ctx context.Context, g *generation, r h.Request[In]) (Out, error)
 
-// about serves f for the current generation, if the request names it.
+// about serves f for the current generation. Its route is in a group that uses unrefreshed and then named, so that
+// is the generation the request names.
 func (s *Server) about[In, Out any](f endpoint[In, Out]) h.Endpoint[In, Out] {
 	return func(ctx context.Context, r h.Request[In]) (h.Response[Out], error) {
-		g := s.gen.Load()
-		if err := g.namedBy(r.HTTP()); err != nil {
-			return h.Response[Out]{}, err
-		}
-		return h.Func(func(ctx context.Context, _ In) (Out, error) {
-			out, err := f(ctx, g, r)
-			return out, s.unlessEnded(ctx, err)
-		})(ctx, r)
+		return s.reply(ctx, s.gen.Load(), r, f)
 	}
+}
+
+func (s *Server) reply[In, Out any](ctx context.Context, g *generation, r h.Request[In], f endpoint[In, Out]) (h.Response[Out], error) {
+	return h.Func(func(ctx context.Context, _ In) (Out, error) {
+		out, err := f(ctx, g, r)
+		return out, s.unlessEnded(ctx, err)
+	})(ctx, r)
 }
 
 // asking serves f, which asks a language server, for the generation the client names. A server can take
 // minutes, so neither a refresh nor the file slots wait for it: f has a slot of its own and can answer about
 // a generation that a refresh replaced, whose snapshot still reads.
 func (s *Server) asking[In, Out any](f endpoint[In, Out]) h.Endpoint[In, Out] {
-	return s.about(func(ctx context.Context, g *generation, r h.Request[In]) (out Out, err error) {
-		select {
-		case s.questions <- struct{}{}:
-			defer func() { <-s.questions }()
-			return f(ctx, g, r)
-		case <-ctx.Done():
-			return out, fmt.Errorf("wait for a language server: %w", context.Cause(ctx))
+	return func(ctx context.Context, r h.Request[In]) (h.Response[Out], error) {
+		g := s.gen.Load()
+		if refusal, ok := g.namedBy(r.HTTP()); !ok {
+			return h.Response[Out]{}, problem.Error(refusal)
 		}
-	})
+		return s.reply(ctx, g, r, func(ctx context.Context, g *generation, r h.Request[In]) (out Out, err error) {
+			select {
+			case s.questions <- struct{}{}:
+				defer func() { <-s.questions }()
+				return f(ctx, g, r)
+			case <-ctx.Done():
+				return out, fmt.Errorf("wait for a language server: %w", context.Cause(ctx))
+			}
+		})
+	}
 }
 
 const cancelled = "the request was cancelled"
@@ -220,7 +243,7 @@ func malformed(err error) (problem.Problem, bool) {
 	if invalid, ok := errors.AsType[*h.ParamsError](err); ok {
 		reasons := make([]string, len(invalid.Params))
 		for i, p := range invalid.Params {
-			reasons[i] = p.Name + ": " + p.Err.Error()
+			reasons[i] = cmp.Or(p.Name, "query") + ": " + p.Err.Error()
 			if errors.Is(p.Err, h.ErrMissing) {
 				reasons[i] = p.Name + " is missing"
 			}
