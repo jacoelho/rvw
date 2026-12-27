@@ -1,15 +1,11 @@
 package round_test
 
 import (
-	"bytes"
 	"context"
 	"errors"
 	"fmt"
-	"log/slog"
 	"maps"
 	"os"
-	"os/exec"
-	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
@@ -19,130 +15,15 @@ import (
 	"github.com/jacoelho/rvw/internal/gittest"
 	"github.com/jacoelho/rvw/internal/round"
 	"github.com/jacoelho/rvw/internal/source"
+	"github.com/jacoelho/rvw/internal/source/sourcetest"
 )
 
-// cleanEnv is the environment of the fixture's own git commands: an allowlist, so variables a test
-// sets with t.Setenv to attack the code under test never reach the oracle.
-var cleanEnv []string
+func TestMain(m *testing.M) { gittest.Main(m) }
 
-// TestMain isolates every git command, including those the code under test runs, from the user's
-// configuration.
-func TestMain(m *testing.M) { os.Exit(run(m)) }
-
-func run(m *testing.M) int {
-	home, err := os.MkdirTemp("", "rvw-round-home-")
-	if err != nil {
-		fmt.Fprintln(os.Stderr, err)
-		return 1
-	}
-	defer os.RemoveAll(home)
-	if err := gittest.Setenv(); err != nil {
-		fmt.Fprintln(os.Stderr, err)
-		return 1
-	}
-	if err := os.Setenv("HOME", home); err != nil {
-		fmt.Fprintln(os.Stderr, err)
-		return 1
-	}
-	cleanEnv = append(gittest.Environ(), "PATH="+os.Getenv("PATH"), "TMPDIR="+os.TempDir(), "HOME="+home)
-	return m.Run()
-}
-
-// repo is a fixture repository driven by the git executable.
-type repo struct {
-	t   *testing.T
-	dir string
-}
-
-func newRepo(t *testing.T) *repo {
+// uncommitted resolves the uncommitted changes of repo's worktree.
+func uncommitted(t *testing.T, repo *source.Repo) *source.Snapshot {
 	t.Helper()
-	dir, err := filepath.EvalSymlinks(t.TempDir())
-	if err != nil {
-		t.Fatal(err)
-	}
-	r := &repo{t: t, dir: dir}
-	r.git("init", "-q", "-b", "main")
-	return r
-}
-
-// at returns a fixture for another worktree of the same repository.
-func (r *repo) at(dir string) *repo { return &repo{t: r.t, dir: dir} }
-
-func (r *repo) git(args ...string) string {
-	r.t.Helper()
-	cmd := exec.CommandContext(context.WithoutCancel(r.t.Context()), "git", args...)
-	cmd.Dir = r.dir
-	cmd.Env = slices.Clone(cleanEnv)
-	var stdout, stderr bytes.Buffer
-	cmd.Stdout, cmd.Stderr = &stdout, &stderr
-	if err := cmd.Run(); err != nil {
-		r.t.Fatalf("git %s in %s: %v: %s", strings.Join(args, " "), r.dir, err, stderr.String())
-	}
-	return strings.TrimSuffix(stdout.String(), "\n")
-}
-
-// gitOK reports whether git succeeds.
-func (r *repo) gitOK(args ...string) bool {
-	cmd := exec.CommandContext(context.WithoutCancel(r.t.Context()), "git", args...)
-	cmd.Dir = r.dir
-	cmd.Env = slices.Clone(cleanEnv)
-	return cmd.Run() == nil
-}
-
-func (r *repo) write(rel, content string) {
-	r.t.Helper()
-	p := filepath.Join(r.dir, filepath.FromSlash(rel))
-	if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
-		r.t.Fatal(err)
-	}
-	if err := os.WriteFile(p, []byte(content), 0o644); err != nil {
-		r.t.Fatal(err)
-	}
-}
-
-func (r *repo) commit(msg string) {
-	r.t.Helper()
-	r.git("add", "-A")
-	r.git("commit", "-q", "--allow-empty", "--no-verify", "-m", msg)
-}
-
-// open opens the repository with the code under test and closes it at cleanup.
-func (r *repo) open() *source.Repo {
-	r.t.Helper()
-	sr, err := source.Open(r.t.Context(), r.dir)
-	if err != nil {
-		r.t.Fatalf("Open(%s): %v", r.dir, err)
-	}
-	r.t.Cleanup(func() {
-		if err := sr.Close(); err != nil {
-			r.t.Errorf("Close: %v", err)
-		}
-	})
-	return sr
-}
-
-var quiet = slog.New(slog.DiscardHandler)
-
-// uncommitted resolves the worktree's uncommitted changes.
-func (r *repo) uncommitted(sr *source.Repo) *source.Snapshot {
-	r.t.Helper()
-	snap, err := sr.Resolve(r.t.Context(), quiet, source.Uncommitted())
-	if err != nil {
-		r.t.Fatalf("Resolve uncommitted in %s: %v", r.dir, err)
-	}
-	return snap
-}
-
-// fileIndex returns the index of the changed file shown as path.
-func fileIndex(t *testing.T, snap *source.Snapshot, path string) int {
-	t.Helper()
-	for i := range snap.FileCount() {
-		if snap.File(i).Path() == path {
-			return i
-		}
-	}
-	t.Fatalf("no changed file %q", path)
-	return -1
+	return sourcetest.Resolve(t, repo, source.Uncommitted())
 }
 
 // lines returns "<prefix>1\n" .. "<prefix>n\n".

@@ -1,8 +1,6 @@
 package packages_test
 
 import (
-	"fmt"
-	"log/slog"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -13,75 +11,32 @@ import (
 	"github.com/jacoelho/rvw/internal/gittest"
 	"github.com/jacoelho/rvw/internal/language/go/packages"
 	"github.com/jacoelho/rvw/internal/source"
+	"github.com/jacoelho/rvw/internal/source/sourcetest"
 )
 
-func TestMain(m *testing.M) {
-	if err := gittest.Setenv(); err != nil {
-		fmt.Fprintln(os.Stderr, err)
-		os.Exit(1)
-	}
-	os.Exit(m.Run())
-}
-
-type repo struct {
-	t   *testing.T
-	dir string
-}
+func TestMain(m *testing.M) { gittest.Main(m) }
 
 // commits makes one commit of each file set, which maps a path to its content; an empty content removes
 // the file.
-func commits(t *testing.T, sets ...map[string]string) *repo {
+func commits(t *testing.T, sets ...map[string]string) *gittest.Repo {
 	t.Helper()
-	r := &repo{t: t, dir: t.TempDir()}
-	r.git("init", "-q", "-b", "main")
+	r := gittest.NewRepo(t)
 	for _, files := range sets {
 		for p, content := range files {
-			full := filepath.Join(r.dir, p)
 			if content == "" {
-				if err := os.Remove(full); err != nil {
-					t.Fatal(err)
-				}
+				r.Remove(p)
 				continue
 			}
-			if err := os.MkdirAll(filepath.Dir(full), 0o755); err != nil {
-				t.Fatal(err)
-			}
-			if err := os.WriteFile(full, []byte(content), 0o644); err != nil {
-				t.Fatal(err)
-			}
+			r.Write(p, content)
 		}
-		r.git("add", "-A")
-		r.git("commit", "-q", "-m", "commit")
+		r.Commit("commit")
 	}
 	return r
 }
 
-func (r *repo) git(args ...string) string {
-	r.t.Helper()
-	cmd := exec.CommandContext(r.t.Context(), "git", append([]string{"-C", r.dir}, args...)...)
-	out, err := cmd.CombinedOutput()
-	if err != nil {
-		r.t.Fatalf("git %q: %v: %s", args, err, out)
-	}
-	return strings.TrimSpace(string(out))
-}
-
-func (r *repo) last() *source.Snapshot {
-	r.t.Helper()
-	open, err := source.Open(r.t.Context(), r.dir)
-	if err != nil {
-		r.t.Fatal(err)
-	}
-	r.t.Cleanup(func() {
-		if err := open.Close(); err != nil {
-			r.t.Error(err)
-		}
-	})
-	snap, err := open.Resolve(r.t.Context(), slog.New(slog.DiscardHandler), source.Last())
-	if err != nil {
-		r.t.Fatal(err)
-	}
-	return snap
+func last(r *gittest.Repo) *source.Snapshot {
+	r.TB.Helper()
+	return sourcetest.Resolve(r.TB, sourcetest.Open(r.TB, r.Dir), source.Last())
 }
 
 func derive(t *testing.T, snap *source.Snapshot) packages.Graph {
@@ -160,7 +115,7 @@ func TestChangeIsMarkedOnTheGraph(t *testing.T) {
 		"body/b.go":        "package body\n\nfunc F() int { return 2 }\n",
 		"tested/t_test.go": "package tested\n\nimport \"example.com/m/body\"\n",
 	})
-	snap := r.last()
+	snap := last(r)
 	if !packages.Eligible(snap) {
 		t.Error("Eligible = false for a change to Go packages")
 	}
@@ -194,7 +149,7 @@ func TestImportsThatJoinNoPackages(t *testing.T) {
 		"vendor/v/v.go":     "package v\n\nimport \"example.com/m/b\"\n",
 		"a/testdata/x/x.go": "package x\n\nimport \"example.com/m/b\"\n",
 	})
-	g := derive(t, r.last())
+	g := derive(t, last(r))
 	expect(t, "packages", packageLines(g), []string{"example.com/m/a added", "example.com/m/b"})
 	expect(t, "imports", importLines(g), nil)
 }
@@ -203,7 +158,7 @@ func TestImportsPastALongFileHeader(t *testing.T) {
 	r := commits(t, map[string]string{"go.mod": "module m\n", "b/b.go": "package b\n", "c/c.go": "package c\n"}, map[string]string{
 		"a/a.go": "/*\n" + strings.Repeat("licence text\n", 5_000) + "*/\npackage a\n\nimport \"m/b\"\nimport \"m/c\"\n\nfunc F() {}\n",
 	})
-	expect(t, "imports", importLines(derive(t, r.last())), []string{"m/a > m/b added", "m/a > m/c added"})
+	expect(t, "imports", importLines(derive(t, last(r))), []string{"m/a > m/b added", "m/a > m/c added"})
 }
 
 func TestTwoModules(t *testing.T) {
@@ -213,7 +168,7 @@ func TestTwoModules(t *testing.T) {
 	}, map[string]string{
 		"tools/cmd/c.go": "package main\n\nimport (\n\t\"example.com/m/lib\"\n\t\"example.com/tools/lib\"\n\t_ \"example.com/m/tools/lib\"\n)\n",
 	})
-	expect(t, "imports", importLines(derive(t, r.last())), []string{
+	expect(t, "imports", importLines(derive(t, last(r))), []string{
 		"example.com/tools/cmd > example.com/m/lib added", "example.com/tools/cmd > example.com/tools/lib added",
 	})
 }
@@ -223,7 +178,7 @@ func TestModulesWithTheSamePathKeepTheirOwnImports(t *testing.T) {
 		"one/go.mod": "module m\n", "one/b/b.go": "package b\n",
 		"two/go.mod": "module m\n", "two/b/b.go": "package b\n",
 	}, map[string]string{"two/a/a.go": "package a\n\nimport \"m/b\"\n"})
-	g := derive(t, r.last())
+	g := derive(t, last(r))
 	if len(g.Imports) != 1 || g.Packages[g.Imports[0].To].Dir != "two/b" {
 		t.Errorf("imports %+v of packages %+v; want one import, of two/b", g.Imports, g.Packages)
 	}
@@ -233,7 +188,7 @@ func TestPackagesThatImportEachOtherUnderDifferentConstraints(t *testing.T) {
 	r := commits(t, map[string]string{"go.mod": "module m\n"}, map[string]string{
 		"a/a_linux.go": "package a\n\nimport \"m/b\"\n", "b/b.go": "//go:build darwin\n\npackage b\n\nimport \"m/a\"\n",
 	})
-	expect(t, "imports", importLines(derive(t, r.last())), []string{"m/a > m/b added", "m/b > m/a added"})
+	expect(t, "imports", importLines(derive(t, last(r))), []string{"m/a > m/b added", "m/b > m/a added"})
 }
 
 func TestImportsOfPackagesWithoutAModule(t *testing.T) {
@@ -243,7 +198,7 @@ func TestImportsOfPackagesWithoutAModule(t *testing.T) {
 		"svc/s.go": "package svc\n\nimport \"log\"\n",
 		"a/a.go":   "package a\n\nimport (\n\t\"example.org/b\"\n\t\"log\"\n)\n",
 	})
-	expect(t, "imports", importLines(derive(t, r.last())), []string{"a > example.org/b added"})
+	expect(t, "imports", importLines(derive(t, last(r))), []string{"a > example.org/b added"})
 }
 
 func TestFilesOfAPackageWithoutAModule(t *testing.T) {
@@ -251,7 +206,7 @@ func TestFilesOfAPackageWithoutAModule(t *testing.T) {
 		"p/a.go": "", "q/a.go": "package p\n\nvar A = 1\n", "p/b.go": "package p\n", "p/b_test.go": "package p\n", "p/notes.md": "x\n",
 		"main.go": "package main\n",
 	})
-	snap := r.last()
+	snap := last(r)
 	got := map[string][]string{}
 	for _, p := range derive(t, snap).Packages {
 		for _, i := range p.Files {
@@ -270,7 +225,7 @@ func TestEligible(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			r := commits(t, map[string]string{"other.txt": "x\n"}, map[string]string{name: "package p\n"})
-			if got := packages.Eligible(r.last()); got != want {
+			if got := packages.Eligible(last(r)); got != want {
 				t.Errorf("Eligible = %v; want %v", got, want)
 			}
 		})
@@ -279,11 +234,8 @@ func TestEligible(t *testing.T) {
 
 func TestAnUnreadableFileGivesNoGraph(t *testing.T) {
 	r := commits(t, map[string]string{"go.mod": "module m\n", "a/a.go": "package a\n"}, map[string]string{"b/b.go": "package b\n"})
-	snap := r.last()
-	id := r.git("rev-parse", "HEAD:a/a.go")
-	if err := os.Remove(filepath.Join(r.dir, ".git", "objects", id[:2], id[2:])); err != nil {
-		t.Fatal(err)
-	}
+	snap := last(r)
+	r.RemoveBlob("HEAD", "a/a.go")
 	g, err := packages.Derive(t.Context(), snap)
 	if err == nil || !strings.Contains(err.Error(), "a/a.go") || !strings.Contains(err.Error(), "missing") || len(g.Packages) > 0 {
 		t.Errorf("Derive = %d packages, %v; want none and an error that names the missing a/a.go", len(g.Packages), err)

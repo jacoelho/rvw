@@ -4,13 +4,13 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"path/filepath"
 	"reflect"
 	"slices"
 	"strings"
 	"testing"
 
 	"github.com/jacoelho/rvw/internal/review"
+	"github.com/jacoelho/rvw/internal/source/sourcetest"
 )
 
 func stepsSeed(steps ...string) string {
@@ -67,8 +67,8 @@ func TestStartSeedSteps(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := []review.Step{
-		{Title: title, Note: "why", Files: []int{fx.fileIndex(t, pathRenNew), fx.fileIndex(t, pathDeleted)}},
-		{Title: "Callers", Files: []int{fx.fileIndex(t, pathB), fx.fileIndex(t, pathA)}},
+		{Title: title, Note: "why", Files: []int{sourcetest.FileIndex(t, fx.last, pathRenNew), sourcetest.FileIndex(t, fx.last, pathDeleted)}},
+		{Title: "Callers", Files: []int{sourcetest.FileIndex(t, fx.last, pathB), sourcetest.FileIndex(t, fx.last, pathA)}},
 	}
 	if got := s.Steps(); !reflect.DeepEqual(got, want) {
 		t.Fatalf("Steps = %+v; want %+v", got, want)
@@ -100,7 +100,7 @@ func TestStartRejectsSeedSteps(t *testing.T) {
 	for name, tt := range tests {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			st := openStore(t, t.TempDir(), fx.key(fx.last))
+			st := openStore(t, t.TempDir(), review.DraftKey(fx.last))
 			_, _, err := review.Start(t.Context(), st, fx.last, review.Fresh{Seed: parseSeed(t, stepsSeed(
 				`{"title": "fine", "files": ["a.go"]}`, tt.step))})
 			assertStepProblems(t, err, "step 2: ")
@@ -150,7 +150,7 @@ func TestStartPlacesSeedStepsOnARestoredDraft(t *testing.T) {
 	if err := s.Close(); err != nil {
 		t.Fatal(err)
 	}
-	st := openStore(t, dir, fx.key(fx.last))
+	st := openStore(t, dir, review.DraftKey(fx.last))
 	s, o, err := review.Start(t.Context(), st, fx.last, review.Fresh{Seed: parseSeed(t, stepsSeed(
 		`{"title": "gone", "files": ["missing.go"]}`,
 		`{"title": "kept", "files": ["old.go", "missing2.go", "a.go"]}`,
@@ -164,7 +164,7 @@ func TestStartPlacesSeedStepsOnARestoredDraft(t *testing.T) {
 	if got, want := o.DroppedSeedPaths(), []string{"missing.go", "missing2.go"}; !slices.Equal(got, want) {
 		t.Errorf("DroppedSeedPaths = %q; want %q", got, want)
 	}
-	want := []review.Step{{Title: "kept", Files: []int{fx.fileIndex(t, pathRenNew), fx.fileIndex(t, pathA)}}}
+	want := []review.Step{{Title: "kept", Files: []int{sourcetest.FileIndex(t, fx.last, pathRenNew), sourcetest.FileIndex(t, fx.last, pathA)}}}
 	if got := s.Steps(); !reflect.DeepEqual(got, want) {
 		t.Fatalf("Steps = %+v; want %+v", got, want)
 	}
@@ -186,8 +186,8 @@ func TestRefreshPlacesSteps(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	write(t, r.dir, "gone.txt", numbered("gone", 5))
-	if err := os.Rename(filepath.Join(r.dir, "old.txt"), filepath.Join(r.dir, "new.txt")); err != nil {
+	write(r.git, "gone.txt", numbered("gone", 5))
+	if err := os.Rename(r.git.Path("old.txt"), r.git.Path("new.txt")); err != nil {
 		t.Fatal(err)
 	}
 	next := r.snapshot(t)
@@ -195,8 +195,8 @@ func TestRefreshPlacesSteps(t *testing.T) {
 		t.Fatalf("Refresh: %v", err)
 	}
 	want := []review.Step{
-		{Title: "two", Note: "n", Files: []int{indexOf(t, next, "new.txt"), indexOf(t, next, "a.txt")}},
-		{Title: "three", Files: []int{indexOf(t, next, "kept.txt")}},
+		{Title: "two", Note: "n", Files: []int{sourcetest.FileIndex(t, next, "new.txt"), sourcetest.FileIndex(t, next, "a.txt")}},
+		{Title: "three", Files: []int{sourcetest.FileIndex(t, next, "kept.txt")}},
 	}
 	if got := s.Steps(); !reflect.DeepEqual(got, want) {
 		t.Fatalf("Steps = %+v; want %+v", got, want)

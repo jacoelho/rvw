@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jacoelho/rvw/internal/gittest"
 	"github.com/jacoelho/rvw/internal/lsp/lsptest"
 	"github.com/jacoelho/rvw/internal/reviewapi"
 )
@@ -30,15 +31,15 @@ func (f *fixture) definitions(path, side string, line int) reviewapi.Definitions
 }
 
 func TestDefinitionsReply(t *testing.T) {
-	r := newTestRepo(t)
-	r.write("a.go", "package a\ntype Before string\n")
-	r.commit("base")
-	r.write("a.go", "package a\ntype Shape int\n")
-	r.write("b.go", "package a\n")
-	r.commit("head")
+	r := gittest.NewRepo(t)
+	r.Write("a.go", "package a\ntype Before string\n")
+	r.Commit("base")
+	r.Write("a.go", "package a\ntype Shape int\n")
+	r.Write("b.go", "package a\n")
+	r.Commit("head")
 	f := newFixture(t, r, fixtureOptions{})
 	f.serveHandler()
-	root := r.git("rev-parse", "--show-toplevel")
+	root := r.Git("rev-parse", "--show-toplevel")
 	at := func(path string, line int) string {
 		return fmt.Sprintf(`{"uri":"file://%s/%s","range":{"start":{"line":%d,"character":0},"end":{"line":%d,"character":1}}}`, root, path, line-1, line-1)
 	}
@@ -68,18 +69,18 @@ func TestDefinitionsReply(t *testing.T) {
 }
 
 func TestCodeIsOnlyThatOfTheSnapshot(t *testing.T) {
-	r := newTestRepo(t)
-	r.write("same.go", "package a\n\nvar X = 1")
-	r.write("big.txt", strings.Repeat("l\n", 20_001))
-	r.write("gone.go", "package a\n")
-	r.commit("base")
-	r.remove("gone.go")
-	if err := os.Symlink("same.go", filepath.Join(r.dir, "link.go")); err != nil {
+	r := gittest.NewRepo(t)
+	r.Write("same.go", "package a\n\nvar X = 1")
+	r.Write("big.txt", strings.Repeat("l\n", 20_001))
+	r.Write("gone.go", "package a\n")
+	r.Commit("base")
+	r.Remove("gone.go")
+	if err := os.Symlink("same.go", filepath.Join(r.Dir, "link.go")); err != nil {
 		t.Fatal(err)
 	}
-	r.commit("head")
-	r.write("same.go", "package changed\n")
-	r.write("untracked.go", "package a\n")
+	r.Commit("head")
+	r.Write("same.go", "package changed\n")
+	r.Write("untracked.go", "package a\n")
 	f := newFixture(t, r, fixtureOptions{})
 	f.serveHandler()
 	get := func(side, path string) response {
@@ -108,11 +109,11 @@ func TestCodeIsOnlyThatOfTheSnapshot(t *testing.T) {
 func TestLanguageServersHoldUpNeitherFilesNorRefresh(t *testing.T) {
 	for _, question := range []string{"/api/file/definitions?side=new&line=3&i=", "/api/file/symbols?i="} {
 		t.Run(question, func(t *testing.T) {
-			r := newTestRepo(t)
-			r.write("a.go", "package a\n")
-			r.commit("base")
-			r.write("a.go", "package a\n\nvar F = 1\n")
-			r.commit("head")
+			r := gittest.NewRepo(t)
+			r.Write("a.go", "package a\n")
+			r.Commit("base")
+			r.Write("a.go", "package a\n\nvar F = 1\n")
+			r.Commit("head")
 			dir := t.TempDir()
 			started, release := filepath.Join(dir, "started"), filepath.Join(dir, "release")
 			lsptest.Install(t, "gopls", "echo >> "+started+"\nwhile [ ! -e "+release+" ]; do sleep 0.05; done\n")

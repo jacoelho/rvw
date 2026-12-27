@@ -4,13 +4,13 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"path/filepath"
 	"reflect"
 	"slices"
 	"strings"
 	"testing"
 
 	"github.com/jacoelho/rvw/internal/review"
+	"github.com/jacoelho/rvw/internal/source/sourcetest"
 )
 
 func diagramsSeed(diagrams ...string) string {
@@ -53,7 +53,7 @@ func TestStartSeedDiagrams(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	ren, del := fx.fileIndex(t, pathRenNew), fx.fileIndex(t, pathDeleted)
+	ren, del := sourcetest.FileIndex(t, fx.last, pathRenNew), sourcetest.FileIndex(t, fx.last, pathDeleted)
 	want := []review.Diagram{
 		{
 			Title: "Flow", Note: "why",
@@ -107,7 +107,7 @@ func TestStartRejectsSeedDiagrams(t *testing.T) {
 	for name, tt := range tests {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			st := openStore(t, t.TempDir(), fx.key(fx.last))
+			st := openStore(t, t.TempDir(), review.DraftKey(fx.last))
 			_, _, err := review.Start(t.Context(), st, fx.last, review.Fresh{Seed: parseSeed(t, diagramsSeed(
 				diagram(node, ``), tt.diagram))})
 			assertStepProblems(t, err, "diagram 2: ")
@@ -167,7 +167,7 @@ func TestStartPlacesSeedDiagramsOnARestoredDraft(t *testing.T) {
 	if err := s.Close(); err != nil {
 		t.Fatal(err)
 	}
-	st := openStore(t, dir, fx.key(fx.last))
+	st := openStore(t, dir, review.DraftKey(fx.last))
 	s, o, err := review.Start(t.Context(), st, fx.last, review.Fresh{Seed: parseSeed(t, diagramsSeed(
 		diagram(`{"id": "a", "label": "A", "files": ["missing.go"]}, {"id": "b", "label": "B", "files": ["old.go", "a.go"]}`,
 			`{"from": "a", "to": "b"}`)))})
@@ -179,7 +179,7 @@ func TestStartPlacesSeedDiagramsOnARestoredDraft(t *testing.T) {
 	}
 	want := []review.Diagram{{
 		Title: "d",
-		Nodes: []review.DiagramNode{{ID: "a", Label: "A"}, {ID: "b", Label: "B", Files: []int{fx.fileIndex(t, pathRenNew), fx.fileIndex(t, pathA)}}},
+		Nodes: []review.DiagramNode{{ID: "a", Label: "A"}, {ID: "b", Label: "B", Files: []int{sourcetest.FileIndex(t, fx.last, pathRenNew), sourcetest.FileIndex(t, fx.last, pathA)}}},
 		Edges: []review.DiagramEdge{{From: 0, To: 1}},
 	}}
 	if got := s.Diagrams(); !reflect.DeepEqual(got, want) {
@@ -201,8 +201,8 @@ func TestRefreshPlacesDiagrams(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	write(t, r.dir, "gone.txt", numbered("gone", 5))
-	if err := os.Rename(filepath.Join(r.dir, "old.txt"), filepath.Join(r.dir, "new.txt")); err != nil {
+	write(r.git, "gone.txt", numbered("gone", 5))
+	if err := os.Rename(r.git.Path("old.txt"), r.git.Path("new.txt")); err != nil {
 		t.Fatal(err)
 	}
 	next := r.snapshot(t)
@@ -211,7 +211,7 @@ func TestRefreshPlacesDiagrams(t *testing.T) {
 	}
 	want := []review.Diagram{{
 		Title: "d",
-		Nodes: []review.DiagramNode{{ID: "g", Label: "G"}, {ID: "o", Label: "O", Files: []int{indexOf(t, next, "new.txt"), indexOf(t, next, "a.txt")}}},
+		Nodes: []review.DiagramNode{{ID: "g", Label: "G"}, {ID: "o", Label: "O", Files: []int{sourcetest.FileIndex(t, next, "new.txt"), sourcetest.FileIndex(t, next, "a.txt")}}},
 		Edges: []review.DiagramEdge{{From: 0, To: 1, Label: "l"}},
 	}}
 	if got := s.Diagrams(); !reflect.DeepEqual(got, want) {
@@ -224,7 +224,7 @@ func TestRefreshPlacesDiagrams(t *testing.T) {
 func TestStartRejectsSeedDiagramNodeOnce(t *testing.T) {
 	t.Parallel()
 	fx := newFixture(t)
-	st := openStore(t, t.TempDir(), fx.key(fx.last))
+	st := openStore(t, t.TempDir(), review.DraftKey(fx.last))
 	_, _, err := review.Start(t.Context(), st, fx.last, review.Fresh{Seed: parseSeed(t, diagramsSeed(
 		diagram(`{"id": "a", "label": "A"}, {"id": "b", "label": " "}`, `{"from": "a", "to": "b"}, {"from": "b", "to": "a"}`)))})
 	assertStepProblems(t, err, "node 2: blank label")

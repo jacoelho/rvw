@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/jacoelho/rvw/internal/source"
+	"github.com/jacoelho/rvw/internal/source/sourcetest"
 )
 
 // TestLinesRanges pins Snapshot.Lines' multi-range contract against a real blob: out[k] belongs
@@ -17,12 +18,12 @@ func TestLinesRanges(t *testing.T) {
 	long := strings.Repeat("L", 100)
 	// Every line is distinct, so a result attached to the wrong range shows; the last line has no
 	// final LF.
-	r.write("a.txt", "one\ntwo\n\n"+long+"\nfive\nsix\nseven")
+	r.Write("a.txt", "one\ntwo\n\n"+long+"\nfive\nsix\nseven")
 	huge := strings.Repeat("h", int(source.LargeBytes+10))
-	r.write("huge.txt", huge+"\n")
-	r.commit("base")
-	snap := resolve(t, r.dir, source.Last())
-	a, hugeFile := fileIndex(t, snap, "a.txt"), fileIndex(t, snap, "huge.txt")
+	r.Write("huge.txt", huge+"\n")
+	r.Commit("base")
+	snap := resolve(t, r.Dir, source.Last())
+	a, hugeFile := sourcetest.FileIndex(t, snap, "a.txt"), sourcetest.FileIndex(t, snap, "huge.txt")
 
 	line := func(text string) source.SideLine { return source.SideLine{Text: text, Bytes: int64(len(text))} }
 	cut := func(text string, bytes int64) source.SideLine { return source.SideLine{Text: text, Bytes: bytes} }

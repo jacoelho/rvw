@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jacoelho/rvw/internal/gittest"
 	"github.com/jacoelho/rvw/internal/source"
 )
 
@@ -95,50 +96,50 @@ func largeText(n int) string {
 }
 
 // addGitlink stages a submodule entry at path pointing at commit.
-func (r *testRepo) addGitlink(path, commit string) {
-	r.t.Helper()
-	r.git("update-index", "--add", "--cacheinfo", "160000,"+commit+","+path)
+func addGitlink(r *gittest.Repo, path, commit string) {
+	r.TB.Helper()
+	r.Git("update-index", "--add", "--cacheinfo", "160000,"+commit+","+path)
 }
 
 // richRepo has a last commit with one change of every kind the UI presents differently.
-func richRepo(t *testing.T) *testRepo {
+func richRepo(t *testing.T) *gittest.Repo {
 	t.Helper()
-	r := newTestRepo(t)
+	r := gittest.NewRepo(t)
 	big := largeText(12_000) // over LargeBytes
-	r.write("mod.txt", numberedLines("line", 40))
-	r.write("noeol.txt", "a\nb\nc\n")
-	r.write("deleted.txt", "gone\n")
-	r.write("old_name.txt", numberedLines("keep", 10))
-	r.write("bin.dat", "\x00\x01\x02bin\n")
-	r.write("big.txt", big)
-	r.write("script.sh", "#!/bin/sh\necho hi\n")
-	r.commit("base")
-	base := r.git("rev-parse", "HEAD")
+	r.Write("mod.txt", numberedLines("line", 40))
+	r.Write("noeol.txt", "a\nb\nc\n")
+	r.Write("deleted.txt", "gone\n")
+	r.Write("old_name.txt", numberedLines("keep", 10))
+	r.Write("bin.dat", "\x00\x01\x02bin\n")
+	r.Write("big.txt", big)
+	r.Write("script.sh", "#!/bin/sh\necho hi\n")
+	r.Commit("base")
+	base := r.Git("rev-parse", "HEAD")
 
 	mod := strings.Replace(numberedLines("line", 40), "line 5\n", "line five\n", 1)
-	r.write("mod.txt", strings.Replace(mod, "line 30\n", "line thirty\n", 1))
-	r.write("noeol.txt", "a\nb\nC")
-	r.remove("deleted.txt")
-	r.remove("old_name.txt")
-	r.write("new_name.txt", strings.Replace(numberedLines("keep", 10), "keep 10\n", "keep ten\n", 1))
-	r.write("bin.dat", "\x00\x01\x03bin\n")
-	r.write("big.txt", strings.Replace(big, "00006000", "changed!", 1))
-	if err := os.Chmod(filepath.Join(r.dir, "script.sh"), 0o755); err != nil {
+	r.Write("mod.txt", strings.Replace(mod, "line 30\n", "line thirty\n", 1))
+	r.Write("noeol.txt", "a\nb\nC")
+	r.Remove("deleted.txt")
+	r.Remove("old_name.txt")
+	r.Write("new_name.txt", strings.Replace(numberedLines("keep", 10), "keep 10\n", "keep ten\n", 1))
+	r.Write("bin.dat", "\x00\x01\x03bin\n")
+	r.Write("big.txt", strings.Replace(big, "00006000", "changed!", 1))
+	if err := os.Chmod(filepath.Join(r.Dir, "script.sh"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	r.write("added.txt", "new\n")
-	r.git("add", "-A")
-	r.addGitlink("sub", base)
-	r.git("commit", "-q", "-m", "head")
+	r.Write("added.txt", "new\n")
+	r.Git("add", "-A")
+	addGitlink(r, "sub", base)
+	r.Git("commit", "-q", "-m", "head")
 	return r
 }
 
 type pathPair struct{ old, new string }
 
 // gitNameStatus parses `git diff --name-status -z -M` into path pair -> status letter.
-func gitNameStatus(t *testing.T, r *testRepo, base, head string) map[pathPair]string {
+func gitNameStatus(t *testing.T, r *gittest.Repo, base, head string) map[pathPair]string {
 	t.Helper()
-	fields := strings.Split(strings.TrimSuffix(r.git("diff", "--name-status", "-z", "-M", base, head), "\x00"), "\x00")
+	fields := strings.Split(strings.TrimSuffix(r.Git("diff", "--name-status", "-z", "-M", base, head), "\x00"), "\x00")
 	out := map[pathPair]string{}
 	for k := 0; k < len(fields); {
 		status := fields[k][:1]
@@ -195,11 +196,11 @@ func TestFileListMatchesGit(t *testing.T) {
 }
 
 // gitHunkHeaders returns the hunk headers git prints for one file of the last commit.
-func gitHunkHeaders(t *testing.T, r *testRepo, paths ...string) []string {
+func gitHunkHeaders(t *testing.T, r *gittest.Repo, paths ...string) []string {
 	t.Helper()
 	args := append([]string{"diff", "--no-color", "--no-ext-diff", "-M", "HEAD~1", "HEAD", "--"}, paths...)
 	var out []string
-	for l := range strings.SplitSeq(r.git(args...), "\n") {
+	for l := range strings.SplitSeq(r.Git(args...), "\n") {
 		if strings.HasPrefix(l, "@@ ") {
 			out = append(out, l)
 		}
@@ -308,10 +309,10 @@ func TestDiffReconstructsBothSides(t *testing.T) {
 		}
 		var wantOld, wantNew string
 		if tc.old != "" {
-			wantOld = repo.blob("HEAD~1", tc.old)
+			wantOld = string(repo.Blob("HEAD~1", tc.old))
 		}
 		if tc.new != "" {
-			wantNew = repo.blob("HEAD", tc.new)
+			wantNew = string(repo.Blob("HEAD", tc.new))
 		}
 		gotOld, gotNew := f.reconstruct(i, d)
 		if gotOld != wantOld {
@@ -400,9 +401,9 @@ type statusDTO struct {
 }
 
 // gitNumStat parses `git diff --numstat -z -M` into path pair -> count.
-func gitNumStat(t *testing.T, r *testRepo) map[pathPair]countDTO {
+func gitNumStat(t *testing.T, r *gittest.Repo) map[pathPair]countDTO {
 	t.Helper()
-	fields := strings.Split(strings.TrimSuffix(r.git("diff", "--numstat", "-z", "-M", "HEAD~1", "HEAD"), "\x00"), "\x00")
+	fields := strings.Split(strings.TrimSuffix(r.Git("diff", "--numstat", "-z", "-M", "HEAD~1", "HEAD"), "\x00"), "\x00")
 	out := map[pathPair]countDTO{}
 	for k := 0; k < len(fields); k++ {
 		parts := strings.SplitN(fields[k], "\t", 3)
@@ -459,28 +460,28 @@ func TestLineCountsMatchNumstat(t *testing.T) {
 }
 
 // contextRepo has files at the edges of context expansion.
-func contextRepo(t *testing.T) *testRepo {
+func contextRepo(t *testing.T) *gittest.Repo {
 	t.Helper()
-	r := newTestRepo(t)
+	r := gittest.NewRepo(t)
 	// Exactly LargeBytes without a final newline is not large: 10,485 lines of 100 bytes and a
 	// last line of 76 bytes. Both sides are that size, so its gaps are expandable.
 	exact := largeText(10_485) + strings.Repeat("z", 76)
 	if int64(len(exact)) != source.LargeBytes {
 		t.Fatalf("exact.txt is %d bytes", len(exact))
 	}
-	r.write("ctx.txt", numberedLines("line", 40))
-	r.write("gone.txt", "gone\n")
-	r.write("exact.txt", strings.Replace(exact, "00000001", "0000000a", 1))
-	r.commit("base")
-	base := r.git("rev-parse", "HEAD")
-	r.write("ctx.txt", strings.Replace(numberedLines("line", 40), "line 20\n", "line twenty\n", 1))
-	r.remove("gone.txt")
-	r.write("exact.txt", exact)
-	r.write("over.txt", exact+"z")
-	r.write("added.txt", numberedLines("added", 10))
-	r.git("add", "-A")
-	r.addGitlink("sub", base)
-	r.git("commit", "-q", "-m", "head")
+	r.Write("ctx.txt", numberedLines("line", 40))
+	r.Write("gone.txt", "gone\n")
+	r.Write("exact.txt", strings.Replace(exact, "00000001", "0000000a", 1))
+	r.Commit("base")
+	base := r.Git("rev-parse", "HEAD")
+	r.Write("ctx.txt", strings.Replace(numberedLines("line", 40), "line 20\n", "line twenty\n", 1))
+	r.Remove("gone.txt")
+	r.Write("exact.txt", exact)
+	r.Write("over.txt", exact+"z")
+	r.Write("added.txt", numberedLines("added", 10))
+	r.Git("add", "-A")
+	addGitlink(r, "sub", base)
+	r.Git("commit", "-q", "-m", "head")
 	return r
 }
 
@@ -586,33 +587,23 @@ func (f *fixture) lineCounts() map[int]countDTO {
 	}
 }
 
-// removeBlob deletes the loose object for rev:path. Git can read a missing new-side blob back from
-// an unchanged worktree file, so a test that needs git to fail removes an old-side blob.
-func (r *testRepo) removeBlob(rev, path string) {
-	r.t.Helper()
-	id := r.git("rev-parse", rev+":"+path)
-	if err := os.Remove(filepath.Join(r.dir, ".git", "objects", id[:2], id[2:])); err != nil {
-		r.t.Fatalf("remove loose object %s:%s: %v", rev, path, err)
-	}
-}
-
 // TestRenameLimitOnTheWire covers plan item J at the API: when Git skips inexact rename detection,
 // the session reports rename_detection "limit_exceeded".
 func TestRenameLimitOnTheWire(t *testing.T) {
 	t.Parallel()
-	repo := newTestRepo(t)
+	repo := gittest.NewRepo(t)
 	const n = 1001 // inexact candidates beyond -l1000
 	for i := range n {
-		repo.write(fmt.Sprintf("old/%04d.txt", i), fmt.Sprintf("deleted %d\n", i))
+		repo.Write(fmt.Sprintf("old/%04d.txt", i), fmt.Sprintf("deleted %d\n", i))
 	}
-	repo.commit("base")
-	if err := os.RemoveAll(filepath.Join(repo.dir, "old")); err != nil {
+	repo.Commit("base")
+	if err := os.RemoveAll(filepath.Join(repo.Dir, "old")); err != nil {
 		t.Fatal(err)
 	}
 	for i := range n {
-		repo.write(fmt.Sprintf("new/%04d.txt", i), fmt.Sprintf("added %d\n", i))
+		repo.Write(fmt.Sprintf("new/%04d.txt", i), fmt.Sprintf("added %d\n", i))
 	}
-	repo.commit("head")
+	repo.Commit("head")
 
 	f := newFixture(t, repo, fixtureOptions{})
 	f.serveHandler()
@@ -625,19 +616,19 @@ func TestRenameLimitOnTheWire(t *testing.T) {
 // disables rename detection, without failing the session.
 func TestMissingBlob(t *testing.T) {
 	t.Parallel()
-	repo := newTestRepo(t)
-	repo.write("a.txt", "a\n")
-	repo.write("b.txt", "b\n")
-	repo.write("x[ab].txt", "glob\n")
-	repo.commit("base")
-	repo.write("a.txt", "a changed\n")
-	repo.write("b.txt", "b changed\n")
-	repo.write("x[ab].txt", "glob changed\n")
-	repo.write("xa.txt", "plain\n")
-	repo.write("z.txt", "z\n")
-	repo.commit("head")
-	repo.removeBlob("HEAD~1", "a.txt")
-	repo.removeBlob("HEAD", "z.txt")
+	repo := gittest.NewRepo(t)
+	repo.Write("a.txt", "a\n")
+	repo.Write("b.txt", "b\n")
+	repo.Write("x[ab].txt", "glob\n")
+	repo.Commit("base")
+	repo.Write("a.txt", "a changed\n")
+	repo.Write("b.txt", "b changed\n")
+	repo.Write("x[ab].txt", "glob changed\n")
+	repo.Write("xa.txt", "plain\n")
+	repo.Write("z.txt", "z\n")
+	repo.Commit("head")
+	repo.RemoveBlob("HEAD~1", "a.txt")
+	repo.RemoveBlob("HEAD", "z.txt")
 
 	f := newFixture(t, repo, fixtureOptions{})
 	f.serveRun()
@@ -676,11 +667,11 @@ func TestMissingBlob(t *testing.T) {
 
 func TestWordRangesAreBytesOfTheLine(t *testing.T) {
 	t.Parallel()
-	repo := newTestRepo(t)
-	repo.write("w.txt", "\U0001F600 alpha\n")
-	repo.commit("base")
-	repo.write("w.txt", "\U0001F600 beta\n")
-	repo.commit("head")
+	repo := gittest.NewRepo(t)
+	repo.Write("w.txt", "\U0001F600 alpha\n")
+	repo.Commit("base")
+	repo.Write("w.txt", "\U0001F600 beta\n")
+	repo.Commit("head")
 	f := newFixture(t, repo, fixtureOptions{})
 	f.serveHandler()
 	d := f.fileDiff(0)
@@ -710,11 +701,11 @@ func TestWordRangesPerPair(t *testing.T) {
 		}
 		return strings.Join(w, " ")
 	}
-	repo := newTestRepo(t)
-	repo.write("w.txt", words("p")+"\nalpha beta\ngone\n")
-	repo.commit("base")
-	repo.write("w.txt", words("q")+"\nalpha gamma\n")
-	repo.commit("head")
+	repo := gittest.NewRepo(t)
+	repo.Write("w.txt", words("p")+"\nalpha beta\ngone\n")
+	repo.Commit("base")
+	repo.Write("w.txt", words("q")+"\nalpha gamma\n")
+	repo.Commit("head")
 	f := newFixture(t, repo, fixtureOptions{})
 	f.serveHandler()
 	d := f.fileDiff(0)
@@ -744,7 +735,7 @@ func TestWordRangesPerPair(t *testing.T) {
 // file in an unsupported language is served without spans.
 func TestHighlighting(t *testing.T) {
 	t.Parallel()
-	repo := newTestRepo(t)
+	repo := gittest.NewRepo(t)
 	var src strings.Builder
 	src.WriteString("package a\n\nfunc A() int {\n\treturn 1\n}\n")
 	for n := range 20 {
@@ -752,12 +743,12 @@ func TestHighlighting(t *testing.T) {
 	}
 	src.WriteString("\nfunc B() int {\n\treturn 3\n}\n")
 	goSrc := src.String()
-	repo.write("a.go", goSrc)
-	repo.write("a.txt", "plain\n")
-	repo.commit("base")
-	repo.write("a.go", strings.NewReplacer("return 1", "return 2", "return 3", "return 4").Replace(goSrc))
-	repo.write("a.txt", "plain changed\n")
-	repo.commit("head")
+	repo.Write("a.go", goSrc)
+	repo.Write("a.txt", "plain\n")
+	repo.Commit("base")
+	repo.Write("a.go", strings.NewReplacer("return 1", "return 2", "return 3", "return 4").Replace(goSrc))
+	repo.Write("a.txt", "plain changed\n")
+	repo.Commit("head")
 	f := newFixture(t, repo, fixtureOptions{})
 	f.serveHandler()
 	s := f.session()
@@ -819,17 +810,17 @@ func TestHighlighting(t *testing.T) {
 // expansion is refused even when only the old side was large.
 func TestContextEitherSideLarge(t *testing.T) {
 	t.Parallel()
-	repo := newTestRepo(t)
-	repo.write("bytes-shrinks.txt", largeText(12_000))
-	repo.write("lines-shrinks.txt", strings.Repeat("l\n", source.LargeLines+1))
-	repo.write("bytes-grows.txt", numberedLines("line", 40))
-	repo.write("both-small.txt", numberedLines("line", 40))
-	repo.commit("base")
-	repo.write("bytes-shrinks.txt", numberedLines("line", 40))
-	repo.write("lines-shrinks.txt", numberedLines("line", 40))
-	repo.write("bytes-grows.txt", largeText(12_000))
-	repo.write("both-small.txt", strings.Replace(numberedLines("line", 40), "line 20\n", "line twenty\n", 1))
-	repo.commit("head")
+	repo := gittest.NewRepo(t)
+	repo.Write("bytes-shrinks.txt", largeText(12_000))
+	repo.Write("lines-shrinks.txt", strings.Repeat("l\n", source.LargeLines+1))
+	repo.Write("bytes-grows.txt", numberedLines("line", 40))
+	repo.Write("both-small.txt", numberedLines("line", 40))
+	repo.Commit("base")
+	repo.Write("bytes-shrinks.txt", numberedLines("line", 40))
+	repo.Write("lines-shrinks.txt", numberedLines("line", 40))
+	repo.Write("bytes-grows.txt", largeText(12_000))
+	repo.Write("both-small.txt", strings.Replace(numberedLines("line", 40), "line 20\n", "line twenty\n", 1))
+	repo.Commit("head")
 	f := newFixture(t, repo, fixtureOptions{})
 	f.serveHandler()
 	s := f.session()
@@ -860,18 +851,18 @@ func TestContextEitherSideLarge(t *testing.T) {
 // range must lie inside one gap.
 func TestContextExpansionAcrossShiftedLines(t *testing.T) {
 	t.Parallel()
-	repo := newTestRepo(t)
+	repo := gittest.NewRepo(t)
 	base := numberedLines("line", 12_000)
-	repo.write("long.txt", base)
-	repo.commit("base")
+	repo.Write("long.txt", base)
+	repo.Commit("base")
 	head := "inserted 1\ninserted 2\ninserted 3\n" + strings.Replace(base, "line 11990\n", "line changed\n", 1)
-	repo.write("long.txt", head)
-	repo.commit("head")
+	repo.Write("long.txt", head)
+	repo.Commit("head")
 	f := newFixture(t, repo, fixtureOptions{})
 	f.serveHandler()
 	i := f.session().fileIndex(t, "long.txt")
-	oldLines := strings.Split(strings.TrimSuffix(repo.blob("HEAD~1", "long.txt"), "\n"), "\n")
-	newLines := strings.Split(strings.TrimSuffix(repo.blob("HEAD", "long.txt"), "\n"), "\n")
+	oldLines := strings.Split(strings.TrimSuffix(string(repo.Blob("HEAD~1", "long.txt")), "\n"), "\n")
+	newLines := strings.Split(strings.TrimSuffix(string(repo.Blob("HEAD", "long.txt")), "\n"), "\n")
 
 	// With git's three lines of context the hunks show new lines 1..6 and 11990..11996, so the
 	// gaps are new lines 7..11989 (old 4..11986) and 11997..12003.
@@ -930,22 +921,22 @@ func TestContextExpansionAcrossShiftedLines(t *testing.T) {
 // as git names them.
 func TestFileStatusesOnTheWire(t *testing.T) {
 	t.Parallel()
-	repo := newTestRepo(t)
-	repo.write("deleted.txt", "deleted\n")
-	repo.write("modified.txt", "before\n")
-	repo.write("renamed_old.txt", numberedLines("renamed", 20))
-	repo.write("typed.txt", "a regular file\n")
-	repo.commit("base")
-	repo.write("added.txt", "added\n")
-	repo.remove("deleted.txt")
-	repo.write("modified.txt", "after\n")
-	repo.remove("renamed_old.txt")
-	repo.write("renamed_new.txt", numberedLines("renamed", 20))
-	repo.remove("typed.txt")
-	if err := os.Symlink("modified.txt", filepath.Join(repo.dir, "typed.txt")); err != nil {
+	repo := gittest.NewRepo(t)
+	repo.Write("deleted.txt", "deleted\n")
+	repo.Write("modified.txt", "before\n")
+	repo.Write("renamed_old.txt", numberedLines("renamed", 20))
+	repo.Write("typed.txt", "a regular file\n")
+	repo.Commit("base")
+	repo.Write("added.txt", "added\n")
+	repo.Remove("deleted.txt")
+	repo.Write("modified.txt", "after\n")
+	repo.Remove("renamed_old.txt")
+	repo.Write("renamed_new.txt", numberedLines("renamed", 20))
+	repo.Remove("typed.txt")
+	if err := os.Symlink("modified.txt", filepath.Join(repo.Dir, "typed.txt")); err != nil {
 		t.Fatal(err)
 	}
-	repo.commit("head")
+	repo.Commit("head")
 	f := newFixture(t, repo, fixtureOptions{})
 	f.serveHandler()
 
@@ -986,12 +977,12 @@ func TestHighlightLanguageFollowsDisplayPath(t *testing.T) {
 	} {
 		t.Run(c.to, func(t *testing.T) {
 			t.Parallel()
-			repo := newTestRepo(t)
-			repo.write(c.from, goSrc)
-			repo.commit("base")
-			repo.remove(c.from)
-			repo.write(c.to, changed)
-			repo.commit("head")
+			repo := gittest.NewRepo(t)
+			repo.Write(c.from, goSrc)
+			repo.Commit("base")
+			repo.Remove(c.from)
+			repo.Write(c.to, changed)
+			repo.Commit("head")
 			f := newFixture(t, repo, fixtureOptions{})
 			f.serveHandler()
 			s := f.session()
@@ -1054,11 +1045,11 @@ func TestHighlightLanguageFollowsDisplayPath(t *testing.T) {
 // target. A file index outside the snapshot is not found.
 func TestRenameWithoutHunks(t *testing.T) {
 	t.Parallel()
-	repo := newTestRepo(t)
-	repo.write("old.txt", numberedLines("line", 12))
-	repo.commit("base")
-	repo.git("mv", "old.txt", "new.txt")
-	repo.commit("head")
+	repo := gittest.NewRepo(t)
+	repo.Write("old.txt", numberedLines("line", 12))
+	repo.Commit("base")
+	repo.Git("mv", "old.txt", "new.txt")
+	repo.Commit("head")
 	f := newFixture(t, repo, fixtureOptions{})
 	f.serveHandler()
 	i := f.session().fileIndex(t, "new.txt")

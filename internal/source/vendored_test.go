@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/jacoelho/rvw/internal/source"
+	"github.com/jacoelho/rvw/internal/source/sourcetest"
 )
 
 // vendoredDirs returns every changed file's displayed path mapped to its vendored directory.
@@ -38,9 +39,9 @@ func content(p string) string { return strings.Repeat(p+" line\n", 8) }
 
 // symlink records a symlink at p in the index, pointing at target.
 func (r *repo) symlink(p, target string) {
-	r.t.Helper()
-	id := strings.TrimSpace(string(r.gitInStdin(target, "hash-object", "-w", "--stdin")))
-	r.git("update-index", "--add", "--cacheinfo", "120000,"+id+","+p)
+	r.TB.Helper()
+	id := r.StoreBlob(target)
+	r.Git("update-index", "--add", "--cacheinfo", "120000,"+id+","+p)
 }
 
 // TestVendoredDir covers the vendored-directory rule on the head side: node_modules always,
@@ -48,8 +49,8 @@ func (r *repo) symlink(p, target string) {
 func TestVendoredDir(t *testing.T) {
 	t.Parallel()
 	r := newRepo(t)
-	r.write("keep.txt", "base\n")
-	r.commit("base")
+	r.Write("keep.txt", "base\n")
+	r.Commit("base")
 	want := map[string]string{
 		"go.sum":                     "",
 		"vendor/a.go":                "vendor",
@@ -97,17 +98,17 @@ func TestVendoredDir(t *testing.T) {
 	}
 	for p := range want {
 		if p != "l/go.sum" {
-			r.write(p, content(p))
+			r.Write(p, content(p))
 		}
 	}
-	r.git("add", "-A")
-	r.git("update-index", "--chmod=+x", "x/go.sum")
+	r.Git("add", "-A")
+	r.Git("update-index", "--chmod=+x", "x/go.sum")
 	r.symlink("l/go.sum", "../go.sum")
-	r.git("commit", "-q", "--no-verify", "-m", "head")
+	r.Git("commit", "-q", "--no-verify", "-m", "head")
 	if got := r.mode("HEAD", "x/go.sum"); got != "100755" {
 		t.Fatalf("x/go.sum mode %s; the fixture needs 100755", got)
 	}
-	checkVendored(t, resolve(t, r.dir, source.Last()), want)
+	checkVendored(t, resolve(t, r.Dir, source.Last()), want)
 }
 
 // TestVendoredDirDisplayedSide covers the tree go.sum is looked up in: the base tree for a
@@ -121,29 +122,29 @@ func TestVendoredDirDisplayedSide(t *testing.T) {
 		"r/go.sum", "r/vendor/f.go", "r/in/g.go",
 		"s/go.sum", "s/vendor/del.go", "s/vendor/mod.go",
 	} {
-		r.write(p, content(p))
+		r.Write(p, content(p))
 	}
-	r.commit("base")
-	r.remove("p/go.sum")
-	r.remove("p/vendor/del.go")
-	r.write("p/vendor/mod.go", "changed\n")
-	r.write("p/vendor/new.go", content("p/vendor/new.go"))
-	r.write("q/go.sum", content("q/go.sum"))
-	r.remove("q/vendor/del.go")
-	r.write("q/vendor/mod.go", "changed\n")
-	r.remove("r/vendor/f.go")
-	r.write("r/out/f.go", content("r/vendor/f.go"))
-	r.remove("r/in/g.go")
-	r.write("r/vendor/g.go", content("r/in/g.go"))
-	r.remove("s/go.sum")
-	r.remove("s/vendor/del.go")
-	r.write("s/vendor/mod.go", "changed\n")
-	r.git("add", "-A")
+	r.Commit("base")
+	r.Remove("p/go.sum")
+	r.Remove("p/vendor/del.go")
+	r.Write("p/vendor/mod.go", "changed\n")
+	r.Write("p/vendor/new.go", content("p/vendor/new.go"))
+	r.Write("q/go.sum", content("q/go.sum"))
+	r.Remove("q/vendor/del.go")
+	r.Write("q/vendor/mod.go", "changed\n")
+	r.Remove("r/vendor/f.go")
+	r.Write("r/out/f.go", content("r/vendor/f.go"))
+	r.Remove("r/in/g.go")
+	r.Write("r/vendor/g.go", content("r/in/g.go"))
+	r.Remove("s/go.sum")
+	r.Remove("s/vendor/del.go")
+	r.Write("s/vendor/mod.go", "changed\n")
+	r.Git("add", "-A")
 	r.symlink("s/go.sum", "../r/go.sum")
-	r.git("commit", "-q", "--no-verify", "-m", "head")
-	snap := resolve(t, r.dir, source.Last())
+	r.Git("commit", "-q", "--no-verify", "-m", "head")
+	snap := resolve(t, r.Dir, source.Last())
 	for _, p := range []string{"r/out/f.go", "r/vendor/g.go"} {
-		if f := snap.File(fileIndex(t, snap, p)); f.Status != source.StatusRenamed {
+		if f := snap.File(sourcetest.FileIndex(t, snap, p)); f.Status != source.StatusRenamed {
 			t.Fatalf("%s status %c; the fixture needs a rename", p, f.Status)
 		}
 	}
@@ -169,15 +170,15 @@ func TestVendoredDirUncommitted(t *testing.T) {
 	t.Parallel()
 	r := newRepo(t)
 	for _, p := range []string{"p/go.sum", "p/vendor/del.go", "p/vendor/mod.go"} {
-		r.write(p, content(p))
+		r.Write(p, content(p))
 	}
-	r.commit("base")
-	r.remove("p/go.sum")
-	r.remove("p/vendor/del.go")
-	r.write("p/vendor/mod.go", "changed\n")
-	r.write("q/go.sum", content("q/go.sum"))
-	r.write("q/vendor/a.go", content("q/vendor/a.go"))
-	checkVendored(t, resolve(t, r.dir, source.Uncommitted()), map[string]string{
+	r.Commit("base")
+	r.Remove("p/go.sum")
+	r.Remove("p/vendor/del.go")
+	r.Write("p/vendor/mod.go", "changed\n")
+	r.Write("q/go.sum", content("q/go.sum"))
+	r.Write("q/vendor/a.go", content("q/vendor/a.go"))
+	checkVendored(t, resolve(t, r.Dir, source.Uncommitted()), map[string]string{
 		"p/go.sum":        "",
 		"p/vendor/del.go": "p/vendor",
 		"p/vendor/mod.go": "",
@@ -191,32 +192,32 @@ func TestVendoredDirUncommitted(t *testing.T) {
 func TestVendoredDirNeedsNoBlobs(t *testing.T) {
 	t.Parallel()
 	r := newRepo(t)
-	r.write("go.sum", content("go.sum"))
-	r.commit("base")
-	r.write("vendor/a.go", content("vendor/a.go"))
-	r.commit("head")
-	r.removeBlob("HEAD", "go.sum")
-	checkVendored(t, resolve(t, r.dir, source.Last()), map[string]string{"vendor/a.go": "vendor"})
+	r.Write("go.sum", content("go.sum"))
+	r.Commit("base")
+	r.Write("vendor/a.go", content("vendor/a.go"))
+	r.Commit("head")
+	r.RemoveBlob("HEAD", "go.sum")
+	checkVendored(t, resolve(t, r.Dir, source.Last()), map[string]string{"vendor/a.go": "vendor"})
 }
 
 // TestVendoredDirBatches covers pathspec batching: more go.sum candidates than one batch holds.
 func TestVendoredDirBatches(t *testing.T) {
 	t.Parallel()
 	r := newRepo(t)
-	r.write("keep.txt", "base\n")
-	r.commit("base")
+	r.Write("keep.txt", "base\n")
+	r.Commit("base")
 	long := strings.Repeat("n", 240)
 	want := map[string]string{}
 	for i := range 300 {
 		m := fmt.Sprintf("%04d-%s", i, long)
 		want[m+"/vendor/x.go"] = ""
-		r.write(m+"/vendor/x.go", "x\n")
+		r.Write(m+"/vendor/x.go", "x\n")
 		if i%3 == 0 {
-			r.write(m+"/go.sum", "sum\n")
+			r.Write(m+"/go.sum", "sum\n")
 			want[m+"/go.sum"] = ""
 			want[m+"/vendor/x.go"] = m + "/vendor"
 		}
 	}
-	r.commit("head")
-	checkVendored(t, resolve(t, r.dir, source.Last()), want)
+	r.Commit("head")
+	checkVendored(t, resolve(t, r.Dir, source.Last()), want)
 }

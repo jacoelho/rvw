@@ -6,76 +6,21 @@ import (
 	"context"
 	"errors"
 	"io"
-	"os"
-	"os/exec"
-	"path/filepath"
 	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
-	"syscall"
 	"testing"
 	"time"
+
+	"github.com/jacoelho/rvw/internal/gittest"
 )
 
 // blobRepo returns a runner on a new repository holding one blob of data, and the blob's ID.
 func blobRepo(t *testing.T, data []byte) (runner, string) {
 	t.Helper()
-	dir := t.TempDir()
-	git := func(stdin []byte, args ...string) string {
-		t.Helper()
-		cmd := exec.CommandContext(t.Context(), "git", append([]string{"-C", dir}, args...)...)
-		cmd.Stdin = bytes.NewReader(stdin)
-		out, err := cmd.Output()
-		if err != nil {
-			t.Fatalf("git %v: %v", args, err)
-		}
-		return strings.TrimSpace(string(out))
-	}
-	git(nil, "init", "-q")
-	return newRunner(dir), git(data, "hash-object", "-w", "--stdin")
-}
-
-// logRunnerPIDs makes every git command started from now on append its process ID to the returned
-// log, then exec git, which keeps the ID. It mirrors package source_test's logGitPIDs, which this
-// package cannot see. Not for parallel tests: it changes PATH.
-func logRunnerPIDs(t *testing.T) string {
-	t.Helper()
-	gitPath, err := exec.LookPath("git")
-	if err != nil {
-		t.Fatal(err)
-	}
-	dir := t.TempDir()
-	logPath := filepath.Join(dir, "log")
-	script := "#!/bin/sh\necho $$ >> '" + logPath + "'\nexec '" + gitPath + "' \"$@\"\n"
-	if err := os.WriteFile(filepath.Join(dir, "git"), []byte(script), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
-	return logPath
-}
-
-// requireRunnerPIDsGone fails the test unless at least one PID was logged at path and each has
-// ended and been reaped: an unreaped child is a zombie, which still exists.
-func requireRunnerPIDsGone(t *testing.T, path string) {
-	t.Helper()
-	data, err := os.ReadFile(path)
-	if err != nil {
-		t.Fatalf("no git process was logged; the check would prove nothing: %v", err)
-	}
-	fields := strings.Fields(string(data))
-	if len(fields) == 0 {
-		t.Fatal("no git process was logged; the check would prove nothing")
-	}
-	for _, f := range fields {
-		pid, err := strconv.Atoi(f)
-		if err != nil {
-			t.Fatalf("PID log %s: %v", path, err)
-		}
-		if err := syscall.Kill(pid, 0); !errors.Is(err, syscall.ESRCH) {
-			t.Errorf("git process %d still exists (kill 0: %v)", pid, err)
-		}
-	}
+	r := gittest.NewRepo(t)
+	return newRunner(r.Dir), r.StoreBlob(string(data))
 }
 
 // TestStreamOutputLimit: exactly limit bytes succeed; one byte more fails with errOutputLimit and
@@ -84,7 +29,7 @@ func requireRunnerPIDsGone(t *testing.T, path string) {
 func TestStreamOutputLimit(t *testing.T) {
 	data := bytes.Repeat([]byte("0123456789abcdef"), 16<<10)
 	run, id := blobRepo(t, data)
-	pidLog := logRunnerPIDs(t)
+	pidLog := gittest.LogPIDs(t, "*")
 	n := int64(len(data))
 
 	out, err := run.output(t.Context(), n, nil, "cat-file", "blob", id)
@@ -94,7 +39,7 @@ func TestStreamOutputLimit(t *testing.T) {
 	if _, err := run.output(t.Context(), n-1, nil, "cat-file", "blob", id); !errors.Is(err, errOutputLimit) {
 		t.Errorf("output with limit %d = %v; want errOutputLimit", n-1, err)
 	}
-	requireRunnerPIDsGone(t, pidLog)
+	gittest.RequireGone(t, pidLog, 0)
 }
 
 // TestStreamReaderFailsEarly: a reader that gives up before the output ends stops git and gets its
@@ -102,7 +47,7 @@ func TestStreamOutputLimit(t *testing.T) {
 func TestStreamReaderFailsEarly(t *testing.T) {
 	data := bytes.Repeat([]byte("x"), 1<<20)
 	run, id := blobRepo(t, data)
-	pidLog := logRunnerPIDs(t)
+	pidLog := gittest.LogPIDs(t, "*")
 	giveUp := errors.New("reader gave up")
 	done := make(chan error, 1)
 	go func() {
@@ -122,7 +67,7 @@ func TestStreamReaderFailsEarly(t *testing.T) {
 	case <-time.After(10 * time.Second):
 		t.Fatal("stream did not return after its reader failed")
 	}
-	requireRunnerPIDsGone(t, pidLog)
+	gittest.RequireGone(t, pidLog, 0)
 }
 
 // gate is a reader that blocks until open is closed, then ends.

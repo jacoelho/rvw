@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/jacoelho/rvw/internal/review"
+	"github.com/jacoelho/rvw/internal/source/sourcetest"
 )
 
 // TestFreshStartsTheDraft: without a draft to restore, the session starts with the preset viewed
@@ -17,8 +18,8 @@ func TestFreshStartsTheDraft(t *testing.T) {
 	t.Parallel()
 	fx := newFixture(t)
 	dir := t.TempDir()
-	iA, iB := fx.fileIndex(t, pathA), fx.fileIndex(t, pathB)
-	st := openStore(t, dir, fx.key(fx.last))
+	iA, iB := sourcetest.FileIndex(t, fx.last, pathA), sourcetest.FileIndex(t, fx.last, pathB)
+	st := openStore(t, dir, review.DraftKey(fx.last))
 	s, o, err := review.Start(t.Context(), st, fx.last, review.Fresh{
 		Viewed: []review.Mark{{File: iB, Whitespace: true}, {File: iA}}, HideWhitespace: true,
 	})
@@ -45,9 +46,9 @@ func TestRestoredDraftIgnoresThePreset(t *testing.T) {
 	t.Parallel()
 	fx := newFixture(t)
 	dir := t.TempDir()
-	iA, iB := fx.fileIndex(t, pathA), fx.fileIndex(t, pathB)
+	iA, iB := sourcetest.FileIndex(t, fx.last, pathA), sourcetest.FileIndex(t, fx.last, pathB)
 	preset := review.Fresh{Viewed: []review.Mark{{File: iA}, {File: iB}}}
-	st := openStore(t, dir, fx.key(fx.last))
+	st := openStore(t, dir, review.DraftKey(fx.last))
 	s, _, err := review.Start(t.Context(), st, fx.last, preset)
 	if err != nil {
 		t.Fatal(err)
@@ -59,7 +60,7 @@ func TestRestoredDraftIgnoresThePreset(t *testing.T) {
 	if err := st.Close(); err != nil {
 		t.Fatal(err)
 	}
-	st = openStore(t, dir, fx.key(fx.last))
+	st = openStore(t, dir, review.DraftKey(fx.last))
 	s, o, err := review.Start(t.Context(), st, fx.last, preset)
 	if err != nil || !o.Resumed() {
 		t.Fatalf("restart = resumed %v, %v; want the draft resumed", o.Resumed(), err)
@@ -87,7 +88,7 @@ func TestFreshRejectsAnInvalidMark(t *testing.T) {
 		"an index past the end": {{File: fx.last.FileCount()}},
 		"two marks on a file":   {{File: 0}, {File: 0, Whitespace: true}},
 	} {
-		st := openStore(t, t.TempDir(), fx.key(fx.last))
+		st := openStore(t, t.TempDir(), review.DraftKey(fx.last))
 		if _, _, err := review.Start(t.Context(), st, fx.last, review.Fresh{Viewed: marks}); err == nil {
 			t.Errorf("Start with %s succeeded; want an error", name)
 		}
@@ -103,7 +104,7 @@ func TestViewedMarksBatch(t *testing.T) {
 	t.Parallel()
 	fx := newFixture(t)
 	s, st := fx.start(t, t.TempDir(), review.NewSeed())
-	iA, iB, iD := fx.fileIndex(t, pathA), fx.fileIndex(t, pathB), fx.fileIndex(t, pathDeleted)
+	iA, iB, iD := sourcetest.FileIndex(t, fx.last, pathA), sourcetest.FileIndex(t, fx.last, pathB), sourcetest.FileIndex(t, fx.last, pathDeleted)
 	marks := func() map[int]bool {
 		m := map[int]bool{}
 		for _, v := range s.Draft().Viewed {
@@ -156,7 +157,7 @@ func TestCopyCommentPlacement(t *testing.T) {
 	t.Parallel()
 	fx := newFixture(t)
 	s, _ := fx.start(t, t.TempDir(), review.NewSeed())
-	iA := fx.fileIndex(t, pathA)
+	iA := sourcetest.FileIndex(t, fx.last, pathA)
 	for name, c := range map[string]struct {
 		places []review.Placement
 		want   review.Target
@@ -186,7 +187,7 @@ func TestCopyCommentOnce(t *testing.T) {
 	fx := newFixture(t)
 	dir := t.TempDir()
 	s, st := fx.start(t, dir, review.NewSeed())
-	first, err := s.CopyComment(t.Context(), "copy1", "0123456789abcdef", review.Human, "still wrong", review.OnFile(fx.fileIndex(t, pathB)))
+	first, err := s.CopyComment(t.Context(), "copy1", "0123456789abcdef", review.Human, "still wrong", review.OnFile(sourcetest.FileIndex(t, fx.last, pathB)))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -203,7 +204,7 @@ func TestCopyCommentOnce(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	st = openStore(t, filepath.Clean(dir), fx.key(fx.last))
+	st = openStore(t, filepath.Clean(dir), review.DraftKey(fx.last))
 	s, o, err := review.Start(t.Context(), st, fx.last, review.Fresh{})
 	if err != nil || !o.Resumed() {
 		t.Fatalf("restart = resumed %v, %v", o.Resumed(), err)

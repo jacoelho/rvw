@@ -12,6 +12,7 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/jacoelho/rvw/internal/gittest"
 	"github.com/jacoelho/rvw/internal/review"
 )
 
@@ -143,13 +144,13 @@ func TestCommentRoundTrip(t *testing.T) {
 // the draft as they were: a malformed request is 400, a well-formed one the review refuses is 422.
 func TestInvalidMutationsLeaveStateUnchanged(t *testing.T) {
 	t.Parallel()
-	repo := newTestRepo(t)
-	repo.write("a.txt", numberedLines("line", 5))
-	repo.commit("base")
-	repo.write("a.txt", strings.Replace(numberedLines("line", 5), "line 3\n", "line three\n", 1))
-	repo.write("added.txt", "added\n")
-	repo.write("c\td.txt", "not commentable\n")
-	repo.commit("head")
+	repo := gittest.NewRepo(t)
+	repo.Write("a.txt", numberedLines("line", 5))
+	repo.Commit("base")
+	repo.Write("a.txt", strings.Replace(numberedLines("line", 5), "line 3\n", "line three\n", 1))
+	repo.Write("added.txt", "added\n")
+	repo.Write("c\td.txt", "not commentable\n")
+	repo.Commit("head")
 	f := newFixture(t, repo, fixtureOptions{})
 	f.serveHandler()
 	files := map[string]int{}
@@ -271,28 +272,28 @@ func TestAuthorshipOverAPI(t *testing.T) {
 // same rule the server enforces on each side and on the file itself.
 func TestCommentableAgreesWithValidation(t *testing.T) {
 	t.Parallel()
-	repo := newTestRepo(t)
+	repo := gittest.NewRepo(t)
 	body := numberedLines("line", 5)
-	repo.write("a\tb.txt", body)
-	repo.write("clean.txt", numberedLines("clean", 5))
-	repo.write("del\tme.txt", "gone\n")
-	repo.commit("base")
-	repo.remove("a\tb.txt")
-	repo.write("ab.txt", body)
-	repo.remove("clean.txt")
-	repo.write("x\ty.txt", numberedLines("clean", 5))
-	repo.remove("del\tme.txt")
-	repo.write("c\td.txt", "added\n")
-	repo.write("plain.txt", "plain\n")
-	repo.git("add", "-A")
+	repo.Write("a\tb.txt", body)
+	repo.Write("clean.txt", numberedLines("clean", 5))
+	repo.Write("del\tme.txt", "gone\n")
+	repo.Commit("base")
+	repo.Remove("a\tb.txt")
+	repo.Write("ab.txt", body)
+	repo.Remove("clean.txt")
+	repo.Write("x\ty.txt", numberedLines("clean", 5))
+	repo.Remove("del\tme.txt")
+	repo.Write("c\td.txt", "added\n")
+	repo.Write("plain.txt", "plain\n")
+	repo.Git("add", "-A")
 	// APFS rejects a path that is not UTF-8, so it is staged without a worktree file.
 	src := filepath.Join(t.TempDir(), "blob")
 	if err := os.WriteFile(src, []byte("not utf-8 path\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	id := repo.git("hash-object", "-w", src)
-	repo.git("update-index", "--add", "--cacheinfo", "100644,"+id+",bad\xff.txt")
-	repo.git("commit", "-q", "-m", "head")
+	id := repo.Git("hash-object", "-w", src)
+	repo.Git("update-index", "--add", "--cacheinfo", "100644,"+id+",bad\xff.txt")
+	repo.Git("commit", "-q", "-m", "head")
 	want := map[[2]string]bool{
 		{"a\tb.txt", "ab.txt"}:    false,
 		{"clean.txt", "x\ty.txt"}: false,
@@ -359,18 +360,18 @@ func (f *fixture) orderedComments() []orderedCommentDTO {
 
 // orderRepo's last commit modifies a.txt, renames b_old.txt to b_new.txt with a change, and
 // deletes c.txt, so its files are a.txt, b_new.txt and c.txt in that order.
-func orderRepo(t *testing.T) *testRepo {
+func orderRepo(t *testing.T) *gittest.Repo {
 	t.Helper()
-	r := newTestRepo(t)
-	r.write("a.txt", numberedLines("a", 10))
-	r.write("b_old.txt", numberedLines("b", 10))
-	r.write("c.txt", numberedLines("c", 5))
-	r.commit("base")
-	r.write("a.txt", strings.Replace(numberedLines("a", 10), "a 5\n", "a five\n", 1))
-	r.remove("b_old.txt")
-	r.write("b_new.txt", strings.Replace(numberedLines("b", 10), "b 9\n", "b nine\n", 1))
-	r.remove("c.txt")
-	r.commit("head")
+	r := gittest.NewRepo(t)
+	r.Write("a.txt", numberedLines("a", 10))
+	r.Write("b_old.txt", numberedLines("b", 10))
+	r.Write("c.txt", numberedLines("c", 5))
+	r.Commit("base")
+	r.Write("a.txt", strings.Replace(numberedLines("a", 10), "a 5\n", "a five\n", 1))
+	r.Remove("b_old.txt")
+	r.Write("b_new.txt", strings.Replace(numberedLines("b", 10), "b 9\n", "b nine\n", 1))
+	r.Remove("c.txt")
+	r.Commit("head")
 	return r
 }
 

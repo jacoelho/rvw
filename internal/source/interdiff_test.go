@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/jacoelho/rvw/internal/source"
+	"github.com/jacoelho/rvw/internal/source/sourcetest"
 )
 
 // numbered returns lines "01\n" .. "<n>\n", line k replaced by edits[k], which may hold several lines.
@@ -39,27 +40,21 @@ type roundsFixture struct {
 func newRoundsFixture(t *testing.T) roundsFixture {
 	t.Helper()
 	r := newRepo(t)
-	r.write("a.txt", numbered(10, nil))
-	r.commit("base")
-	r.git("tag", "base")
+	r.Write("a.txt", numbered(10, nil))
+	r.Commit("base")
+	r.Git("tag", "base")
 	r1 := numbered(10, map[int]string{3: "03 r1"})
-	r.write("a.txt", r1)
-	r.commit("r1")
+	r.Write("a.txt", r1)
+	r.Commit("r1")
 	reviewed := r.objectID("HEAD", "a.txt")
 	// r2 keeps r1's line 3, inserts two lines after line 1 and edits line 8.
 	r2 := numbered(10, map[int]string{1: "01\nins 1\nins 2", 3: "03 r1", 8: "08 r2"})
-	r.write("a.txt", r2)
-	snap := resolve(t, r.dir, branchSource(t, "base", source.HeadUncommitted))
+	r.Write("a.txt", r2)
+	snap := resolve(t, r.Dir, sourcetest.Branch(t, "base", source.HeadUncommitted))
 	return roundsFixture{
-		r: r, snap: snap, i: fileIndex(t, snap, "a.txt"),
+		r: r, snap: snap, i: sourcetest.FileIndex(t, snap, "a.txt"),
 		base: r.objectID("base", "a.txt"), r1: reviewed, r1Text: r1, r2Text: r2,
 	}
-}
-
-// hashed writes content as a blob and returns its ID.
-func (r *repo) hashed(content string) string {
-	r.t.Helper()
-	return strings.TrimSpace(string(r.gitInStdin(content, "hash-object", "-w", "--stdin")))
 }
 
 // absentID is a valid object ID no fixture repository holds.
@@ -105,7 +100,7 @@ func TestInterdiff(t *testing.T) {
 func TestInterdiffUnavailable(t *testing.T) {
 	t.Parallel()
 	f := newRoundsFixture(t)
-	binary := f.r.hashed("\x00bin\n")
+	binary := f.r.StoreBlob("\x00bin\n")
 	for _, tc := range []struct {
 		name     string
 		reviewed source.Blob
@@ -122,16 +117,16 @@ func TestInterdiffUnavailable(t *testing.T) {
 	}
 
 	r := newRepo(t)
-	r.write("big.txt", "small\n")
-	r.commit("base")
+	r.Write("big.txt", "small\n")
+	r.Commit("base")
 	reviewed := r.objectID("HEAD", "big.txt")
-	r.write("big.txt", strings.Repeat("b", int(source.LargeBytes+1))+"\n")
-	snap := resolve(t, r.dir, source.Uncommitted())
-	if _, err := snap.Interdiff(t.Context(), fileIndex(t, snap, "big.txt"), source.Blob{Mode: "100644", ID: reviewed}); !errors.Is(err, source.ErrNotText) {
+	r.Write("big.txt", strings.Repeat("b", int(source.LargeBytes+1))+"\n")
+	snap := resolve(t, r.Dir, source.Uncommitted())
+	if _, err := snap.Interdiff(t.Context(), sourcetest.FileIndex(t, snap, "big.txt"), source.Blob{Mode: "100644", ID: reviewed}); !errors.Is(err, source.ErrNotText) {
 		t.Errorf("large current version: Interdiff error %v, want ErrNotText", err)
 	}
 
-	large := f.r.hashed(strings.Repeat("l\n", source.LargeLines+1))
+	large := f.r.StoreBlob(strings.Repeat("l\n", source.LargeLines+1))
 	if _, err := f.snap.Interdiff(t.Context(), f.i, source.Blob{Mode: "100644", ID: large}); !errors.Is(err, source.ErrNotText) {
 		t.Errorf("large reviewed version: Interdiff error %v, want ErrNotText", err)
 	}
@@ -166,7 +161,7 @@ func TestChangesFrom(t *testing.T) {
 		}
 	}
 
-	binary := f.r.hashed("\x00bin\n")
+	binary := f.r.StoreBlob("\x00bin\n")
 	for _, tc := range []struct {
 		name string
 		from source.Blob
@@ -176,7 +171,7 @@ func TestChangesFrom(t *testing.T) {
 		{"binary blob", source.Blob{Mode: "100644", ID: binary}, source.ErrNotText},
 		{"symlink against a file", source.Blob{Mode: "120000", ID: f.r1}, source.ErrNotText},
 		{"gitlink", source.Blob{Mode: "160000", ID: f.r1}, source.ErrNotText},
-		{"large earlier blob", source.Blob{Mode: "100644", ID: f.r.hashed(strings.Repeat("x", int(source.LargeBytes+1)) + "\n")}, source.ErrNotText},
+		{"large earlier blob", source.Blob{Mode: "100644", ID: f.r.StoreBlob(strings.Repeat("x", int(source.LargeBytes+1)) + "\n")}, source.ErrNotText},
 	} {
 		if _, err := f.snap.ChangesFrom(t.Context(), f.i, source.SideNew, tc.from); !errors.Is(err, tc.want) {
 			t.Errorf("%s: ChangesFrom error %v, want %v", tc.name, err, tc.want)
@@ -185,20 +180,20 @@ func TestChangesFrom(t *testing.T) {
 
 	// A large current side is not compared, by bytes or by lines; equal large blobs stay current.
 	rl := newRepo(t)
-	rl.write("big.txt", numbered(10, nil))
-	rl.commit("base")
+	rl.Write("big.txt", numbered(10, nil))
+	rl.Commit("base")
 	smallFrom := source.Blob{Mode: "100644", ID: rl.objectID("HEAD", "big.txt")}
 	for _, tc := range []struct{ name, content string }{
 		{"bytes", strings.Repeat("b", int(source.LargeBytes+1)) + "\n"},
 		{"lines", strings.Repeat("b\n", source.LargeLines+1)},
 	} {
-		rl.write("big.txt", tc.content)
-		bs := resolve(t, rl.dir, source.Uncommitted())
-		bi := fileIndex(t, bs, "big.txt")
+		rl.Write("big.txt", tc.content)
+		bs := resolve(t, rl.Dir, source.Uncommitted())
+		bi := sourcetest.FileIndex(t, bs, "big.txt")
 		if _, err := bs.ChangesFrom(t.Context(), bi, source.SideNew, smallFrom); !errors.Is(err, source.ErrNotText) {
 			t.Errorf("large current side, %s: ChangesFrom error %v, want ErrNotText", tc.name, err)
 		}
-		same := source.Blob{Mode: "100644", ID: rl.hashed(tc.content)}
+		same := source.Blob{Mode: "100644", ID: rl.StoreBlob(tc.content)}
 		if got, err := bs.ChangesFrom(t.Context(), bi, source.SideNew, same); err != nil || got != nil {
 			t.Errorf("equal large blobs, %s: ChangesFrom = %+v, %v; want nil", tc.name, got, err)
 		}
@@ -206,17 +201,17 @@ func TestChangesFrom(t *testing.T) {
 
 	// Git's binary decision follows the side's own path: here the old path's attributes say binary.
 	ra := newRepo(t)
-	ra.write(".gitattributes", "*.dat binary\n")
-	ra.write("old.dat", numbered(10, nil))
-	ra.commit("base")
-	ra.git("mv", "old.dat", "new.txt")
-	ra.write("new.txt", numbered(10, map[int]string{9: "09 edited"}))
-	renamed := resolve(t, ra.dir, source.Uncommitted())
-	ri := fileIndex(t, renamed, "new.txt")
+	ra.Write(".gitattributes", "*.dat binary\n")
+	ra.Write("old.dat", numbered(10, nil))
+	ra.Commit("base")
+	ra.Git("mv", "old.dat", "new.txt")
+	ra.Write("new.txt", numbered(10, map[int]string{9: "09 edited"}))
+	renamed := resolve(t, ra.Dir, source.Uncommitted())
+	ri := sourcetest.FileIndex(t, renamed, "new.txt")
 	if renamed.File(ri).OldPath != "old.dat" {
 		t.Fatalf("fixture: %+v is not a rename from old.dat", renamed.File(ri))
 	}
-	earlier := source.Blob{Mode: "100644", ID: ra.hashed(numbered(10, map[int]string{2: "02 earlier"}))}
+	earlier := source.Blob{Mode: "100644", ID: ra.StoreBlob(numbered(10, map[int]string{2: "02 earlier"}))}
 	if _, err := renamed.ChangesFrom(t.Context(), ri, source.SideOld, earlier); !errors.Is(err, source.ErrNotText) {
 		t.Errorf("old side under a binary path: ChangesFrom error %v, want ErrNotText", err)
 	}
@@ -225,11 +220,11 @@ func TestChangesFrom(t *testing.T) {
 	}
 
 	r := newRepo(t)
-	r.write("keep.txt", "keep\n")
-	r.commit("base")
-	r.write("added.txt", "new\n")
-	snap := resolve(t, r.dir, source.Uncommitted())
-	_, err := snap.ChangesFrom(t.Context(), fileIndex(t, snap, "added.txt"), source.SideOld, source.Blob{Mode: "100644", ID: f.r1})
+	r.Write("keep.txt", "keep\n")
+	r.Commit("base")
+	r.Write("added.txt", "new\n")
+	snap := resolve(t, r.Dir, source.Uncommitted())
+	_, err := snap.ChangesFrom(t.Context(), sourcetest.FileIndex(t, snap, "added.txt"), source.SideOld, source.Blob{Mode: "100644", ID: f.r1})
 	if err == nil || errors.Is(err, source.ErrMissing) || errors.Is(err, source.ErrNotText) {
 		t.Errorf("old side of an added file: ChangesFrom error %v, want a plain failure", err)
 	}
@@ -240,17 +235,17 @@ func TestChangesFrom(t *testing.T) {
 func TestWhitespaceOnly(t *testing.T) {
 	t.Parallel()
 	r := newRepo(t)
-	r.write("a.txt", numbered(30, nil))
-	r.commit("base")
-	r.git("tag", "base")
+	r.Write("a.txt", numbered(30, nil))
+	r.Commit("base")
+	r.Git("tag", "base")
 	r1 := numbered(30, map[int]string{25: "25 r1"})
-	r.write("a.txt", r1)
-	r.commit("r1")
+	r.Write("a.txt", r1)
+	r.Commit("r1")
 	reviewed := r.objectID("HEAD", "a.txt")
 	// Since r1: line 3 re-indented, line 25 edited again. Since base, line 25 differs from r1 too.
-	r.write("a.txt", numbered(30, map[int]string{3: "  03", 25: "25 r2"}))
-	snap := resolve(t, r.dir, branchSource(t, "base", source.HeadUncommitted))
-	i := fileIndex(t, snap, "a.txt")
+	r.Write("a.txt", numbered(30, map[int]string{3: "  03", 25: "25 r2"}))
+	snap := resolve(t, r.Dir, sourcetest.Branch(t, "base", source.HeadUncommitted))
+	i := sourcetest.FileIndex(t, snap, "a.txt")
 
 	full, err := snap.Diff(t.Context(), i)
 	if err != nil {

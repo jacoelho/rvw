@@ -13,8 +13,10 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jacoelho/rvw/internal/gittest"
 	"github.com/jacoelho/rvw/internal/review"
 	"github.com/jacoelho/rvw/internal/source"
+	"github.com/jacoelho/rvw/internal/source/sourcetest"
 )
 
 // TestEditingAnAgentCommentBodyMakesItHuman covers authorship on edit.
@@ -362,14 +364,14 @@ func TestPutCommentRejectsInvalidComments(t *testing.T) {
 	}
 	// Placements are unchecked data: CreateComment alone applies the file index, line, range and
 	// side rules, each as one *InvalidError.
-	a, deleted := fileIndexOf(t, s, pathA), fileIndexOf(t, s, pathDeleted)
+	a, deleted := sourcetest.FileIndex(t, s.Snapshot(), pathA), sourcetest.FileIndex(t, s.Snapshot(), pathDeleted)
 	for name, p := range map[string]review.Placement{
 		"negative file index":              review.OnFile(-1),
 		"file index past the files":        review.OnFile(s.Snapshot().FileCount()),
 		"line zero":                        review.OnLine(a, review.New, 0),
 		"range start equals end":           review.OnRange(a, review.New, 3, 3),
 		"range start after end":            review.OnRange(a, review.New, 4, 2),
-		"old side of an added file":        review.OnLine(fileIndexOf(t, s, pathAdded), review.Old, 1),
+		"old side of an added file":        review.OnLine(sourcetest.FileIndex(t, s.Snapshot(), pathAdded), review.Old, 1),
 		"unknown side of a deleted file":   review.OnLine(deleted, "middle", 1),
 		"unknown side of a file with both": review.OnLine(a, "middle", 1),
 		"negative file index on a line":    review.OnLine(-1, review.New, 1),
@@ -393,9 +395,9 @@ func TestInvalidSideIsNamedBeforeTheFileSides(t *testing.T) {
 	fx := newFixture(t)
 	s, _ := fx.start(t, t.TempDir(), review.NewSeed())
 	files := map[string]int{
-		"deleted":  fileIndexOf(t, s, pathDeleted),
-		"added":    fileIndexOf(t, s, pathAdded),
-		"modified": fileIndexOf(t, s, pathA),
+		"deleted":  sourcetest.FileIndex(t, s.Snapshot(), pathDeleted),
+		"added":    sourcetest.FileIndex(t, s.Snapshot(), pathAdded),
+		"modified": sourcetest.FileIndex(t, s.Snapshot(), pathA),
 	}
 	for name, i := range files {
 		for _, side := range []review.Side{"x", "", "Old"} {
@@ -432,23 +434,6 @@ func TestInvalidSideIsNamedBeforeTheFileSides(t *testing.T) {
 	}
 }
 
-// fileIndexOf is the index of the changed file whose display path is path.
-func fileIndexOf(tb testing.TB, s *review.Session, path string) int {
-	tb.Helper()
-	snap := s.Snapshot()
-	for i := range snap.FileCount() {
-		if snap.File(i).Path() == path {
-			return i
-		}
-	}
-	tb.Fatalf("no changed file %q", path)
-	return -1
-}
-
-// A target's shape is checked when it is built, so a malformed target never reaches a session.
-// TestPutCommentAcceptsShowableLines covers line targets: in a file that is not large, any line the
-// file view can show is a target, on either side, whether it is in a hunk, in the context around
-// one, or in a renamed file with no hunks.
 func TestPutCommentAcceptsShowableLines(t *testing.T) {
 	t.Parallel()
 	fx := newFixture(t)
@@ -476,23 +461,17 @@ func TestPutCommentAcceptsShowableLines(t *testing.T) {
 // file is too big for its lines to be counted.
 func TestPutCommentLargeFile(t *testing.T) {
 	t.Parallel()
-	dir := t.TempDir()
-	git(t, dir, "init", "-q", "-b", "main")
+	r := gittest.NewRepo(t)
 	// Over LargeBytes, so neither side's lines are counted.
 	big := numbered("large file line", 60_000)
-	write(t, dir, "big.txt", big)
-	git(t, dir, "add", "-A")
-	git(t, dir, "commit", "-q", "-m", "one")
+	write(r, "big.txt", big)
+	r.Commit("one")
 	changed := slices.Clone(big)
 	changed[29_999] = "changed"
-	write(t, dir, "big.txt", changed)
-	git(t, dir, "commit", "-q", "-am", "two")
-	repo, err := source.Open(t.Context(), dir)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = repo.Close() })
-	snap := resolve(t, repo, source.Last())
+	write(r, "big.txt", changed)
+	r.Commit("two")
+	repo := sourcetest.Open(t, r.Dir)
+	snap := sourcetest.Resolve(t, repo, source.Last())
 	s, _, err := review.Start(t.Context(), openStore(t, t.TempDir(), review.DraftKey(snap)), snap, review.Fresh{Seed: review.NewSeed()})
 	if err != nil {
 		t.Fatal(err)
@@ -712,8 +691,8 @@ func TestResultQuotesTargetLines(t *testing.T) {
 
 	want := review.Result{
 		Source:   fx.last.Source(),
-		BaseTree: strings.TrimSpace(git(t, fx.dir, "rev-parse", "HEAD~1^{tree}")),
-		HeadTree: strings.TrimSpace(git(t, fx.dir, "rev-parse", "HEAD^{tree}")),
+		BaseTree: fx.git.Git("rev-parse", "HEAD~1^{tree}"),
+		HeadTree: fx.git.Git("rev-parse", "HEAD^{tree}"),
 		Summary:  "Summary.",
 		Comments: []review.ResultComment{
 			{Author: review.Human, Body: "review", Target: reviewTarget},
@@ -980,7 +959,7 @@ func assertDraftRestores(t *testing.T, fx *fixture, st *review.Store, want revie
 	if err := st.Close(); err != nil {
 		t.Fatal(err)
 	}
-	st2 := openStore(t, filepath.Dir(path), fx.key(fx.last))
+	st2 := openStore(t, filepath.Dir(path), review.DraftKey(fx.last))
 	s, o, err := review.Start(t.Context(), st2, fx.last, review.Fresh{Seed: review.NewSeed(review.SeedComment{Target: reviewTarget, Body: "ignored seed"})})
 	if err != nil {
 		t.Fatalf("restart: %v", err)
@@ -1117,7 +1096,7 @@ func TestResultQuoteFailure(t *testing.T) {
 		t.Errorf("Result with a cancelled context = %v; want context.Canceled", err)
 	}
 
-	restore := fx.hideBlob(t, "HEAD:"+pathA)
+	restore := fx.git.HideBlob("HEAD", pathA)
 	if _, err := s.Result(t.Context()); err == nil || !strings.Contains(err.Error(), pathA) {
 		t.Errorf("Result with the quoted blob missing = %v; want an error naming %s", err, pathA)
 	}
@@ -1258,7 +1237,7 @@ func TestSeededAndRestoredCommentsAreEditable(t *testing.T) {
 	if err := st.Close(); err != nil {
 		t.Fatal(err)
 	}
-	st2 := openStore(t, dir, fx.key(fx.last))
+	st2 := openStore(t, dir, review.DraftKey(fx.last))
 	restored, o, err := review.Start(t.Context(), st2, fx.last, review.Fresh{Seed: review.NewSeed()})
 	if err != nil || !o.Resumed() {
 		t.Fatalf("restart: resumed %v, err %v", o.Resumed(), err)

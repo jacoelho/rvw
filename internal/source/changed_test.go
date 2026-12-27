@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/jacoelho/rvw/internal/source"
+	"github.com/jacoelho/rvw/internal/source/sourcetest"
 )
 
 // TestChangedReportsWhatResolvingAgainWouldChange covers REQ-SES-010's check: each case changes the
@@ -26,38 +27,38 @@ func TestChangedReportsWhatResolvingAgainWouldChange(t *testing.T) {
 		{"nothing", uncommitted, func(*repo) {}, false},
 		{"touched, same content", uncommitted, func(r *repo) {
 			later := time.Now().Add(time.Hour)
-			if err := os.Chtimes(r.path("a.txt"), later, later); err != nil {
+			if err := os.Chtimes(r.Path("a.txt"), later, later); err != nil {
 				t.Fatal(err)
 			}
 		}, false},
-		{"new ignored file", uncommitted, func(r *repo) { r.write("new.log", "ignored\n") }, false},
-		{"staged, same content", uncommitted, func(r *repo) { r.git("add", "a.txt") }, false},
-		{"tracked file edited", uncommitted, func(r *repo) { r.write("a.txt", "edited\n") }, true},
-		{"staged file edited", uncommitted, func(r *repo) { r.write("b.txt", "edited\n") }, true},
-		{"untracked file deleted", uncommitted, func(r *repo) { r.remove("untracked.txt") }, true},
-		{"new untracked file", uncommitted, func(r *repo) { r.write("another.txt", "x\n") }, true},
-		{"new untracked directory", uncommitted, func(r *repo) { r.write("dir/deep/x.txt", "x\n") }, true},
-		{"commit", uncommitted, func(r *repo) { r.commit("more") }, true},
-		{"last: worktree edited", source.Last(), func(r *repo) { r.write("a.txt", "edited\n") }, false},
-		{"last: commit", source.Last(), func(r *repo) { r.commit("more") }, true},
-		{"branch: worktree edited", branchSource(t, "main", source.HeadCommit), func(r *repo) { r.write("a.txt", "edited\n") }, false},
-		{"branch: base ref moved", branchSource(t, "main", source.HeadCommit), func(r *repo) {
-			r.git("update-ref", "refs/heads/main", "main~1")
+		{"new ignored file", uncommitted, func(r *repo) { r.Write("new.log", "ignored\n") }, false},
+		{"staged, same content", uncommitted, func(r *repo) { r.Git("add", "a.txt") }, false},
+		{"tracked file edited", uncommitted, func(r *repo) { r.Write("a.txt", "edited\n") }, true},
+		{"staged file edited", uncommitted, func(r *repo) { r.Write("b.txt", "edited\n") }, true},
+		{"untracked file deleted", uncommitted, func(r *repo) { r.Remove("untracked.txt") }, true},
+		{"new untracked file", uncommitted, func(r *repo) { r.Write("another.txt", "x\n") }, true},
+		{"new untracked directory", uncommitted, func(r *repo) { r.Write("dir/deep/x.txt", "x\n") }, true},
+		{"commit", uncommitted, func(r *repo) { r.Commit("more") }, true},
+		{"last: worktree edited", source.Last(), func(r *repo) { r.Write("a.txt", "edited\n") }, false},
+		{"last: commit", source.Last(), func(r *repo) { r.Commit("more") }, true},
+		{"branch: worktree edited", sourcetest.Branch(t, "main", source.HeadCommit), func(r *repo) { r.Write("a.txt", "edited\n") }, false},
+		{"branch: base ref moved", sourcetest.Branch(t, "main", source.HeadCommit), func(r *repo) {
+			r.Git("update-ref", "refs/heads/main", "main~1")
 		}, true},
-		{"branch: base ref deleted", branchSource(t, "main", source.HeadCommit), func(r *repo) {
-			r.git("update-ref", "-d", "refs/heads/main")
+		{"branch: base ref deleted", sourcetest.Branch(t, "main", source.HeadCommit), func(r *repo) {
+			r.Git("update-ref", "-d", "refs/heads/main")
 		}, true},
-		{"branch with uncommitted: worktree edited", branchSource(t, "main", source.HeadUncommitted), func(r *repo) {
-			r.write("a.txt", "edited\n")
+		{"branch with uncommitted: worktree edited", sourcetest.Branch(t, "main", source.HeadUncommitted), func(r *repo) {
+			r.Write("a.txt", "edited\n")
 		}, true},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
 			t.Parallel()
 			r := forkFixture(t).on(t)
-			snap := resolve(t, r.dir, c.src)
+			snap := resolve(t, r.Dir, c.src)
 			c.change(r)
-			objects := hashTree(t, r.path(".git/objects"), func(string) bool { return false })
+			objects := hashTree(t, r.Path(".git/objects"), func(string) bool { return false })
 			for k := range 2 {
 				got, err := snap.Changed(t.Context())
 				if err != nil {
@@ -67,7 +68,7 @@ func TestChangedReportsWhatResolvingAgainWouldChange(t *testing.T) {
 					t.Fatalf("Changed (call %d) = %v; want %v", k+1, got, c.want)
 				}
 			}
-			if after := hashTree(t, r.path(".git/objects"), func(string) bool { return false }); !reflect.DeepEqual(after, objects) {
+			if after := hashTree(t, r.Path(".git/objects"), func(string) bool { return false }); !reflect.DeepEqual(after, objects) {
 				t.Errorf("Changed wrote objects: %d files before, %d after", len(objects), len(after))
 			}
 		})
@@ -78,23 +79,23 @@ func TestChangedReportsWhatResolvingAgainWouldChange(t *testing.T) {
 // again would add it although git lists nothing untracked.
 func TestChangedReportsAMissingTrackedPathComingBack(t *testing.T) {
 	t.Parallel()
-	writeLog := func(r *repo) { r.write("debug.log", "back\n") }
+	writeLog := func(r *repo) { r.Write("debug.log", "back\n") }
 	for _, c := range []struct {
 		name  string
 		track func(r *repo)
 		back  func(r *repo)
 	}{
-		{"ignored file", func(r *repo) { r.git("add", "-f", "debug.log") }, writeLog},
-		{"ignored file added with intent to add", func(r *repo) { r.git("add", "-f", "-N", "debug.log") }, writeLog},
+		{"ignored file", func(r *repo) { r.Git("add", "-f", "debug.log") }, writeLog},
+		{"ignored file added with intent to add", func(r *repo) { r.Git("add", "-f", "-N", "debug.log") }, writeLog},
 		{"unmerged ignored file", func(r *repo) {
-			blob := r.git("hash-object", "-w", "debug.log")
-			r.gitInStdin(fmt.Sprintf("100644 %[1]s 2\tdebug.log\n100644 %[1]s 3\tdebug.log\n", blob), "update-index", "--index-info")
+			blob := r.Git("hash-object", "-w", "debug.log")
+			r.GitStdin(fmt.Sprintf("100644 %[1]s 2\tdebug.log\n100644 %[1]s 3\tdebug.log\n", blob), "update-index", "--index-info")
 		}, writeLog},
 		{"submodule as an empty directory", func(r *repo) {
-			r.git("update-index", "--add", "--cacheinfo", "160000,"+r.git("rev-parse", "HEAD")+",sub")
+			r.Git("update-index", "--add", "--cacheinfo", "160000,"+r.Git("rev-parse", "HEAD")+",sub")
 		}, func(r *repo) {
-			if err := os.MkdirAll(r.path("sub"), 0o755); err != nil {
-				r.t.Fatal(err)
+			if err := os.MkdirAll(r.Path("sub"), 0o755); err != nil {
+				r.TB.Fatal(err)
 			}
 		}},
 	} {
@@ -102,10 +103,10 @@ func TestChangedReportsAMissingTrackedPathComingBack(t *testing.T) {
 			t.Parallel()
 			r := forkFixture(t)
 			c.track(r)
-			r.remove("debug.log")
+			r.Remove("debug.log")
 			// A second missing file that stays missing.
-			r.remove("feat.txt")
-			snap := resolve(t, r.dir, source.Uncommitted())
+			r.Remove("feat.txt")
+			snap := resolve(t, r.Dir, source.Uncommitted())
 			for _, want := range []bool{false, true} {
 				got, err := snap.Changed(t.Context())
 				if err != nil {
@@ -125,9 +126,9 @@ func TestChangedReportsAMissingTrackedPathComingBack(t *testing.T) {
 func TestChangedIgnoresConflictingMissingEntries(t *testing.T) {
 	t.Parallel()
 	r := forkFixture(t)
-	blob := r.git("rev-parse", "HEAD:a.txt")
-	r.gitInStdin(fmt.Sprintf("100644 %[1]s 2\tdir\n100644 %[1]s 0\tdir/x\n", blob), "update-index", "--index-info")
-	got, err := resolve(t, r.dir, source.Uncommitted()).Changed(t.Context())
+	blob := r.Git("rev-parse", "HEAD:a.txt")
+	r.GitStdin(fmt.Sprintf("100644 %[1]s 2\tdir\n100644 %[1]s 0\tdir/x\n", blob), "update-index", "--index-info")
+	got, err := resolve(t, r.Dir, source.Uncommitted()).Changed(t.Context())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -141,7 +142,7 @@ func TestChangedIgnoresConflictingMissingEntries(t *testing.T) {
 func TestChangedFailsOnceClosed(t *testing.T) {
 	t.Parallel()
 	r := forkFixture(t)
-	repo := open(t, r.dir)
+	repo := sourcetest.Open(t, r.Dir)
 	snap, err := repo.Resolve(t.Context(), quiet, source.Uncommitted())
 	if err != nil {
 		t.Fatal(err)
@@ -158,7 +159,7 @@ func TestChangedFailsOnceClosed(t *testing.T) {
 		t.Errorf("Diff after the snapshot's Close: %v", err)
 	}
 
-	other, err := source.Open(t.Context(), r.dir)
+	other, err := source.Open(t.Context(), r.Dir)
 	if err != nil {
 		t.Fatal(err)
 	}

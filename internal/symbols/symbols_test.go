@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/jacoelho/rvw/internal/gittest"
 	"github.com/jacoelho/rvw/internal/lsp/lsptest"
 	"github.com/jacoelho/rvw/internal/source"
 	"github.com/jacoelho/rvw/internal/symbols"
@@ -16,13 +17,13 @@ import (
 func declaring(symbols string) string { return lsptest.Replies(`"result":` + symbols) }
 
 func TestChangesOfOneSide(t *testing.T) {
-	r := newTestRepo(t)
-	r.write("removed.go", "package p\nfunc F(){}\n")
-	r.commit("base")
-	r.remove("removed.go")
-	r.write("added.go", "package q\nfunc F(){}\nvar x = 1\n")
-	r.commit("head")
-	v := r.review()
+	r := gittest.NewRepo(t)
+	r.Write("removed.go", "package p\nfunc F(){}\n")
+	r.Commit("base")
+	r.Remove("removed.go")
+	r.Write("added.go", "package q\nfunc F(){}\nvar x = 1\n")
+	r.Commit("head")
+	v := newReview(r)
 	lsptest.Install(t, "gopls", declaring(`[{"name":"F","kind":12,"range":{"start":{"line":1,"character":0},"end":{"line":1,"character":10}},"selectionRange":{"start":{"line":1,"character":5},"end":{"line":1,"character":6}}}]`))
 	for path, want := range map[string]symbols.Change{
 		"removed.go": {Name: "F", Old: &symbols.Site{Line: 2, First: 2}},
@@ -35,28 +36,28 @@ func TestChangesOfOneSide(t *testing.T) {
 }
 
 func TestChangesNotAvailable(t *testing.T) {
-	r := newTestRepo(t)
-	r.write("from.go", "package from\nfunc X(){}\n")
-	r.write("to.txt", "package to\nfunc Y(){}\n")
-	r.write("from.rs", "fn run() {}\nfn two() {}\nfn three() {}\n")
-	r.write("huge.go", "package huge\n"+strings.Repeat("\n", 19999)+"func Big(){}\n")
-	r.write("a.go", "package a\n")
-	r.write("a.ts", "let a = 1\n")
-	r.commit("base")
-	r.git("mv", "from.go", "from.txt")
-	r.git("mv", "to.txt", "to.go")
-	r.git("mv", "from.rs", "to.ts")
-	r.write("huge.go", "package huge\n"+strings.Repeat("\n", 19999)+"func Bigger(){}\n")
-	r.write("a.go", "package b\n")
-	r.write("a.ts", "let a = 2\n")
-	r.write("node_modules/vendor.go", "package v\n")
-	r.write("text.txt", "package t\n")
-	r.write("bin.go", "\x00")
-	if err := os.Symlink("a.go", filepath.Join(r.dir, "link.go")); err != nil {
+	r := gittest.NewRepo(t)
+	r.Write("from.go", "package from\nfunc X(){}\n")
+	r.Write("to.txt", "package to\nfunc Y(){}\n")
+	r.Write("from.rs", "fn run() {}\nfn two() {}\nfn three() {}\n")
+	r.Write("huge.go", "package huge\n"+strings.Repeat("\n", 19999)+"func Big(){}\n")
+	r.Write("a.go", "package a\n")
+	r.Write("a.ts", "let a = 1\n")
+	r.Commit("base")
+	r.Git("mv", "from.go", "from.txt")
+	r.Git("mv", "to.txt", "to.go")
+	r.Git("mv", "from.rs", "to.ts")
+	r.Write("huge.go", "package huge\n"+strings.Repeat("\n", 19999)+"func Bigger(){}\n")
+	r.Write("a.go", "package b\n")
+	r.Write("a.ts", "let a = 2\n")
+	r.Write("node_modules/vendor.go", "package v\n")
+	r.Write("text.txt", "package t\n")
+	r.Write("bin.go", "\x00")
+	if err := os.Symlink("a.go", filepath.Join(r.Dir, "link.go")); err != nil {
 		t.Fatal(err)
 	}
-	r.commit("head")
-	v := r.review()
+	r.Commit("head")
+	v := newReview(r)
 	lsptest.Install(t, "gopls", "")
 	for name, tc := range map[string]struct {
 		path, want string
@@ -80,12 +81,12 @@ func TestChangesNotAvailable(t *testing.T) {
 }
 
 func TestLongNamesAreOmitted(t *testing.T) {
-	r := newTestRepo(t)
-	r.write("b.txt", "b\n")
-	r.commit("base")
-	r.write("a.go", "package p\nvar X = 1\nvar After = 2\n")
-	r.commit("head")
-	v := r.review()
+	r := gittest.NewRepo(t)
+	r.Write("b.txt", "b\n")
+	r.Commit("base")
+	r.Write("a.go", "package p\nvar X = 1\nvar After = 2\n")
+	r.Commit("head")
+	v := newReview(r)
 	symbol := func(name, line string) string {
 		return `{"name":"` + name + `","kind":13,"range":{"start":{"line":` + line + `,"character":0},"end":{"line":` + line + `,"character":9}},"selectionRange":{"start":{"line":` + line + `,"character":4},"end":{"line":` + line + `,"character":5}}}`
 	}
@@ -98,12 +99,12 @@ func TestLongNamesAreOmitted(t *testing.T) {
 }
 
 func TestChangeGoesToItsOwnLines(t *testing.T) {
-	r := newTestRepo(t)
-	r.write("a.rs", "impl A {\nfn run() {\n    old()\n}\n// old\n}\n")
-	r.commit("base")
-	r.write("a.rs", "impl A {\nfn run() {\n    new()\n}\n// new\n}\n")
-	r.commit("head")
-	v := r.review()
+	r := gittest.NewRepo(t)
+	r.Write("a.rs", "impl A {\nfn run() {\n    old()\n}\n// old\n}\n")
+	r.Commit("base")
+	r.Write("a.rs", "impl A {\nfn run() {\n    new()\n}\n// new\n}\n")
+	r.Commit("head")
+	v := newReview(r)
 	lsptest.Install(t, "rust-analyzer", declaring(`[{"name":"impl A","kind":19,"range":{"start":{"line":0,"character":0},"end":{"line":5,"character":1}},"selectionRange":{"start":{"line":0,"character":5},"end":{"line":0,"character":6}},"children":[{"name":"run","kind":12,"range":{"start":{"line":1,"character":0},"end":{"line":3,"character":1}},"selectionRange":{"start":{"line":1,"character":3},"end":{"line":1,"character":6}}}]}]`))
 	want := symbols.Changes{Entries: []symbols.Change{
 		{Name: "impl A", Old: &symbols.Site{Line: 1, First: 5}, New: &symbols.Site{Line: 1, First: 5}},
@@ -115,12 +116,12 @@ func TestChangeGoesToItsOwnLines(t *testing.T) {
 }
 
 func TestAskerWithoutLanguageServersStartsNone(t *testing.T) {
-	r := newTestRepo(t)
-	r.write("a.go", "package a\nfunc F() {}\n")
-	r.commit("base")
-	r.write("a.go", "package a\nfunc F() { F() }\n")
-	r.commit("head")
-	v := r.review()
+	r := gittest.NewRepo(t)
+	r.Write("a.go", "package a\nfunc F() {}\n")
+	r.Commit("base")
+	r.Write("a.go", "package a\nfunc F() { F() }\n")
+	r.Commit("head")
+	v := newReview(r)
 	started := filepath.Join(t.TempDir(), "started")
 	lsptest.Install(t, "gopls", "touch "+started+"\n")
 	d, err := v.snap.Diff(t.Context(), 0)

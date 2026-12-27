@@ -15,6 +15,7 @@ import (
 
 	"github.com/jacoelho/rvw/internal/review"
 	"github.com/jacoelho/rvw/internal/source"
+	"github.com/jacoelho/rvw/internal/source/sourcetest"
 )
 
 // TestDraftRestoresTheReview checks that a restarted session restores comments, summary and viewed
@@ -35,11 +36,11 @@ func TestDraftRestoresTheReview(t *testing.T) {
 		}
 	}
 	for _, path := range []string{pathA, pathRenNew, pathDeleted} {
-		if err := s.MarkViewed([]int{fx.fileIndex(t, path)}); err != nil {
+		if err := s.MarkViewed([]int{sourcetest.FileIndex(t, fx.last, path)}); err != nil {
 			t.Fatal(err)
 		}
 	}
-	if err := s.ClearViewed([]int{fx.fileIndex(t, pathA)}); err != nil {
+	if err := s.ClearViewed([]int{sourcetest.FileIndex(t, fx.last, pathA)}); err != nil {
 		t.Fatal(err)
 	}
 	if err := s.SetSummary("summary\n"); err != nil {
@@ -54,7 +55,7 @@ func TestDraftRestoresTheReview(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	st = openStore(t, dir, fx.key(fx.last))
+	st = openStore(t, dir, review.DraftKey(fx.last))
 	s, o, err := review.Start(t.Context(), st, fx.last, review.Fresh{Seed: review.NewSeed(review.SeedComment{Target: reviewTarget, Body: "second seed"})})
 	if err != nil {
 		t.Fatal(err)
@@ -142,19 +143,19 @@ func TestDraftKeyIdentity(t *testing.T) {
 	// A linked worktree shares the repository's common directory; a clone has its own. Both
 	// resolve the same trees as the fixture. Neither checks out: APFS refuses the non-UTF-8 path.
 	linked := filepath.Join(t.TempDir(), "linked")
-	git(t, fx.dir, "worktree", "add", "-q", "--no-checkout", "--detach", linked, "HEAD")
+	fx.git.Git("worktree", "add", "-q", "--no-checkout", "--detach", linked, "HEAD")
 	clone := filepath.Join(t.TempDir(), "clone")
-	git(t, fx.dir, "clone", "-q", "--no-checkout", fx.dir, clone)
+	fx.git.Git("clone", "-q", "--no-checkout", fx.git.Dir, clone)
 	// Two more names for fx.branch's base, the first commit: the same trees, other spellings.
-	git(t, fx.dir, "tag", "t1", "HEAD~1")
-	git(t, fx.dir, "tag", "t2", "HEAD~1")
+	fx.git.Git("tag", "t1", "HEAD~1")
+	fx.git.Git("tag", "t2", "HEAD~1")
 	keys := map[string]string{
 		"last":                 review.DraftKey(fx.last),
 		"branch":               review.DraftKey(fx.branch),
-		"branch --uncommitted": review.DraftKey(resolve(t, fx.repo, branchSource(t, "t1", source.HeadUncommitted))),
+		"branch --uncommitted": review.DraftKey(sourcetest.Resolve(t, fx.repo, sourcetest.Branch(t, "t1", source.HeadUncommitted))),
 		"uncommitted":          review.DraftKey(fx.uncommitted),
-		"other worktree":       review.DraftKey(lastIn(t, linked)),
-		"other clone":          review.DraftKey(lastIn(t, clone)),
+		"other worktree":       review.DraftKey(sourcetest.Resolve(t, sourcetest.Open(t, linked), source.Last())),
+		"other clone":          review.DraftKey(sourcetest.Resolve(t, sourcetest.Open(t, clone), source.Last())),
 	}
 	seen := map[string]string{}
 	for name, k := range keys {
@@ -164,14 +165,14 @@ func TestDraftKeyIdentity(t *testing.T) {
 		seen[k] = name
 	}
 	for _, ref := range []string{"t1", "t2"} {
-		if k := review.DraftKey(resolve(t, fx.repo, branchSource(t, ref, source.HeadCommit))); k != keys["branch"] {
+		if k := review.DraftKey(sourcetest.Resolve(t, fx.repo, sourcetest.Branch(t, ref, source.HeadCommit))); k != keys["branch"] {
 			t.Errorf("branch %s and branch <first commit ID> name the same base trees; want one draft key", ref)
 		}
 	}
-	if again := review.DraftKey(resolve(t, fx.repo, source.Last())); again != keys["last"] {
+	if again := review.DraftKey(sourcetest.Resolve(t, fx.repo, source.Last())); again != keys["last"] {
 		t.Errorf("the same snapshot has keys %s and %s", keys["last"], again)
 	}
-	if again := review.DraftKey(resolve(t, fx.repo, branchSource(t, "t1", source.HeadCommit))); again != keys["branch"] {
+	if again := review.DraftKey(sourcetest.Resolve(t, fx.repo, sourcetest.Branch(t, "t1", source.HeadCommit))); again != keys["branch"] {
 		t.Errorf("resolving t1 twice gives keys %s and %s", keys["branch"], again)
 	}
 
@@ -189,17 +190,6 @@ func TestDraftKeyIdentity(t *testing.T) {
 	if _, moved, _ := o.MovedAside(); o.Resumed() || moved || other.Draft().Summary != "" {
 		t.Fatal("a different snapshot loaded the draft")
 	}
-}
-
-// lastIn resolves "rvw last" in the worktree at dir.
-func lastIn(t *testing.T, dir string) *source.Snapshot {
-	t.Helper()
-	repo, err := source.Open(t.Context(), dir)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = repo.Close() })
-	return resolve(t, repo, source.Last())
 }
 
 // TestExpireDrafts checks that drafts unused for 30 days expire unless a session holds them.
@@ -238,7 +228,7 @@ func TestExpireDrafts(t *testing.T) {
 		t.Fatal("a draft unused for 31 days was kept")
 	}
 
-	st = openStore(t, dir, fx.key(fx.last))
+	st = openStore(t, dir, review.DraftKey(fx.last))
 	_, o, err := review.Start(t.Context(), st, fx.last, review.Fresh{Seed: review.NewSeed()})
 	if _, moved, _ := o.MovedAside(); err != nil || o.Resumed() || moved {
 		t.Fatalf("Start after expiry: resumed = %v, moved aside = %v, err = %v; want a new draft", o.Resumed(), moved, err)
@@ -352,7 +342,7 @@ func TestSessionOwnsItsStore(t *testing.T) {
 	t.Parallel()
 	fx := newFixture(t)
 	dir := t.TempDir()
-	key := fx.key(fx.last)
+	key := review.DraftKey(fx.last)
 
 	st := openStore(t, dir, key)
 	if _, _, err := review.Start(t.Context(), st, fx.last, review.Fresh{Viewed: []review.Mark{{File: -1}}}); err == nil {

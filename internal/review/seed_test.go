@@ -4,14 +4,15 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"path/filepath"
 	"reflect"
 	"slices"
 	"strings"
 	"testing"
 
+	"github.com/jacoelho/rvw/internal/gittest"
 	"github.com/jacoelho/rvw/internal/review"
 	"github.com/jacoelho/rvw/internal/source"
+	"github.com/jacoelho/rvw/internal/source/sourcetest"
 )
 
 // TestParseSeedRejectsMalformedDocuments checks that a seed document that is unusable as a whole,
@@ -214,7 +215,7 @@ func TestStartValidatesSeedTargets(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 			dir := t.TempDir()
-			st := openStore(t, dir, fx.key(fx.last))
+			st := openStore(t, dir, review.DraftKey(fx.last))
 			s, _, err := review.Start(t.Context(), st, fx.last, review.Fresh{Seed: review.NewSeed(
 				review.SeedComment{Target: reviewTarget, Body: "valid"},
 				review.SeedComment{Target: tt.target, Body: "seeded"},
@@ -242,7 +243,7 @@ func TestStartValidatesSeedTargets(t *testing.T) {
 func TestStartNamesEveryRejectedSeedComment(t *testing.T) {
 	t.Parallel()
 	fx := newFixture(t)
-	st := openStore(t, t.TempDir(), fx.key(fx.last))
+	st := openStore(t, t.TempDir(), review.DraftKey(fx.last))
 	_, _, err := review.Start(t.Context(), st, fx.last, review.Fresh{Seed: review.NewSeed(
 		review.SeedComment{Target: line(pathA, review.New, 99), Body: "x"},
 		review.SeedComment{Target: reviewTarget, Body: "x"},
@@ -275,7 +276,7 @@ func TestStartSeedCommentCountLimit(t *testing.T) {
 		t.Fatalf("seeded %d comments; want %d", n, review.MaxComments)
 	}
 
-	st := openStore(t, t.TempDir(), fx.key(fx.last))
+	st := openStore(t, t.TempDir(), review.DraftKey(fx.last))
 	_, _, err := review.Start(t.Context(), st, fx.last, review.Fresh{Seed: review.NewSeed(append(comments, review.SeedComment{Target: reviewTarget, Body: "x"})...)})
 	if _, ok := errors.AsType[*review.SeedError](err); !ok {
 		t.Fatalf("Start with %d comments: err = %v; want a *SeedError", review.MaxComments+1, err)
@@ -294,7 +295,7 @@ func TestStartSeedTotalBytesLimit(t *testing.T) {
 
 	fx.start(t, t.TempDir(), seed)
 
-	st := openStore(t, t.TempDir(), fx.key(fx.last))
+	st := openStore(t, t.TempDir(), review.DraftKey(fx.last))
 	_, _, err := review.Start(t.Context(), st, fx.last, review.Fresh{Seed: review.NewSeed(append(comments, review.SeedComment{Target: reviewTarget, Body: "x"})...)})
 	if _, ok := errors.AsType[*review.SeedError](err); !ok {
 		t.Fatalf("Start with bodies over %d bytes: err = %v; want a *SeedError", review.MaxTotalBytes, err)
@@ -329,7 +330,7 @@ func TestStartRejectsInvalidSeedWhenDraftExists(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			st = openStore(t, dir, fx.key(fx.last))
+			st = openStore(t, dir, review.DraftKey(fx.last))
 			_, _, err = review.Start(t.Context(), st, fx.last, review.Fresh{Seed: seed})
 			if _, ok := errors.AsType[*review.SeedError](err); !ok {
 				t.Errorf("Start with a draft and an invalid seed: err = %v; want a *SeedError", err)
@@ -363,7 +364,7 @@ func reviewComments(n int, body string) []review.SeedComment {
 func startSeed(t *testing.T, fx *fixture, doc string) (*review.Session, error) {
 	t.Helper()
 	seed := parseSeed(t, doc)
-	st := openStore(t, t.TempDir(), fx.key(fx.last))
+	st := openStore(t, t.TempDir(), review.DraftKey(fx.last))
 	s, _, err := review.Start(t.Context(), st, fx.last, review.Fresh{Seed: seed})
 	if err != nil {
 		return nil, err
@@ -411,28 +412,18 @@ func assertSeedProblems(t *testing.T, err error, comments ...int) {
 // is added; a diff restricted to foo would pair foo/x with foo.
 func TestStartSeedOnAFileNamedLikeARenamedDirectory(t *testing.T) {
 	t.Parallel()
-	dir := t.TempDir()
-	git(t, dir, "init", "-q", "-b", "main")
+	r := gittest.NewRepo(t)
 	content := numbered("line", 200)
-	if err := os.Mkdir(filepath.Join(dir, "foo"), 0o700); err != nil {
+	write(r, "foo/x", content)
+	r.Commit("base")
+	r.Git("mv", "foo/x", "bar")
+	if err := os.RemoveAll(r.Path("foo")); err != nil {
 		t.Fatal(err)
 	}
-	write(t, dir, "foo/x", content)
-	git(t, dir, "add", "-A")
-	git(t, dir, "commit", "-q", "-m", "base")
-	git(t, dir, "mv", "foo/x", "bar")
-	if err := os.RemoveAll(filepath.Join(dir, "foo")); err != nil {
-		t.Fatal(err)
-	}
-	write(t, dir, "foo", slices.Concat(content[:99], []string{"line one hundred"}, content[100:]))
-	git(t, dir, "add", "-A")
-	git(t, dir, "commit", "-q", "-m", "head")
-	repo, err := source.Open(t.Context(), dir)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = repo.Close() })
-	snap := resolve(t, repo, source.Last())
+	write(r, "foo", slices.Concat(content[:99], []string{"line one hundred"}, content[100:]))
+	r.Commit("head")
+	repo := sourcetest.Open(t, r.Dir)
+	snap := sourcetest.Resolve(t, repo, source.Last())
 	st := openStore(t, t.TempDir(), review.DraftKey(snap))
 	seed := parseSeed(t, `{"comments": [{"target": "line", "path": "foo", "side": "new", "line": 100, "body": "here"}]}`)
 	if _, _, err := review.Start(t.Context(), st, snap, review.Fresh{Seed: seed}); err != nil {

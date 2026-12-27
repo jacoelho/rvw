@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/jacoelho/rvw/internal/review"
+	"github.com/jacoelho/rvw/internal/source/sourcetest"
 )
 
 // installDraft writes data as the draft of st, which is how a draft left by an earlier session
@@ -65,7 +66,7 @@ func assertDraftUntouched(t *testing.T, st *review.Store, want []byte) {
 func TestDraftRoundMembersRestore(t *testing.T) {
 	t.Parallel()
 	fx := newFixture(t)
-	st := openStore(t, t.TempDir(), fx.key(fx.last))
+	st := openStore(t, t.TempDir(), review.DraftKey(fx.last))
 	installDraft(t, st, readTestdata(t, "draft_valid_rounds.json"))
 	s, o, err := review.Start(t.Context(), st, fx.last, review.Fresh{Seed: review.NewSeed()})
 	if err != nil {
@@ -78,7 +79,7 @@ func TestDraftRoundMembersRestore(t *testing.T) {
 	if !v.HideWhitespace {
 		t.Error("Hide whitespace is off; want the draft's setting, on")
 	}
-	wantViewed := []review.Mark{{File: fx.fileIndex(t, pathA), Whitespace: true}, {File: fx.fileIndex(t, pathDeleted)}}
+	wantViewed := []review.Mark{{File: sourcetest.FileIndex(t, fx.last, pathA), Whitespace: true}, {File: sourcetest.FileIndex(t, fx.last, pathDeleted)}}
 	slices.SortFunc(wantViewed, func(a, b review.Mark) int { return a.File - b.File })
 	if !slices.Equal(v.Viewed, wantViewed) {
 		t.Errorf("viewed = %v; want %v", v.Viewed, wantViewed)
@@ -104,7 +105,7 @@ func TestDraftFormatRestores(t *testing.T) {
 			t.Parallel()
 			fx := newFixture(t)
 			dir := t.TempDir()
-			st := openStore(t, dir, fx.key(fx.last))
+			st := openStore(t, dir, review.DraftKey(fx.last))
 			installDraft(t, st, data)
 			s, o, err := review.Start(t.Context(), st, fx.last, review.Fresh{Seed: review.NewSeed(review.SeedComment{Target: reviewTarget, Body: "ignored"})})
 			if err != nil {
@@ -117,16 +118,16 @@ func TestDraftFormatRestores(t *testing.T) {
 			if v.Summary != "Needs work.\n" {
 				t.Errorf("summary %q; want the draft's summary", v.Summary)
 			}
-			wantViewed := []review.Mark{{File: fx.fileIndex(t, pathA)}, {File: fx.fileIndex(t, pathDeleted)}}
+			wantViewed := []review.Mark{{File: sourcetest.FileIndex(t, fx.last, pathA)}, {File: sourcetest.FileIndex(t, fx.last, pathDeleted)}}
 			slices.SortFunc(wantViewed, func(a, b review.Mark) int { return a.File - b.File })
 			if !slices.Equal(v.Viewed, wantViewed) {
 				t.Errorf("viewed = %v; want %v", v.Viewed, wantViewed)
 			}
 			want := map[string]review.Comment{
 				"r1": {ID: "r1", Author: review.Human, Body: "overall", Target: reviewTarget, File: -1},
-				"f1": {ID: "f1", Author: review.Agent, Body: "why delete?", Target: file(pathDeleted), File: fx.fileIndex(t, pathDeleted)},
-				"o1": {ID: "o1", Author: review.Human, Body: "renamed lines", Target: span(pathRenOld, review.Old, 2, 5), File: fx.fileIndex(t, pathRenNew)},
-				"l1": {ID: "l1", Author: review.Agent, Body: "changed\nline", Target: line(pathA, review.New, 2), File: fx.fileIndex(t, pathA)},
+				"f1": {ID: "f1", Author: review.Agent, Body: "why delete?", Target: file(pathDeleted), File: sourcetest.FileIndex(t, fx.last, pathDeleted)},
+				"o1": {ID: "o1", Author: review.Human, Body: "renamed lines", Target: span(pathRenOld, review.Old, 2, 5), File: sourcetest.FileIndex(t, fx.last, pathRenNew)},
+				"l1": {ID: "l1", Author: review.Agent, Body: "changed\nline", Target: line(pathA, review.New, 2), File: sourcetest.FileIndex(t, fx.last, pathA)},
 			}
 			seq := map[string]int64{}
 			got := map[string]review.Comment{}
@@ -155,7 +156,7 @@ func TestDraftFormatRestores(t *testing.T) {
 				t.Fatal(err)
 			}
 
-			again := openStore(t, dir, fx.key(fx.last))
+			again := openStore(t, dir, review.DraftKey(fx.last))
 			s2, o2, err := review.Start(t.Context(), again, fx.last, review.Fresh{Seed: review.NewSeed()})
 			if err != nil {
 				t.Fatal(err)
@@ -200,14 +201,14 @@ func TestUnusableDraftIsMovedAside(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			dir := t.TempDir()
-			st := openStore(t, dir, fx.key(fx.last))
+			st := openStore(t, dir, review.DraftKey(fx.last))
 			installDraft(t, st, draft)
 			assertMovedAside(t, fx, st, draft)
 		})
 	}
 	t.Run("over the size limit", func(t *testing.T) {
 		t.Parallel()
-		st := openStore(t, t.TempDir(), fx.key(fx.last))
+		st := openStore(t, t.TempDir(), review.DraftKey(fx.last))
 		// A sparse file: its size is what matters, not its bytes.
 		f, err := os.Create(st.Path())
 		if err != nil {
@@ -255,7 +256,7 @@ func assertMovedAside(t *testing.T, fx *fixture, st *review.Store, draft []byte)
 		t.Error("MovedAside reports no reason")
 	}
 	dir := filepath.Dir(st.Path())
-	if filepath.Dir(moved) != dir || !strings.HasPrefix(filepath.Base(moved), fx.key(fx.last)+".discarded-") {
+	if filepath.Dir(moved) != dir || !strings.HasPrefix(filepath.Base(moved), review.DraftKey(fx.last)+".discarded-") {
 		t.Errorf("moved to %s; want a discarded sibling of %s", moved, st.Path())
 	}
 	if got, err := os.ReadFile(moved); err != nil || !bytes.Equal(got, draft) {
@@ -272,7 +273,7 @@ func assertMovedAside(t *testing.T, fx *fixture, st *review.Store, draft []byte)
 	if err := st.Close(); err != nil {
 		t.Fatal(err)
 	}
-	st2 := openStore(t, dir, fx.key(fx.last))
+	st2 := openStore(t, dir, review.DraftKey(fx.last))
 	_, o, err = review.Start(t.Context(), st2, fx.last, review.Fresh{Seed: review.NewSeed()})
 	if _, again, _ := o.MovedAside(); err != nil || again || !o.Resumed() {
 		t.Errorf("restart: resumed = %v, moved aside = %v, err = %v; want the seeded draft resumed", o.Resumed(), again, err)
@@ -291,7 +292,7 @@ func TestDraftThatCannotBeCheckedStaysInPlace(t *testing.T) {
 
 	t.Run("cancelled", func(t *testing.T) {
 		t.Parallel()
-		st := openStore(t, t.TempDir(), fx.key(fx.last))
+		st := openStore(t, t.TempDir(), review.DraftKey(fx.last))
 		installDraft(t, st, draft)
 		ctx, cancel := context.WithCancel(t.Context())
 		cancel()
@@ -306,7 +307,7 @@ func TestDraftThatCannotBeCheckedStaysInPlace(t *testing.T) {
 		if os.Geteuid() == 0 {
 			t.Skip("root ignores file permissions")
 		}
-		st := openStore(t, t.TempDir(), fx.key(fx.last))
+		st := openStore(t, t.TempDir(), review.DraftKey(fx.last))
 		installDraft(t, st, draft)
 		if err := os.Chmod(st.Path(), 0); err != nil {
 			t.Fatal(err)
@@ -331,7 +332,7 @@ func TestExpireDiscardedDrafts(t *testing.T) {
 	fx := newFixture(t)
 	dir := t.TempDir()
 	for range 2 {
-		st := openStore(t, dir, fx.key(fx.last))
+		st := openStore(t, dir, review.DraftKey(fx.last))
 		installDraft(t, st, []byte("{corrupt"))
 		s, o, err := review.Start(t.Context(), st, fx.last, review.Fresh{Seed: review.NewSeed()})
 		if _, moved, _ := o.MovedAside(); err != nil || !moved {
@@ -364,7 +365,7 @@ func TestExpireDiscardedDrafts(t *testing.T) {
 	if !fileExists(t, fresh) {
 		t.Error("a draft moved aside today expired")
 	}
-	if !fileExists(t, filepath.Join(dir, fx.key(fx.last)+".json")) {
+	if !fileExists(t, filepath.Join(dir, review.DraftKey(fx.last)+".json")) {
 		t.Error("the live draft expired")
 	}
 }

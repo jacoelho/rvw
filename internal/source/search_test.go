@@ -13,7 +13,9 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/jacoelho/rvw/internal/gittest"
 	"github.com/jacoelho/rvw/internal/source"
+	"github.com/jacoelho/rvw/internal/source/sourcetest"
 )
 
 // Search limits, kept apart from the package's constants: the text bounds and 500 matches are
@@ -114,7 +116,7 @@ func hitsOf(snap *source.Snapshot, res source.SearchResult) []hit {
 func sortedHits(t *testing.T, snap *source.Snapshot, hits ...hit) []hit {
 	t.Helper()
 	slices.SortFunc(hits, func(a, b hit) int {
-		if d := fileIndex(t, snap, a.Path) - fileIndex(t, snap, b.Path); d != 0 {
+		if d := sourcetest.FileIndex(t, snap, a.Path) - sourcetest.FileIndex(t, snap, b.Path); d != 0 {
 			return d
 		}
 		return a.Line - b.Line
@@ -166,23 +168,23 @@ func checkShowable(t *testing.T, snap *source.Snapshot, approx map[string]shown)
 func TestSearchSides(t *testing.T) {
 	t.Parallel()
 	r := newRepo(t)
-	r.write("mod.txt", "keep\nplain\n")
-	r.write("del.txt", "a\nb\nneedle in deleted\n")
-	r.write("old-only.txt", numberedFile("stable", 20)+"needle before the rename\n")
-	r.write("new-too.txt", numberedFile("steady", 20)+"plain before the rename\n")
-	r.write("unchanged.txt", "needle unchanged\n")
-	r.commit("base")
-	r.write("mod.txt", "keep\nneedle modified\n")
-	r.remove("del.txt")
-	r.remove("old-only.txt")
-	r.write("old-only-moved.txt", numberedFile("stable", 20)+"plain after the rename\n")
-	r.remove("new-too.txt")
-	r.write("new-too-moved.txt", numberedFile("steady", 20)+"needle after the rename\n")
-	r.write("add.txt", "first\nneedle added\n")
-	r.commit("head")
-	snap := resolve(t, r.dir, source.Last())
+	r.Write("mod.txt", "keep\nplain\n")
+	r.Write("del.txt", "a\nb\nneedle in deleted\n")
+	r.Write("old-only.txt", numberedFile("stable", 20)+"needle before the rename\n")
+	r.Write("new-too.txt", numberedFile("steady", 20)+"plain before the rename\n")
+	r.Write("unchanged.txt", "needle unchanged\n")
+	r.Commit("base")
+	r.Write("mod.txt", "keep\nneedle modified\n")
+	r.Remove("del.txt")
+	r.Remove("old-only.txt")
+	r.Write("old-only-moved.txt", numberedFile("stable", 20)+"plain after the rename\n")
+	r.Remove("new-too.txt")
+	r.Write("new-too-moved.txt", numberedFile("steady", 20)+"needle after the rename\n")
+	r.Write("add.txt", "first\nneedle added\n")
+	r.Commit("head")
+	snap := resolve(t, r.Dir, source.Last())
 	for _, p := range []string{"old-only-moved.txt", "new-too-moved.txt"} {
-		if f := snap.File(fileIndex(t, snap, p)); f.Status != source.StatusRenamed {
+		if f := snap.File(sourcetest.FileIndex(t, snap, p)); f.Status != source.StatusRenamed {
 			t.Fatalf("fixture: %s has status %c, want a rename", p, f.Status)
 		}
 	}
@@ -201,27 +203,27 @@ func TestSearchReadsTheSnapshot(t *testing.T) {
 	t.Run("uncommitted", func(t *testing.T) {
 		t.Parallel()
 		r := newRepo(t)
-		r.write("a.txt", "a\n")
-		r.write("c.txt", "c\n")
-		r.commit("base")
-		r.write("a.txt", "a\nneedle a\n")
-		r.write("b.txt", "needle b\n")
-		snap := resolve(t, r.dir, source.Uncommitted())
-		r.write("a.txt", "a\n")
-		r.write("b.txt", "b\nneedle b moved\n")
-		r.write("c.txt", "needle c\n")
+		r.Write("a.txt", "a\n")
+		r.Write("c.txt", "c\n")
+		r.Commit("base")
+		r.Write("a.txt", "a\nneedle a\n")
+		r.Write("b.txt", "needle b\n")
+		snap := resolve(t, r.Dir, source.Uncommitted())
+		r.Write("a.txt", "a\n")
+		r.Write("b.txt", "b\nneedle b moved\n")
+		r.Write("c.txt", "needle c\n")
 		checkHits(t, snap, "needle", hit{"a.txt", true, 2}, hit{"b.txt", true, 1})
 	})
 	t.Run("last with a dirty worktree", func(t *testing.T) {
 		t.Parallel()
 		r := newRepo(t)
-		r.write("a.txt", "a\n")
-		r.commit("base")
-		r.write("a.txt", "a\nneedle a\n")
-		r.commit("head")
-		r.write("a.txt", "needle a\nmoved\n")
-		snap := resolve(t, r.dir, source.Last())
-		r.write("a.txt", "a\n")
+		r.Write("a.txt", "a\n")
+		r.Commit("base")
+		r.Write("a.txt", "a\nneedle a\n")
+		r.Commit("head")
+		r.Write("a.txt", "needle a\nmoved\n")
+		snap := resolve(t, r.Dir, source.Last())
+		r.Write("a.txt", "a\n")
 		checkHits(t, snap, "needle", hit{"a.txt", true, 2})
 	})
 }
@@ -233,22 +235,22 @@ func TestSearchPathNames(t *testing.T) {
 	t.Parallel()
 	r := newRepo(t)
 	blob := func(content string) string {
-		return strings.TrimSpace(string(r.gitInStdin(content, "hash-object", "-w", "--stdin")))
+		return r.StoreBlob(content)
 	}
 	add := func(path, content string) {
-		r.git("update-index", "--add", "--cacheinfo", "100644,"+blob(content)+","+path)
+		r.Git("update-index", "--add", "--cacheinfo", "100644,"+blob(content)+","+path)
 	}
 	add("x", "needle decoy x\n")
 	add("abc.txt", "needle decoy abc\n")
-	r.git("commit", "-q", "--no-verify", "-m", "base")
+	r.Git("commit", "-q", "--no-verify", "-m", "base")
 	names := []string{"sp ace.txt", "a:b.txt", "[x].txt", "*.txt", ":(glob)x", "-lead.txt", "caf\xe9.txt", "nl\nname.txt"}
 	var want []hit
 	for k, p := range names {
 		add(p, fmt.Sprintf("needle %d\n", k))
 		want = append(want, hit{p, true, 1})
 	}
-	r.git("commit", "-q", "--no-verify", "-m", "head")
-	snap := resolve(t, r.dir, source.Last())
+	r.Git("commit", "-q", "--no-verify", "-m", "head")
+	snap := resolve(t, r.Dir, source.Last())
 	if snap.FileCount() != len(names) {
 		t.Fatalf("fixture: %d changed files, want %d", snap.FileCount(), len(names))
 	}
@@ -266,9 +268,9 @@ func TestSearchPathNames(t *testing.T) {
 func TestSearchTextSemantics(t *testing.T) {
 	t.Parallel()
 	r := newRepo(t)
-	r.write("keep.txt", "base\n")
-	r.commit("base")
-	r.write("t.txt", strings.Join([]string{
+	r.Write("keep.txt", "base\n")
+	r.Commit("base")
+	r.Write("t.txt", strings.Join([]string{
 		"FOO upper",
 		"foo lower",
 		"abc",
@@ -279,8 +281,8 @@ func TestSearchTextSemantics(t *testing.T) {
 		`star * back \ help --help`,
 		"",
 	}, "\n"))
-	r.commit("head")
-	snap := resolve(t, r.dir, source.Last())
+	r.Commit("head")
+	snap := resolve(t, r.Dir, source.Last())
 	at := func(lines ...int) []hit {
 		var out []hit
 		for _, l := range lines {
@@ -325,19 +327,19 @@ func TestSearchSkips(t *testing.T) {
 	t.Parallel()
 	const mib = 1 << 20
 	r := newRepo(t)
-	r.write("shrunk.txt", sized("plain\n", 'p', mib+10))
-	r.write("deleted-big.txt", sized("needle deleted big\n", 'd', mib+10))
-	r.commit("base")
-	r.write("ok.txt", "needle ok\n")
-	r.write("binary.dat", "\x00needle binary\n")
-	r.write("late-nul.txt", strings.Repeat("a\n", 4001)+"needle\x00tail\n")
-	r.write("exact.txt", sized("needle exact\n", 'e', mib))
-	r.write("over.txt", sized("needle over\n", 'o', mib+1))
-	r.write("shrunk.txt", "needle shrunk\n")
-	r.remove("deleted-big.txt")
-	r.write("many-lines.txt", strings.Repeat("l\n", 20_000)+"needle many\n")
-	r.commit("head")
-	snap := resolve(t, r.dir, source.Last())
+	r.Write("shrunk.txt", sized("plain\n", 'p', mib+10))
+	r.Write("deleted-big.txt", sized("needle deleted big\n", 'd', mib+10))
+	r.Commit("base")
+	r.Write("ok.txt", "needle ok\n")
+	r.Write("binary.dat", "\x00needle binary\n")
+	r.Write("late-nul.txt", strings.Repeat("a\n", 4001)+"needle\x00tail\n")
+	r.Write("exact.txt", sized("needle exact\n", 'e', mib))
+	r.Write("over.txt", sized("needle over\n", 'o', mib+1))
+	r.Write("shrunk.txt", "needle shrunk\n")
+	r.Remove("deleted-big.txt")
+	r.Write("many-lines.txt", strings.Repeat("l\n", 20_000)+"needle many\n")
+	r.Commit("head")
+	snap := resolve(t, r.Dir, source.Last())
 	checkHits(t, snap, "needle",
 		hit{"ok.txt", true, 1},
 		hit{"late-nul.txt", true, 4002},
@@ -362,28 +364,25 @@ func TestSearchSkips(t *testing.T) {
 func TestSearchSkipsMissingBlobs(t *testing.T) {
 	t.Parallel()
 	src := newRepo(t)
-	src.git("config", "uploadpack.allowFilter", "true")
-	src.write("a.txt", "needle a\n")
-	src.commit("base")
-	src.write("a.txt", "needle a two\n")
-	src.write("b.txt", "needle b\n")
-	src.commit("head")
+	src.Git("config", "uploadpack.allowFilter", "true")
+	src.Write("a.txt", "needle a\n")
+	src.Commit("base")
+	src.Write("a.txt", "needle a two\n")
+	src.Write("b.txt", "needle b\n")
+	src.Commit("head")
 
-	dst := &repo{t: t, dir: filepath.Join(t.TempDir(), "clone")}
-	dst.gitIn(src.dir, nil, "clone", "-q", "--filter=blob:none", "--no-checkout", "file://"+src.dir, dst.dir)
-	blob := func(content string) string {
-		return strings.TrimSpace(string(dst.gitInStdin(content, "hash-object", "-w", "--stdin")))
-	}
+	dst := src.At(filepath.Join(t.TempDir(), "clone"))
+	src.Git("clone", "-q", "--filter=blob:none", "--no-checkout", "file://"+src.Dir, dst.Dir)
 	// The commit is built from objects alone, so nothing reads, or fetches, a missing blob.
 	env := []string{"GIT_INDEX_FILE=" + filepath.Join(t.TempDir(), "index"), "GIT_NO_LAZY_FETCH=1"}
-	dst.gitIn(dst.dir, env, "read-tree", "HEAD")
-	dst.gitIn(dst.dir, env, "update-index", "--add", "--cacheinfo", "100644,"+blob("needle a local\n")+",a.txt")
-	dst.gitIn(dst.dir, env, "update-index", "--add", "--cacheinfo", "100644,"+blob("x\nneedle c local\n")+",c.txt")
-	tree := strings.TrimSpace(string(dst.gitIn(dst.dir, env, "write-tree", "--missing-ok")))
-	commit := strings.TrimSpace(string(dst.gitIn(dst.dir, env, "commit-tree", "-p", "HEAD", "-m", "local", tree)))
-	dst.git("update-ref", "HEAD", commit)
+	dst.Raw(env, "read-tree", "HEAD")
+	dst.Raw(env, "update-index", "--add", "--cacheinfo", "100644,"+dst.StoreBlob("needle a local\n")+",a.txt")
+	dst.Raw(env, "update-index", "--add", "--cacheinfo", "100644,"+dst.StoreBlob("x\nneedle c local\n")+",c.txt")
+	tree := strings.TrimSpace(string(dst.Raw(env, "write-tree", "--missing-ok")))
+	commit := strings.TrimSpace(string(dst.Raw(env, "commit-tree", "-p", "HEAD", "-m", "local", tree)))
+	dst.Git("update-ref", "HEAD", commit)
 
-	snap := resolve(t, dst.dir, source.Last())
+	snap := resolve(t, dst.Dir, source.Last())
 	if got := missingPaths(snap); !got["a.txt"] || got["c.txt"] {
 		t.Fatalf("fixture: missing %v, want a.txt only", got)
 	}
@@ -395,13 +394,13 @@ func TestSearchSkipsMissingBlobs(t *testing.T) {
 func TestSearchSkipsSubmodules(t *testing.T) {
 	t.Parallel()
 	r := newRepo(t)
-	r.write("a.txt", "a\n")
-	r.commit("base")
-	r.write("a.txt", "needle a\n")
-	r.git("add", "-A")
-	r.git("update-index", "--add", "--cacheinfo", "160000,"+strings.Repeat("ab", 20)+",sub")
-	r.git("commit", "-q", "--no-verify", "-m", "head")
-	snap := resolve(t, r.dir, source.Last())
+	r.Write("a.txt", "a\n")
+	r.Commit("base")
+	r.Write("a.txt", "needle a\n")
+	r.Git("add", "-A")
+	r.Git("update-index", "--add", "--cacheinfo", "160000,"+strings.Repeat("ab", 20)+",sub")
+	r.Git("commit", "-q", "--no-verify", "-m", "head")
+	snap := resolve(t, r.Dir, source.Last())
 	checkHits(t, snap, "needle", hit{"a.txt", true, 1})
 	checkShowable(t, snap, nil)
 }
@@ -413,37 +412,37 @@ func TestSearchSkipsSubmodules(t *testing.T) {
 func TestSearchSkipsModeOnly(t *testing.T) {
 	t.Parallel()
 	r := newRepo(t)
-	r.write("mode.sh", "needle mode\n")
-	r.write("moving.sh", numberedFile("move", 20)+"needle moved\n")
-	r.write("edited.sh", "needle edited\n")
+	r.Write("mode.sh", "needle mode\n")
+	r.Write("moving.sh", numberedFile("move", 20)+"needle moved\n")
+	r.Write("edited.sh", "needle edited\n")
 	// A symlink whose target is exactly the later file's content, so the blob stays the same.
-	if err := os.Symlink("needle link", r.path("link")); err != nil {
+	if err := os.Symlink("needle link", r.Path("link")); err != nil {
 		t.Fatal(err)
 	}
-	r.commit("base")
+	r.Commit("base")
 	chmod := func(p string) {
 		t.Helper()
-		if err := os.Chmod(r.path(p), 0o755); err != nil {
+		if err := os.Chmod(r.Path(p), 0o755); err != nil {
 			t.Fatal(err)
 		}
 	}
 	chmod("mode.sh")
-	if err := os.Rename(r.path("moving.sh"), r.path("moved.sh")); err != nil {
+	if err := os.Rename(r.Path("moving.sh"), r.Path("moved.sh")); err != nil {
 		t.Fatal(err)
 	}
 	chmod("moved.sh")
-	r.write("edited.sh", "needle edited\nmore\n")
+	r.Write("edited.sh", "needle edited\nmore\n")
 	chmod("edited.sh")
-	r.remove("link")
-	r.write("link", "needle link")
-	r.commit("head")
-	snap := resolve(t, r.dir, source.Last())
+	r.Remove("link")
+	r.Write("link", "needle link")
+	r.Commit("head")
+	snap := resolve(t, r.Dir, source.Last())
 	for p, want := range map[string]source.Status{"moved.sh": source.StatusRenamed, "link": source.StatusType} {
-		if f := snap.File(fileIndex(t, snap, p)); f.Status != want {
+		if f := snap.File(sourcetest.FileIndex(t, snap, p)); f.Status != want {
 			t.Fatalf("fixture: %s has status %c, want %c", p, f.Status, want)
 		}
 	}
-	if facts, err := snap.Facts(t.Context(), fileIndex(t, snap, "link")); err != nil || facts.Kind != source.KindText {
+	if facts, err := snap.Facts(t.Context(), sourcetest.FileIndex(t, snap, "link")); err != nil || facts.Kind != source.KindText {
 		t.Fatalf("fixture: link has kind %v, %v; want text", facts.Kind, err)
 	}
 	checkHits(t, snap, "needle", hit{"edited.sh", true, 1}, hit{"link", true, 1})
@@ -456,16 +455,16 @@ func TestSearchSkipsModeOnly(t *testing.T) {
 func TestSearchOtherSideBinary(t *testing.T) {
 	t.Parallel()
 	r := newRepo(t)
-	r.write("bin-to-text.txt", "bin\x00ary\n")
-	r.write("text-to-bin.txt", "needle old\n")
-	r.write("deleted.bin", "\x00needle deleted\n")
-	r.commit("base")
-	r.write("bin-to-text.txt", "needle in text\n")
-	r.write("text-to-bin.txt", "\x00needle new\n")
-	r.remove("deleted.bin")
-	r.write("ok.txt", "needle ok\n")
-	r.commit("head")
-	snap := resolve(t, r.dir, source.Last())
+	r.Write("bin-to-text.txt", "bin\x00ary\n")
+	r.Write("text-to-bin.txt", "needle old\n")
+	r.Write("deleted.bin", "\x00needle deleted\n")
+	r.Commit("base")
+	r.Write("bin-to-text.txt", "needle in text\n")
+	r.Write("text-to-bin.txt", "\x00needle new\n")
+	r.Remove("deleted.bin")
+	r.Write("ok.txt", "needle ok\n")
+	r.Commit("head")
+	snap := resolve(t, r.Dir, source.Last())
 	checkHits(t, snap, "needle", hit{"bin-to-text.txt", true, 1}, hit{"ok.txt", true, 1})
 	checkShowable(t, snap, map[string]shown{"bin-to-text.txt": {Kind: source.KindBinary}})
 }
@@ -476,19 +475,19 @@ func TestSearchOtherSideBinary(t *testing.T) {
 func TestSearchSkipsSymlinks(t *testing.T) {
 	t.Parallel()
 	r := newRepo(t)
-	r.write("became-link", "plain\n")
-	r.commit("base")
-	r.remove("became-link")
+	r.Write("became-link", "plain\n")
+	r.Commit("base")
+	r.Remove("became-link")
 	for p, target := range map[string]string{"became-link": "needle became", "added-link": "needle added"} {
-		if err := os.Symlink(target, r.path(p)); err != nil {
+		if err := os.Symlink(target, r.Path(p)); err != nil {
 			t.Fatal(err)
 		}
 	}
-	r.write("ok.txt", "needle ok\n")
-	r.commit("head")
-	snap := resolve(t, r.dir, source.Last())
+	r.Write("ok.txt", "needle ok\n")
+	r.Commit("head")
+	snap := resolve(t, r.Dir, source.Last())
 	for _, p := range []string{"became-link", "added-link"} {
-		if facts, err := snap.Facts(t.Context(), fileIndex(t, snap, p)); err != nil || facts.Kind != source.KindText {
+		if facts, err := snap.Facts(t.Context(), sourcetest.FileIndex(t, snap, p)); err != nil || facts.Kind != source.KindText {
 			t.Fatalf("fixture: %s has kind %v, %v; want text", p, facts.Kind, err)
 		}
 	}
@@ -501,18 +500,18 @@ func TestSearchModeOnlyOutsideCap(t *testing.T) {
 	t.Parallel()
 	r := newRepo(t)
 	for i := range contractMaxMatches + 1 {
-		r.write(fmt.Sprintf("m%03d.sh", i), fmt.Sprintf("needle %d\n", i))
+		r.Write(fmt.Sprintf("m%03d.sh", i), fmt.Sprintf("needle %d\n", i))
 	}
-	r.write("zz-edited.txt", "x\n")
-	r.commit("base")
+	r.Write("zz-edited.txt", "x\n")
+	r.Commit("base")
 	for i := range contractMaxMatches + 1 {
-		if err := os.Chmod(r.path(fmt.Sprintf("m%03d.sh", i)), 0o755); err != nil {
+		if err := os.Chmod(r.Path(fmt.Sprintf("m%03d.sh", i)), 0o755); err != nil {
 			t.Fatal(err)
 		}
 	}
-	r.write("zz-edited.txt", "x\nneedle edited\n")
-	r.commit("head")
-	checkHits(t, resolve(t, r.dir, source.Last()), "needle", hit{"zz-edited.txt", true, 2})
+	r.Write("zz-edited.txt", "x\nneedle edited\n")
+	r.Commit("head")
+	checkHits(t, resolve(t, r.Dir, source.Last()), "needle", hit{"zz-edited.txt", true, 2})
 }
 
 // TestSearchIgnoreCase covers path matching under core.ignoreCase, the macOS default: an
@@ -520,17 +519,17 @@ func TestSearchModeOnlyOutsideCap(t *testing.T) {
 func TestSearchIgnoreCase(t *testing.T) {
 	t.Parallel()
 	r := newRepo(t)
-	r.git("config", "core.ignoreCase", "true")
+	r.Git("config", "core.ignoreCase", "true")
 	// The macOS filesystem cannot hold both names, so the trees are built in the index.
 	blob := func(content string) string {
-		return strings.TrimSpace(string(r.gitInStdin(content, "hash-object", "-w", "--stdin")))
+		return r.StoreBlob(content)
 	}
-	r.git("update-index", "--add", "--cacheinfo", "100644,"+blob("needle unchanged\n")+",gen.go")
-	r.git("update-index", "--add", "--cacheinfo", "100644,"+blob("package x\n")+",Gen.go")
-	r.git("commit", "-q", "--no-verify", "-m", "base")
-	r.git("update-index", "--cacheinfo", "100644,"+blob("package x\n// needle changed\n")+",Gen.go")
-	r.git("commit", "-q", "--no-verify", "-m", "head")
-	snap := resolve(t, r.dir, source.Last())
+	r.Git("update-index", "--add", "--cacheinfo", "100644,"+blob("needle unchanged\n")+",gen.go")
+	r.Git("update-index", "--add", "--cacheinfo", "100644,"+blob("package x\n")+",Gen.go")
+	r.Git("commit", "-q", "--no-verify", "-m", "base")
+	r.Git("update-index", "--cacheinfo", "100644,"+blob("package x\n// needle changed\n")+",Gen.go")
+	r.Git("commit", "-q", "--no-verify", "-m", "head")
+	snap := resolve(t, r.Dir, source.Last())
 	checkHits(t, snap, "needle", hit{"Gen.go", true, 2})
 }
 
@@ -539,21 +538,21 @@ func TestSearchIgnoreCase(t *testing.T) {
 func TestSearchBatches(t *testing.T) {
 	t.Parallel()
 	r := newRepo(t)
-	r.write("keep.txt", "base\n")
-	r.commit("base")
+	r.Write("keep.txt", "base\n")
+	r.Commit("base")
 	long := strings.Repeat("n", 70)
 	var want []hit
 	for i := range 1200 {
 		p := fmt.Sprintf("%04d-%s.txt", i, long)
 		if i%3 == 0 {
-			r.write(p, fmt.Sprintf("x\nneedle %d\n", i))
+			r.Write(p, fmt.Sprintf("x\nneedle %d\n", i))
 			want = append(want, hit{p, true, 2})
 		} else {
-			r.write(p, fmt.Sprintf("x %d\n", i))
+			r.Write(p, fmt.Sprintf("x %d\n", i))
 		}
 	}
-	r.commit("head")
-	checkHits(t, resolve(t, r.dir, source.Last()), "needle", want...)
+	r.Commit("head")
+	checkHits(t, resolve(t, r.Dir, source.Last()), "needle", want...)
 }
 
 // TestSearchMatchCap covers the 500-match limit: more matches give the first 500 lines and Truncated,
@@ -571,11 +570,11 @@ func TestSearchMatchCap(t *testing.T) {
 		t.Run(fmt.Sprint(tc.lines), func(t *testing.T) {
 			t.Parallel()
 			r := newRepo(t)
-			r.write("keep.txt", "base\n")
-			r.commit("base")
-			r.write("n.txt", numberedFile("needle", tc.lines))
-			r.commit("head")
-			snap := resolve(t, r.dir, source.Last())
+			r.Write("keep.txt", "base\n")
+			r.Commit("base")
+			r.Write("n.txt", numberedFile("needle", tc.lines))
+			r.Commit("head")
+			snap := resolve(t, r.Dir, source.Last())
 			res := search(t, snap, "needle")
 			if len(res.Matches) != contractMaxMatches || res.Truncated != tc.truncated {
 				t.Fatalf("%d matches, truncated %t; want %d, %t", len(res.Matches), res.Truncated, contractMaxMatches, tc.truncated)
@@ -598,13 +597,13 @@ func TestSearchMatchCap(t *testing.T) {
 func TestSearchTruncatedFavoursNewSides(t *testing.T) {
 	t.Parallel()
 	r := newRepo(t)
-	r.write("a-deleted.txt", "needle 1\nneedle 2\nneedle 3\n")
-	r.commit("base")
-	r.remove("a-deleted.txt")
-	r.write("b-big.txt", numberedFile("needle", contractMaxMatches))
-	r.commit("head")
-	snap := resolve(t, r.dir, source.Last())
-	if fileIndex(t, snap, "a-deleted.txt") > fileIndex(t, snap, "b-big.txt") {
+	r.Write("a-deleted.txt", "needle 1\nneedle 2\nneedle 3\n")
+	r.Commit("base")
+	r.Remove("a-deleted.txt")
+	r.Write("b-big.txt", numberedFile("needle", contractMaxMatches))
+	r.Commit("head")
+	snap := resolve(t, r.Dir, source.Last())
+	if sourcetest.FileIndex(t, snap, "a-deleted.txt") > sourcetest.FileIndex(t, snap, "b-big.txt") {
 		t.Fatal("fixture: the deleted file must come first")
 	}
 	res := search(t, snap, "needle")
@@ -622,19 +621,19 @@ func TestSearchTruncatedFavoursNewSides(t *testing.T) {
 // exactly 500 matches, in order, and no third git grep.
 func TestSearchMatchCapAcrossBatches(t *testing.T) {
 	r := newRepo(t)
-	r.write("keep.txt", "base\n")
-	r.commit("base")
+	r.Write("keep.txt", "base\n")
+	r.Commit("base")
 	long := strings.Repeat("n", 70)
 	for i := range 2500 {
 		content := fmt.Sprintf("x %d\n", i)
 		if i%3 == 0 {
 			content = fmt.Sprintf("needle %d\n", i)
 		}
-		r.write(fmt.Sprintf("%04d-%s.txt", i, long), content)
+		r.Write(fmt.Sprintf("%04d-%s.txt", i, long), content)
 	}
-	r.commit("head")
-	logPath := logGitPIDs(t, `*" --column "*`)
-	snap := resolve(t, r.dir, source.Last())
+	r.Commit("head")
+	logPath := gittest.LogPIDs(t, `*" --column "*`)
+	snap := resolve(t, r.Dir, source.Last())
 	res := search(t, snap, "needle")
 	if len(res.Matches) != contractMaxMatches || !res.Truncated {
 		t.Fatalf("%d matches, truncated %t; want %d, true", len(res.Matches), res.Truncated, contractMaxMatches)
@@ -652,15 +651,15 @@ func TestSearchMatchCapAcrossBatches(t *testing.T) {
 // process left, and a working next search.
 func TestSearchOutputCap(t *testing.T) {
 	r := newRepo(t)
-	r.write("keep.txt", "base\n")
-	r.commit("base")
+	r.Write("keep.txt", "base\n")
+	r.Commit("base")
 	for i := range 20 {
-		r.write(fmt.Sprintf("big%02d.txt", i), strings.Repeat("x", 450<<10)+"needle"+strings.Repeat("y", 450<<10)+"\n")
+		r.Write(fmt.Sprintf("big%02d.txt", i), strings.Repeat("x", 450<<10)+"needle"+strings.Repeat("y", 450<<10)+"\n")
 	}
-	r.write("small.txt", "needle small\n")
-	r.commit("head")
-	logPath := logGitPIDs(t, `*" --column "*`)
-	snap := resolve(t, r.dir, source.Last())
+	r.Write("small.txt", "needle small\n")
+	r.Commit("head")
+	logPath := gittest.LogPIDs(t, `*" --column "*`)
+	snap := resolve(t, r.Dir, source.Last())
 	res := search(t, snap, "needle")
 	if !res.Truncated || len(res.Matches) == 0 || len(res.Matches) >= contractMaxMatches {
 		t.Fatalf("%d matches, truncated %t; want some, and truncated", len(res.Matches), res.Truncated)
@@ -671,7 +670,7 @@ func TestSearchOutputCap(t *testing.T) {
 			t.Fatalf("match %d is %v; want %v", k, h, want)
 		}
 	}
-	processesGone(t, readPIDs(t, logPath))
+	gittest.RequireGone(t, logPath, 0)
 	search(t, snap, "small")
 }
 
@@ -680,13 +679,13 @@ func TestSearchOutputCap(t *testing.T) {
 // that keeps the first batch's matches and part of the second's.
 func TestSearchOutputCapAcrossBatches(t *testing.T) {
 	r := newRepo(t)
-	r.write("keep.txt", "base\n")
-	r.commit("base")
+	r.Write("keep.txt", "base\n")
+	r.Commit("base")
 	// Paths of about 930 bytes put about 70 in a 64 KiB batch, so 130 files make two batches. They
 	// are longer than macOS allows on disk, so the commit is built from objects alone.
 	add := func(path, content string) {
-		blob := strings.TrimSpace(string(r.gitInStdin(content, "hash-object", "-w", "--stdin")))
-		r.git("update-index", "--add", "--cacheinfo", "100644,"+blob+","+path)
+		blob := r.StoreBlob(content)
+		r.Git("update-index", "--add", "--cacheinfo", "100644,"+blob+","+path)
 	}
 	dir := strings.Repeat("d", 230) + "/" + strings.Repeat("e", 230) + "/" + strings.Repeat("f", 230) + "/" + strings.Repeat("g", 230)
 	const files, bigEach = 130, 10
@@ -701,9 +700,9 @@ func TestSearchOutputCapAcrossBatches(t *testing.T) {
 			add(p, fmt.Sprintf("x %d\n", i))
 		}
 	}
-	r.git("commit", "-q", "--no-verify", "-m", "head")
-	logPath := logGitPIDs(t, `*" --column "*`)
-	snap := resolve(t, r.dir, source.Last())
+	r.Git("commit", "-q", "--no-verify", "-m", "head")
+	logPath := gittest.LogPIDs(t, `*" --column "*`)
+	snap := resolve(t, r.Dir, source.Last())
 	res := search(t, snap, "needle")
 	if n := logLines(t, logPath); n != 2 {
 		t.Fatalf("fixture: %d git grep runs, want 2", n)
@@ -723,18 +722,18 @@ func TestSearchOutputCapAcrossBatches(t *testing.T) {
 // parallel: the shim changes PATH.
 func TestSearchGitFailure(t *testing.T) {
 	r := newRepo(t)
-	r.write("keep.txt", "base\n")
-	r.commit("base")
+	r.Write("keep.txt", "base\n")
+	r.Commit("base")
 	long := strings.Repeat("n", 70)
 	for i := range 1200 {
-		r.write(fmt.Sprintf("%04d-%s.txt", i, long), fmt.Sprintf("needle %d\n", i%100))
+		r.Write(fmt.Sprintf("%04d-%s.txt", i, long), fmt.Sprintf("needle %d\n", i%100))
 	}
-	r.commit("head")
+	r.Commit("head")
 	dir := t.TempDir()
 	first, failAll := filepath.Join(dir, "first"), filepath.Join(dir, "fail-all")
 	// With fail-all every git grep fails; without it, the first runs and every later one fails.
-	shimGit(t, `*" --column "*) if [ -e '`+failAll+`' ] || [ -e '`+first+`' ]; then echo 'fatal: boom' >&2; exit 2; fi; : > '`+first+`';;`)
-	snap := resolve(t, r.dir, source.Last())
+	gittest.Shim(t, `*" --column "*) if [ -e '`+failAll+`' ] || [ -e '`+first+`' ]; then echo 'fatal: boom' >&2; exit 2; fi; : > '`+first+`';;`)
+	snap := resolve(t, r.Dir, source.Last())
 	check := func(t *testing.T) {
 		t.Helper()
 		res, err := snap.Search(t.Context(), newSearchText(t, "needle 7"))
@@ -785,13 +784,13 @@ func TestSearchWindow(t *testing.T) {
 		lines = append(lines, line{fmt.Sprintf("runes %d", k), pad + strings.Repeat("a", k) + "needle" + strings.Repeat("b", k) + pad, "needle", true, true})
 	}
 	r := newRepo(t)
-	r.write("keep.txt", "base\n")
-	r.commit("base")
+	r.Write("keep.txt", "base\n")
+	r.Commit("base")
 	for k, l := range lines {
-		r.write(fmt.Sprintf("w%02d.txt", k), l.text+"\n")
+		r.Write(fmt.Sprintf("w%02d.txt", k), l.text+"\n")
 	}
-	r.commit("head")
-	snap := resolve(t, r.dir, source.Last())
+	r.Commit("head")
+	snap := resolve(t, r.Dir, source.Last())
 	for k, l := range lines {
 		t.Run(l.name, func(t *testing.T) {
 			t.Parallel()
@@ -845,17 +844,17 @@ func TestSearchWindow(t *testing.T) {
 func TestSearchOrder(t *testing.T) {
 	t.Parallel()
 	r := newRepo(t)
-	r.write("a-deleted.txt", "needle 1\nx\nneedle 3\n")
-	r.commit("base")
-	r.remove("a-deleted.txt")
-	r.write("b-added.txt", "needle 1\nneedle 2\n")
-	r.commit("head")
-	snap := resolve(t, r.dir, source.Last())
+	r.Write("a-deleted.txt", "needle 1\nx\nneedle 3\n")
+	r.Commit("base")
+	r.Remove("a-deleted.txt")
+	r.Write("b-added.txt", "needle 1\nneedle 2\n")
+	r.Commit("head")
+	snap := resolve(t, r.Dir, source.Last())
 	checkHits(t, snap, "needle",
 		hit{"a-deleted.txt", false, 1}, hit{"a-deleted.txt", false, 3},
 		hit{"b-added.txt", true, 1}, hit{"b-added.txt", true, 2},
 	)
-	if fileIndex(t, snap, "a-deleted.txt") > fileIndex(t, snap, "b-added.txt") {
+	if sourcetest.FileIndex(t, snap, "a-deleted.txt") > sourcetest.FileIndex(t, snap, "b-added.txt") {
 		t.Fatal("fixture: the deleted file must come first")
 	}
 }
@@ -865,15 +864,15 @@ func TestSearchOrder(t *testing.T) {
 func TestSearchLineNumbers(t *testing.T) {
 	t.Parallel()
 	r := newRepo(t)
-	r.write("keep.txt", "base\n")
-	r.commit("base")
-	r.write("crlf.txt", "a\r\nneedle 2\r\nb\r\nNEEDLE 4\r\n")
-	r.write("cr.txt", "a\rb\nneedle 2\ra\nc\n")
-	r.write("ff.txt", "a\fb\nneedle 2\fneedle\n")
-	r.write("u2028.txt", "a b\nc\u0085d\nneedle 3\n")
-	r.write("noeol.txt", "a\nb\nneedle 3")
-	r.commit("head")
-	snap := resolve(t, r.dir, source.Last())
+	r.Write("keep.txt", "base\n")
+	r.Commit("base")
+	r.Write("crlf.txt", "a\r\nneedle 2\r\nb\r\nNEEDLE 4\r\n")
+	r.Write("cr.txt", "a\rb\nneedle 2\ra\nc\n")
+	r.Write("ff.txt", "a\fb\nneedle 2\fneedle\n")
+	r.Write("u2028.txt", "a b\nc\u0085d\nneedle 3\n")
+	r.Write("noeol.txt", "a\nb\nneedle 3")
+	r.Commit("head")
+	snap := resolve(t, r.Dir, source.Last())
 	for _, text := range []string{"needle", "NEEDLE"} {
 		res := search(t, snap, text)
 		if len(res.Matches) != map[string]int{"needle": 6, "NEEDLE": 1}[text] {
@@ -904,11 +903,11 @@ func TestSearchLineNumbers(t *testing.T) {
 func TestSearchFoldsASCIIOnly(t *testing.T) {
 	t.Parallel()
 	r := newRepo(t)
-	r.write("keep.txt", "base\n")
-	r.commit("base")
-	r.write("f.txt", strings.Join([]string{"K-line", "ÉCOLE", "École", "école", "STRASSE", "élan", "ÉLAN", ""}, "\n"))
-	r.commit("head")
-	snap := resolve(t, r.dir, source.Last())
+	r.Write("keep.txt", "base\n")
+	r.Commit("base")
+	r.Write("f.txt", strings.Join([]string{"K-line", "ÉCOLE", "École", "école", "STRASSE", "élan", "ÉLAN", ""}, "\n"))
+	r.Commit("head")
+	snap := resolve(t, r.Dir, source.Last())
 	at := func(lines ...int) []hit {
 		var out []hit
 		for _, l := range lines {
@@ -936,13 +935,13 @@ func TestSearchFoldsASCIIOnly(t *testing.T) {
 // cancelled wins over a match limit the search would reach. Not parallel: the shim changes PATH.
 func TestSearchCancellation(t *testing.T) {
 	r := newRepo(t)
-	r.write("keep.txt", "base\n")
-	r.commit("base")
-	r.write("n.txt", numberedFile("needle", 600))
-	r.commit("head")
+	r.Write("keep.txt", "base\n")
+	r.Commit("base")
+	r.Write("n.txt", numberedFile("needle", 600))
+	r.Commit("head")
 	gate := filepath.Join(t.TempDir(), "gate")
-	logPath := shimGit(t, `*" --column "*) echo $$ >> "$LOG"; if [ -e '`+gate+`' ]; then while [ -e '`+gate+`' ]; do sleep 0.05; done; exit 1; fi;;`)
-	snap := resolve(t, r.dir, source.Last())
+	logPath := gittest.Shim(t, `*" --column "*) echo $$ >> "$LOG"; if [ -e '`+gate+`' ]; then while [ -e '`+gate+`' ]; do sleep 0.05; done; exit 1; fi;;`)
+	snap := resolve(t, r.Dir, source.Last())
 
 	t.Run("deadline", func(t *testing.T) {
 		if err := os.WriteFile(gate, nil, 0o600); err != nil {
@@ -955,7 +954,7 @@ func TestSearchCancellation(t *testing.T) {
 		if !errors.Is(err, context.DeadlineExceeded) || res.Matches != nil || res.Truncated {
 			t.Fatalf("Search past its deadline = %+v, %v; want no result and DeadlineExceeded", res, err)
 		}
-		processesGone(t, readPIDs(t, logPath))
+		gittest.RequireGone(t, logPath, 0)
 		if err := os.Remove(gate); err != nil {
 			t.Fatal(err)
 		}
@@ -976,28 +975,28 @@ func TestSearchCancellation(t *testing.T) {
 // process, and the next search works. It runs once. Not parallel: the shim changes PATH.
 func TestSearchBudget(t *testing.T) {
 	r := newRepo(t)
-	r.write("keep.txt", "base\n")
-	r.commit("base")
+	r.Write("keep.txt", "base\n")
+	r.Commit("base")
 	long := strings.Repeat("n", 70)
 	var want []hit
 	for i := range 1200 {
 		p := fmt.Sprintf("%04d-%s.txt", i, long)
 		if i < 10 {
-			r.write(p, "needle\n")
+			r.Write(p, "needle\n")
 			want = append(want, hit{p, true, 1})
 		} else {
-			r.write(p, fmt.Sprintf("x %d\n", i))
+			r.Write(p, fmt.Sprintf("x %d\n", i))
 		}
 	}
-	r.commit("head")
+	r.Commit("head")
 	dir := t.TempDir()
 	first, gate := filepath.Join(dir, "first"), filepath.Join(dir, "gate")
 	if err := os.WriteFile(gate, nil, 0o600); err != nil {
 		t.Fatal(err)
 	}
 	// The first git grep runs; while the gate exists, every later one blocks.
-	logPath := shimGit(t, `*" --column "*) echo $$ >> "$LOG"; if [ -e '`+first+`' ] && [ -e '`+gate+`' ]; then while [ -e '`+gate+`' ]; do sleep 0.05; done; exit 1; fi; : > '`+first+`'; exec "$REAL_GIT" "$@";;`)
-	snap := resolve(t, r.dir, source.Last())
+	logPath := gittest.Shim(t, `*" --column "*) echo $$ >> "$LOG"; if [ -e '`+first+`' ] && [ -e '`+gate+`' ]; then while [ -e '`+gate+`' ]; do sleep 0.05; done; exit 1; fi; : > '`+first+`'; exec "$REAL_GIT" "$@";;`)
+	snap := resolve(t, r.Dir, source.Last())
 	start := time.Now()
 	res, err := snap.Search(t.Context(), newSearchText(t, "needle"))
 	elapsed := time.Since(start)
@@ -1010,7 +1009,7 @@ func TestSearchBudget(t *testing.T) {
 	if got := hitsOf(snap, res); !res.Truncated || !slices.Equal(got, want) {
 		t.Errorf("Search past its budget = %v, truncated %t; want %v, truncated", got, res.Truncated, want)
 	}
-	processesGone(t, readPIDs(t, logPath))
+	gittest.RequireGone(t, logPath, 0)
 	if err := os.Remove(gate); err != nil {
 		t.Fatal(err)
 	}
@@ -1023,9 +1022,9 @@ func TestSearchBudget(t *testing.T) {
 func TestSearchZeroText(t *testing.T) {
 	t.Parallel()
 	r := newRepo(t)
-	r.write("a.txt", "a\n")
-	r.commit("a")
-	snap := resolve(t, r.dir, source.Last())
+	r.Write("a.txt", "a\n")
+	r.Commit("a")
+	snap := resolve(t, r.Dir, source.Last())
 	if _, err := snap.Search(t.Context(), source.SearchText{}); !errors.Is(err, source.ErrInvalidSearchText) {
 		t.Fatalf("Search(SearchText{}) = %v; want ErrInvalidSearchText", err)
 	}

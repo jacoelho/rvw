@@ -4,6 +4,8 @@ import (
 	"net/http"
 	"slices"
 	"testing"
+
+	"github.com/jacoelho/rvw/internal/gittest"
 )
 
 func (f *fixture) rankedPaths(query string) []string {
@@ -26,12 +28,12 @@ func (f *fixture) rankedPaths(query string) []string {
 
 func TestFileSearchKeepsTheRequestedOrder(t *testing.T) {
 	t.Parallel()
-	repo := newTestRepo(t)
-	repo.write("README", "one\n")
-	repo.commit("base")
-	repo.write("a/store.go", "package a\n")
-	repo.write("b/store.go", "package b\n")
-	repo.commit("head")
+	repo := gittest.NewRepo(t)
+	repo.Write("README", "one\n")
+	repo.Commit("base")
+	repo.Write("a/store.go", "package a\n")
+	repo.Write("b/store.go", "package b\n")
+	repo.Commit("head")
 	f := newFixture(t, repo, fixtureOptions{seed: `{"steps":[{"title":"Start here","note":"why","files":["b/store.go"]}]}`})
 	_, stop := f.serveRun()
 	defer stop()

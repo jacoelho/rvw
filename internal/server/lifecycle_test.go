@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jacoelho/rvw/internal/gittest"
 	"github.com/jacoelho/rvw/internal/review"
 	"github.com/jacoelho/rvw/internal/server"
 )
@@ -551,11 +552,11 @@ func TestServeFailureEndsWithDraftKept(t *testing.T) {
 // large-file limit is cut to the quote limit, and the result states every byte not shown.
 func TestQuoteStatesBytesCutFromAHugeLine(t *testing.T) {
 	t.Parallel()
-	repo := newTestRepo(t)
-	repo.commit("base")
+	repo := gittest.NewRepo(t)
+	repo.Commit("base")
 	huge := 3 << 20
-	repo.write("huge.txt", strings.Repeat("x", huge)+"\ny\n")
-	repo.commit("head")
+	repo.Write("huge.txt", strings.Repeat("x", huge)+"\ny\n")
+	repo.Commit("head")
 	f := newFixture(t, repo, fixtureOptions{})
 	f.serveHandler()
 	f.mustStatus(f.createComment("c1", targetDTO{Target: "line", Path: "huge.txt", Side: "new", Line: 1}, "long"), http.StatusOK, "comment")

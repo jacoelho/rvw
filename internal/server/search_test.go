@@ -13,6 +13,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/jacoelho/rvw/internal/gittest"
 )
 
 // searchDTO is the /api/search reply. It decodes strictly: a member not named here fails the test.
@@ -52,23 +54,23 @@ const uniquePath = "only-here-5d1c.txt"
 // searchRepo changes a modified file, a renamed file and a deleted file, each holding "zebra".
 // The deleted file holds non-UTF-8 text and a NUL past git's binary check. A file holding "zebra"
 // changes only its mode, so it is not searched.
-func searchRepo(t *testing.T) *testRepo {
+func searchRepo(t *testing.T) *gittest.Repo {
 	t.Helper()
-	r := newTestRepo(t)
-	r.write(uniquePath, "one\ntwo\n")
-	r.write("ren_old.txt", numberedLines("kept", 20)+"a zebra here\n")
+	r := gittest.NewRepo(t)
+	r.Write(uniquePath, "one\ntwo\n")
+	r.Write("ren_old.txt", numberedLines("kept", 20)+"a zebra here\n")
 	pad := strings.Repeat("padding line\n", 1000) // over git's 8000-byte binary check
-	r.write("del.txt", pad+"bad \xff zebra \xfe\nnul\x00zebra\n")
-	r.write("mode.sh", "zebra mode\n")
-	r.commit("base")
-	r.write(uniquePath, "one\n  before zebra after\nZEBRA upper\n")
-	r.remove("ren_old.txt")
-	r.write("ren_new.txt", numberedLines("kept", 20)+"a zebra here\n")
-	r.remove("del.txt")
-	if err := os.Chmod(filepath.Join(r.dir, "mode.sh"), 0o755); err != nil {
+	r.Write("del.txt", pad+"bad \xff zebra \xfe\nnul\x00zebra\n")
+	r.Write("mode.sh", "zebra mode\n")
+	r.Commit("base")
+	r.Write(uniquePath, "one\n  before zebra after\nZEBRA upper\n")
+	r.Remove("ren_old.txt")
+	r.Write("ren_new.txt", numberedLines("kept", 20)+"a zebra here\n")
+	r.Remove("del.txt")
+	if err := os.Chmod(filepath.Join(r.Dir, "mode.sh"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	r.commit("head")
+	r.Commit("head")
 	return r
 }
 
@@ -137,11 +139,11 @@ func TestSearchRejectsInvalidText(t *testing.T) {
 
 func TestSearchTruncated(t *testing.T) {
 	t.Parallel()
-	repo := newTestRepo(t)
-	repo.write("a.txt", "x\n")
-	repo.commit("base")
-	repo.write("a.txt", numberedLines("zebra", 600))
-	repo.commit("head")
+	repo := gittest.NewRepo(t)
+	repo.Write("a.txt", "x\n")
+	repo.Commit("base")
+	repo.Write("a.txt", numberedLines("zebra", 600))
+	repo.Commit("head")
 	f := newFixture(t, repo, fixtureOptions{})
 	f.serveHandler()
 	r := f.do(http.MethodGet, "/api/search?q=zebra", "")
@@ -186,14 +188,14 @@ func TestSessionSearchLimitsMatchSearch(t *testing.T) {
 }
 
 // holdBothSlots starts two file views that hold the server's two file slots in a gated patch.
-func holdBothSlots(t *testing.T, f *fixture) *gatedGit {
+func holdBothSlots(t *testing.T, f *fixture) *gittest.Gate {
 	t.Helper()
-	g := newGatedGit(t, patchCommands)
-	g.hold()
+	g := gittest.NewGate(t, patchCommands)
+	g.Hold()
 	for range 2 {
 		go func() { _, _ = f.send(http.MethodGet, "/api/file?i=0", "") }()
 	}
-	g.waitHeld(2)
+	g.WaitHeld(2)
 	return g
 }
 
@@ -231,16 +233,16 @@ func TestSearchWaitsForAFileSlot(t *testing.T) {
 	f := newFixture(t, smallRepo(t), fixtureOptions{})
 	f.serveHandler()
 	g := holdBothSlots(t, f)
-	searches := newGatedGit(t, searchCommands)
-	searches.hold()
+	searches := gittest.NewGate(t, searchCommands)
+	searches.Hold()
 
 	reply := sendAsync(f, "/api/search?q=line")
 	time.Sleep(500 * time.Millisecond)
-	if n := searches.held(); n != 0 {
+	if n := searches.Held(); n != 0 {
 		t.Fatalf("%d searches ran while both file slots were held; want none", n)
 	}
-	searches.release()
-	g.release()
+	searches.Release()
+	g.Release()
 	f.mustStatus(await(t, reply, "search after the slots were freed"), http.StatusOK, "search after the slots were freed")
 }
 
@@ -260,19 +262,19 @@ func TestInvalidSearchTakesNoSlot(t *testing.T) {
 func TestSearchClientCancelStopsGit(t *testing.T) {
 	f := newFixture(t, smallRepo(t), fixtureOptions{})
 	f.serveHandler()
-	searches := newGatedGit(t, searchCommands)
-	searches.hold()
+	searches := gittest.NewGate(t, searchCommands)
+	searches.Hold()
 	ctx, cancel := context.WithCancel(t.Context())
 	replies := []<-chan searchReply{
 		sendAsync(f, "/api/search?q=line", withContext(ctx)),
 		sendAsync(f, "/api/search?q=line", withContext(ctx)),
 	}
-	searches.waitHeld(2)
+	searches.WaitHeld(2)
 	cancel()
 	for _, ch := range replies {
 		<-ch
 	}
-	searches.waitGone()
+	gittest.RequireGone(t, searches.Log, 10*time.Second)
 	// The gate is still held, so only freed slots let a file view through.
 	r := await(t, sendAsync(f, "/api/file?i=0"), "file view after the searches were cancelled")
 	f.mustStatus(r, http.StatusOK, "file view after the searches were cancelled")

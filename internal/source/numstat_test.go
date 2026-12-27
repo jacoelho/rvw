@@ -11,23 +11,16 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jacoelho/rvw/internal/gittest"
 	"github.com/jacoelho/rvw/internal/source"
+	"github.com/jacoelho/rvw/internal/source/sourcetest"
 )
 
 // removeOldBlob deletes the base-side loose object of path. Git cannot read it back from the
 // worktree, so any command that needs it fails.
 func (r *repo) removeOldBlob(path string) {
-	r.t.Helper()
-	r.removeBlob("HEAD~1", path)
-}
-
-// removeBlob deletes the loose object of path's blob at rev.
-func (r *repo) removeBlob(rev, path string) {
-	r.t.Helper()
-	id := r.objectID(rev, path)
-	if err := os.Remove(r.path(".git/objects/" + id[:2] + "/" + id[2:])); err != nil {
-		r.t.Fatalf("remove the blob of %.20s… at %s: %v", path, rev, err)
-	}
+	r.TB.Helper()
+	r.RemoveBlob("HEAD~1", path)
 }
 
 // missingPaths returns the paths of snap's files marked Missing.
@@ -77,29 +70,29 @@ func TestNumStatWithMissingBlobs(t *testing.T) {
 	}
 	special := []string{"-dash.txt", "[br].txt", "r.txt", "sp ace.txt", ":magic.txt"}
 	for i := range n {
-		r.write(name(i), lines("old", i, i%4+1))
+		r.Write(name(i), lines("old", i, i%4+1))
 	}
 	for _, p := range special {
-		r.write(p, "old "+p+"\n")
+		r.Write(p, "old "+p+"\n")
 	}
-	r.commit("base")
+	r.Commit("base")
 	want := map[string]source.LineCount{}
 	for i := range n {
-		r.write(name(i), lines("new", i, i%3+1))
+		r.Write(name(i), lines("new", i, i%3+1))
 		want[name(i)] = source.LineCount{Added: i%3 + 1, Deleted: i%4 + 1}
 	}
 	for _, p := range special {
-		r.write(p, "new "+p+"\n")
+		r.Write(p, "new "+p+"\n")
 		want[p] = source.LineCount{Added: 1, Deleted: 1}
 	}
-	r.commit("head")
+	r.Commit("head")
 	// r.txt is what the glob [br].txt would also match.
 	for _, p := range []string{name(7), name(n / 2), name(n - 1), "r.txt"} {
 		r.removeOldBlob(p)
 		delete(want, p)
 	}
 
-	snap := resolve(t, r.dir, source.Last())
+	snap := resolve(t, r.Dir, source.Last())
 	if got := snap.RenameDetection(); got != source.RenameDetectionMissingBlobs {
 		t.Fatalf("RenameDetection = %v; want RenameDetectionMissingBlobs", got)
 	}
@@ -125,12 +118,12 @@ func TestNumStatWithMissingBlobs(t *testing.T) {
 func TestNumStatWithEveryBlobMissing(t *testing.T) {
 	t.Parallel()
 	r := newRepo(t)
-	r.write("a.txt", "a\n")
-	r.commit("base")
-	r.write("a.txt", "a changed\n")
-	r.commit("head")
+	r.Write("a.txt", "a\n")
+	r.Commit("base")
+	r.Write("a.txt", "a changed\n")
+	r.Commit("head")
 	r.removeOldBlob("a.txt")
-	if got := collectCounts(t, resolve(t, r.dir, source.Last())); len(got) != 0 {
+	if got := collectCounts(t, resolve(t, r.Dir, source.Last())); len(got) != 0 {
 		t.Errorf("counts %v; want none", got)
 	}
 }
@@ -140,18 +133,18 @@ func TestNumStatWithEveryBlobMissing(t *testing.T) {
 func TestMissingSharedBlob(t *testing.T) {
 	t.Parallel()
 	r := newRepo(t)
-	r.write("s1.txt", "shared\n")
-	r.write("s2.txt", "shared\n")
-	r.write("u.txt", "unrelated\n")
-	r.commit("base")
-	r.write("s1.txt", "one\n")
-	r.write("s2.txt", "two\n")
-	r.write("u.txt", "unrelated changed\n")
-	r.write("added.txt", "shared\n")
-	r.commit("head")
+	r.Write("s1.txt", "shared\n")
+	r.Write("s2.txt", "shared\n")
+	r.Write("u.txt", "unrelated\n")
+	r.Commit("base")
+	r.Write("s1.txt", "one\n")
+	r.Write("s2.txt", "two\n")
+	r.Write("u.txt", "unrelated changed\n")
+	r.Write("added.txt", "shared\n")
+	r.Commit("head")
 	r.removeOldBlob("s1.txt")
 
-	snap := resolve(t, r.dir, source.Last())
+	snap := resolve(t, r.Dir, source.Last())
 	want := map[string]bool{"s1.txt": true, "s2.txt": true, "added.txt": true}
 	if got := missingPaths(snap); !maps.Equal(got, want) {
 		t.Errorf("files marked missing: %v; want %v", got, want)
@@ -166,14 +159,14 @@ func TestMissingSharedBlob(t *testing.T) {
 func TestSubmoduleCommitIsNotAMissingBlob(t *testing.T) {
 	t.Parallel()
 	r := newRepo(t)
-	r.write("a.txt", "a\n")
-	r.commit("base")
-	r.write("a.txt", "a changed\n")
-	r.git("add", "-A")
-	r.git("update-index", "--add", "--cacheinfo", "160000,"+strings.Repeat("ab", 20)+",sub")
-	r.git("commit", "-q", "--no-verify", "-m", "head")
+	r.Write("a.txt", "a\n")
+	r.Commit("base")
+	r.Write("a.txt", "a changed\n")
+	r.Git("add", "-A")
+	r.Git("update-index", "--add", "--cacheinfo", "160000,"+strings.Repeat("ab", 20)+",sub")
+	r.Git("commit", "-q", "--no-verify", "-m", "head")
 
-	snap := resolve(t, r.dir, source.Last())
+	snap := resolve(t, r.Dir, source.Last())
 	if snap.FileCount() != 2 {
 		t.Fatalf("FileCount = %d; want 2", snap.FileCount())
 	}
@@ -190,12 +183,12 @@ func TestSubmoduleCommitIsNotAMissingBlob(t *testing.T) {
 func TestResolveCancelled(t *testing.T) {
 	t.Parallel()
 	r := newRepo(t)
-	r.write("a.txt", "a\n")
-	r.commit("base")
-	r.write("a.txt", "a changed\n")
-	r.commit("head")
+	r.Write("a.txt", "a\n")
+	r.Commit("base")
+	r.Write("a.txt", "a changed\n")
+	r.Commit("head")
 	r.removeOldBlob("a.txt")
-	repo := open(t, r.dir)
+	repo := sourcetest.Open(t, r.Dir)
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
 	if _, err := repo.Resolve(ctx, quiet, source.Last()); !errors.Is(err, context.Canceled) {
@@ -227,20 +220,20 @@ func TestNumStatAcrossAFileAndDirectorySwap(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			r := newRepo(t)
-			r.write(tc.base, "before\n")
-			r.write("ab", "x\n")
-			r.write("m.txt", "m\n")
-			r.commit("base")
-			if err := os.RemoveAll(r.path("a")); err != nil {
+			r.Write(tc.base, "before\n")
+			r.Write("ab", "x\n")
+			r.Write("m.txt", "m\n")
+			r.Commit("base")
+			if err := os.RemoveAll(r.Path("a")); err != nil {
 				t.Fatal(err)
 			}
-			r.write(tc.head, "after\n")
-			r.write("ab", "x changed\n")
-			r.write("m.txt", "m changed\n")
-			r.commit("head")
-			r.removeBlob(tc.missingRev, tc.missing)
+			r.Write(tc.head, "after\n")
+			r.Write("ab", "x changed\n")
+			r.Write("m.txt", "m changed\n")
+			r.Commit("head")
+			r.RemoveBlob(tc.missingRev, tc.missing)
 
-			snap := resolve(t, r.dir, source.Last())
+			snap := resolve(t, r.Dir, source.Last())
 			if got := missingPaths(snap); !maps.Equal(got, map[string]bool{tc.missing: true}) {
 				t.Fatalf("files marked missing: %v; want %s", got, tc.missing)
 			}
@@ -259,19 +252,19 @@ func TestNumStatAcrossAFileAndDirectorySwap(t *testing.T) {
 func TestNumStatYieldsInListOrder(t *testing.T) {
 	t.Parallel()
 	r := newRepo(t)
-	r.write("a.txt", "a\n")
-	r.write("bin.dat", "\x00\x01\x02old")
-	r.write("old-name.txt", strings.Repeat("kept line\n", 20))
-	r.write("z.txt", "z\n")
-	r.commit("base")
-	r.write("a.txt", "a\nb\n")
-	r.write("bin.dat", "\x00\x01\x02new")
-	r.remove("old-name.txt")
-	r.write("new-name.txt", strings.Repeat("kept line\n", 20)+"added\n")
-	r.write("z.txt", "")
-	r.commit("head")
+	r.Write("a.txt", "a\n")
+	r.Write("bin.dat", "\x00\x01\x02old")
+	r.Write("old-name.txt", strings.Repeat("kept line\n", 20))
+	r.Write("z.txt", "z\n")
+	r.Commit("base")
+	r.Write("a.txt", "a\nb\n")
+	r.Write("bin.dat", "\x00\x01\x02new")
+	r.Remove("old-name.txt")
+	r.Write("new-name.txt", strings.Repeat("kept line\n", 20)+"added\n")
+	r.Write("z.txt", "")
+	r.Commit("head")
 
-	snap := resolve(t, r.dir, source.Last())
+	snap := resolve(t, r.Dir, source.Last())
 	want := map[string]source.LineCount{
 		"a.txt":        {Added: 1},
 		"bin.dat":      {Binary: true},
@@ -308,15 +301,15 @@ func TestNumStatYieldsInListOrder(t *testing.T) {
 func TestNumStatCancelledBetweenFiles(t *testing.T) {
 	r := newRepo(t)
 	for i := range 3 {
-		r.write(fmt.Sprintf("f%d.txt", i), "old\n")
+		r.Write(fmt.Sprintf("f%d.txt", i), "old\n")
 	}
-	r.commit("base")
+	r.Commit("base")
 	for i := range 3 {
-		r.write(fmt.Sprintf("f%d.txt", i), "new\n")
+		r.Write(fmt.Sprintf("f%d.txt", i), "new\n")
 	}
-	r.commit("head")
-	pidLog := logGitPIDs(t, `*" diff-pairs "*`)
-	snap := resolve(t, r.dir, source.Last())
+	r.Commit("head")
+	pidLog := gittest.LogPIDs(t, `*" diff-pairs "*`)
+	snap := resolve(t, r.Dir, source.Last())
 
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
@@ -339,5 +332,5 @@ func TestNumStatCancelledBetweenFiles(t *testing.T) {
 	if yields != 1 {
 		t.Errorf("%d yields; want 1", yields)
 	}
-	processesGone(t, readPIDs(t, pidLog))
+	gittest.RequireGone(t, pidLog, 0)
 }
