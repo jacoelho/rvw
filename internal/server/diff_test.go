@@ -511,7 +511,7 @@ func TestContextBounds(t *testing.T) {
 		{fmt.Sprintf("i=%d&from=41&to=41", ctx), http.StatusUnprocessableEntity}, // past the end
 		{"i=99&from=1&to=3", http.StatusNotFound},
 		{"i=-1&from=1&to=3", http.StatusNotFound},
-		{"from=1&to=3", http.StatusNotFound},
+		{"from=1&to=3", http.StatusBadRequest},
 	} {
 		r := f.do(http.MethodGet, "/api/file/context?"+c.query, "")
 		if r.status != c.want {

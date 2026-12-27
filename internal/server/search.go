@@ -1,35 +1,32 @@
 package server
 
 import (
+	"context"
 	"net/http"
 	"strings"
 
+	"github.com/jacoelho/h"
 	"github.com/jacoelho/rvw/internal/reviewapi"
 	"github.com/jacoelho/rvw/internal/source"
 )
 
 // getSearch searches the changed files' shown sides for the text q (REQ-NAV-007). q must be given
 // once and be valid search text; it is checked before a slot is taken.
-func (s *Server) getSearch(w http.ResponseWriter, r *http.Request, g *generation) {
-	q := r.URL.Query()["q"]
-	if len(q) != 1 {
-		http.Error(w, "q must be given once", http.StatusBadRequest)
-		return
+func (s *Server) getSearch(ctx context.Context, g *generation, r h.Request[h.Empty]) (reviewapi.SearchResult, error) {
+	var texts []source.SearchText
+	if err := r.Parse(func(p *h.Params) { texts = p.QueryAll("q", source.NewSearchText) }); err != nil {
+		return reviewapi.SearchResult{}, err
 	}
-	text, err := source.NewSearchText(q[0])
-	if err != nil {
-		http.Error(w, err.Error(), http.StatusBadRequest)
-		return
+	if len(texts) != 1 {
+		return reviewapi.SearchResult{}, refuse(http.StatusBadRequest, "q must be given once")
 	}
-	if err = s.acquire(r.Context()); err != nil {
-		s.fail(w, r, err)
-		return
+	if err := s.acquire(ctx); err != nil {
+		return reviewapi.SearchResult{}, err
 	}
 	defer s.release()
-	res, err := g.snap.Search(r.Context(), text)
+	res, err := g.snap.Search(ctx, texts[0])
 	if err != nil {
-		s.fail(w, r, err)
-		return
+		return reviewapi.SearchResult{}, err
 	}
 	out := reviewapi.SearchResult{Matches: make([]reviewapi.SearchMatch, 0, len(res.Matches)), Truncated: res.Truncated}
 	for _, m := range res.Matches {
@@ -48,5 +45,5 @@ func (s *Server) getSearch(w http.ResponseWriter, r *http.Request, g *generation
 			CutEnd:   m.CutEnd,
 		})
 	}
-	s.writeJSON(w, out)
+	return out, nil
 }

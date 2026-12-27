@@ -118,9 +118,10 @@ Inside a boundary, values are trusted; there is no re-validation.
   ([Q-71](decisions.md#q-71--a-missing-ignored-file-that-comes-back)), which `Snapshot.Close` deletes, and `Repo.Close` deletes every
   live snapshot's. The server holds the served snapshot and what it derived from it as one `generation` (snapshot,
   round facts, content facts, the moved list, the sticky changed flag), replaced whole through an atomic pointer.
-  - Requests: every handler that reads or changes the review is `bound`: it holds `refreshMu` shared and checks the
-    `Rvw-Generation` header (400 when missing, 409 with the current id when another). The session document is served
-    for whichever generation is current and names it. Cancel, status and presence are not gated. Changed symbols and
+  - Requests: every route that reads or changes the review is in the group `bound`, which holds `refreshMu` shared until the
+    reply is written, and its handler checks the `Rvw-Generation` header (`about`: 400 when missing, 409 with the current
+    id when another). A request takes `refreshMu` before a file slot, never after. The session document is served for
+    whichever generation is current and names it. Cancel, status and presence are not gated. Changed symbols and
     definitions check the header but do not hold `refreshMu` (`asking`), because a language server can take 2 minutes;
     their snapshot still reads after a refresh replaced it.
   - Refresh: `POST /api/refresh` holds `refreshMu` exclusively, so it waits for bound requests in flight and holds new
@@ -252,7 +253,7 @@ Inside a boundary, values are trusted; there is no re-validation.
 Designed for at least 1,000 changed files of 10,000 lines each and up to 4,096 comments:
 
 - A file's patch and contents are read only when the UI asks for it. Every request handler that runs `git` takes one of
-  two file slots first: file and context views, line and range creates, quotes, content searches and the result preview. This bounds
+  two file slots first: file and context views, line and range creates, quotes, content searches and the result preview. A search and a create take it once their input is valid. This bounds
   server memory to two files. A request still waiting for a slot when the session ends replies 503. Two paths take no
   slot: Finish, which the session phase serializes and which must not wait behind UI reads, and the change check,
   which runs one at a time and at most once per 10 s. A refresh takes no slot: it holds `refreshMu` exclusively, so no
@@ -331,10 +332,13 @@ Designed for at least 1,000 changed files of 10,000 lines each and up to 4,096 c
 - The only listener is `127.0.0.1` on a random port. Every request needs the session token, which stands only in
   the private lock record.
 - Every request is checked in one order: the Host header against the listener's address (421), which stops DNS
-  rebinding; then the session token (401); then the standard library's
-  `http.CrossOriginProtection` (403), which refuses a state-changing request that Sec-Fetch-Site marks cross-site, or
+  rebinding; then the session token (401); then, on a path that the API has, the standard library's
+  `http.CrossOriginProtection`, which the router applies (403) and which refuses a state-changing request that Sec-Fetch-Site marks cross-site, or
   whose Origin host differs from Host when Sec-Fetch-Site is absent
   ([Q-44](decisions.md#q-44--cross-origin-checks-from-the-standard-library)).
+- `github.com/jacoelho/h` routes the API, decodes parameters and bodies, and writes replies
+  ([Q-81](decisions.md#q-81--typed-http-handlers)). `routes.go` holds the route table and the one mapping from errors to
+  status codes.
 
 ## Review rounds (contract revision 3, proposed)
 

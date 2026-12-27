@@ -2,11 +2,13 @@ package server
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"testing"
 	"time"
 
+	"github.com/jacoelho/h"
 	"github.com/jacoelho/rvw/internal/review"
 	"github.com/jacoelho/rvw/internal/reviewapi"
 )
@@ -23,17 +25,18 @@ func TestRefreshWaitsForBoundRequest(t *testing.T) {
 		}
 		return review.Refreshed{}, review.ErrEnded
 	}
-	read := s.bound(func(http.ResponseWriter, *http.Request, *generation) { close(entered); <-release })
-	get := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/api/interface/derived/quotes?d=0", nil)
-	get.Header.Set(reviewapi.GenerationHeader, "1")
-	go read(httptest.NewRecorder(), get)
+	read := s.unrefreshed(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {
+		close(entered)
+		<-release
+	}))
+	go read.ServeHTTP(httptest.NewRecorder(), httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/api/draft", nil))
 	<-entered
 	post := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/api/refresh", nil)
 	post.Header.Set(reviewapi.GenerationHeader, "1")
-	reply := httptest.NewRecorder()
+	var refused error
 	go func() {
 		defer close(done)
-		s.postRefresh(reply, post)
+		_, refused = s.postRefresh(t.Context(), h.NewRequest(post, h.Empty{}))
 	}()
 	deadline := time.After(5 * time.Second)
 	for s.refreshMu.TryRLock() {
@@ -54,7 +57,7 @@ func TestRefreshWaitsForBoundRequest(t *testing.T) {
 	case <-deadline:
 		t.Fatal("refresh did not proceed")
 	}
-	if reply.Code != http.StatusGone {
-		t.Fatal(reply.Code)
+	if !errors.Is(refused, review.ErrEnded) {
+		t.Fatal(refused)
 	}
 }

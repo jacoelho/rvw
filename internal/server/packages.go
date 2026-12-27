@@ -3,10 +3,10 @@ package server
 import (
 	"context"
 	"log/slog"
-	"net/http"
 	"sync/atomic"
 	"unicode/utf8"
 
+	"github.com/jacoelho/h"
 	"github.com/jacoelho/rvw/internal/language/go/packages"
 	"github.com/jacoelho/rvw/internal/reviewapi"
 	"github.com/jacoelho/rvw/internal/source"
@@ -65,6 +65,6 @@ func validPath(p string) string {
 	return escapedPath(p)
 }
 
-func (s *Server) getPackages(w http.ResponseWriter, _ *http.Request, g *generation) {
-	s.writeJSON(w, g.reads.packages.reply.Load())
+func (s *Server) getPackages(_ context.Context, g *generation, _ h.Request[h.Empty]) (*reviewapi.PackageGraph, error) {
+	return g.reads.packages.reply.Load(), nil
 }

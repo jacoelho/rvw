@@ -401,7 +401,14 @@ func TestSessionWriteFailureStillStartsAnalysis(t *testing.T) {
 	req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "http://"+f.addr+"/api/session", nil)
 	req.Header.Set("Authorization", "Bearer "+f.token)
 	w := brokenResponse{httptest.NewRecorder()}
-	f.srv.HandlerForTest(f.addr).ServeHTTP(w, req)
+	func() {
+		defer func() {
+			if v := recover(); v != nil && v != http.ErrAbortHandler { //nolint:errorlint // A recovered value, compared as net/http does.
+				panic(v)
+			}
+		}()
+		f.srv.HandlerForTest(f.addr).ServeHTTP(w, req)
+	}()
 	if w.Code != http.StatusOK || waitDerived(t, f).State != "complete" {
 		t.Fatal("analysis depends on a successful session write")
 	}

@@ -4,13 +4,11 @@ package server
 
 import (
 	"context"
-	"crypto/subtle"
 	"errors"
 	"fmt"
 	"log/slog"
 	"net"
 	"net/http"
-	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -146,13 +144,17 @@ func New(cfg Config) *Server {
 // after the final response has been written and the server has shut down.
 func (s *Server) Run(ctx context.Context, ln net.Listener) (Outcome, error) {
 	defer s.presence.stop()
+	handler, err := s.handler(ln.Addr().String())
+	if err != nil {
+		return Failed, fmt.Errorf("build the review server's routes: %w", err)
+	}
 	// Requests end with the session: a signal or the session's outcome cancels file, context and
 	// result requests still running, so Shutdown does not wait on their git work. A finish detaches
 	// its delivery from this context.
 	reqCtx, stopRequests := context.WithCancel(ctx)
 	defer stopRequests()
 	srv := &http.Server{
-		Handler:           s.handler(ln.Addr().String()),
+		Handler:           handler,
 		ReadHeaderTimeout: readHeaderTimout,
 		BaseContext:       func(net.Listener) context.Context { return reqCtx },
 	}
@@ -260,68 +262,6 @@ func (s *Server) end(o Outcome) {
 // URL returns the review URL for a listener address, with the token in the fragment.
 func URL(addr, token string) string {
 	return "http://" + addr + "/#token=" + token
-}
-
-// handler returns the HTTP handler for a listener bound to addr (host:port).
-func (s *Server) handler(addr string) http.Handler {
-	api := http.NewServeMux()
-	// Requests that read a generation's file indexes or facts, or write the draft, are bound to the
-	// generation the client shows, or ask a language server about it; the session document is the current one's. Status, cancel and
-	// presence are not: they work while a refresh runs and from a client showing any generation.
-	api.HandleFunc("GET /api/session", s.loading(s.getSession))
-	api.HandleFunc("GET /api/draft", s.bound(draftOnly(s.getDraft)))
-	api.HandleFunc("GET /api/arrangement", s.bound(s.getArrangement))
-	api.HandleFunc("GET /api/files", s.bound(s.getFiles))
-	api.HandleFunc("GET /api/file", s.bound(s.getFile))
-	api.HandleFunc("GET /api/file/context", s.bound(s.getContext))
-	api.HandleFunc("GET /api/file/symbols", s.asking(s.getSymbols))
-	api.HandleFunc("GET /api/file/definitions", s.asking(s.getDefinitions))
-	api.HandleFunc("GET /api/code", s.bound(s.getCode))
-	api.HandleFunc("GET /api/interface/quotes", s.bound(draftOnly(s.getInterfaceQuotes)))
-	api.HandleFunc("GET /api/interface/derived", s.bound(s.getDerived))
-	api.HandleFunc("GET /api/interface/derived/quotes", s.bound(s.getDerivedQuotes))
-	api.HandleFunc("GET /api/packages", s.bound(s.getPackages))
-	api.HandleFunc("GET /api/search", s.bound(s.getSearch))
-	api.HandleFunc("PUT /api/comments/{id}", s.bound(draftOnly(s.putComment)))
-	api.HandleFunc("DELETE /api/comments/{id}", s.bound(draftOnly(s.deleteComment)))
-	api.HandleFunc("POST /api/comments/delete", s.bound(draftOnly(s.deleteComments)))
-	api.HandleFunc("PUT /api/viewed", s.bound(s.putViewed))
-	api.HandleFunc("PUT /api/hide-whitespace", s.bound(draftOnly(s.putHideWhitespace)))
-	api.HandleFunc("POST /api/earlier/{eid}/copy", s.bound(s.postEarlierCopy))
-	api.HandleFunc("PUT /api/summary", s.bound(draftOnly(s.putSummary)))
-	api.HandleFunc("GET /api/result.md", s.bound(draftOnly(s.getResult)))
-	api.HandleFunc("POST /api/finish", s.bound(draftOnly(s.postFinish)))
-	api.HandleFunc("POST /api/refresh", s.postRefresh)
-	api.HandleFunc("POST /api/cancel", s.postCancel)
-	api.HandleFunc("GET /api/status", s.getStatus)
-	api.HandleFunc("GET /api/presence", s.getPresence)
-
-	// Check never calls a deny handler, so none is set. Q-44 explains the order of the checks.
-	cop := http.NewCrossOriginProtection()
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		// DNS rebinding: a web page on another name resolved to the loopback address passes the
-		// cross-origin check, whose Origin comparison is against this very Host header.
-		if r.Host != addr {
-			http.Error(w, "unexpected Host", http.StatusMisdirectedRequest)
-			return
-		}
-		w.Header().Set("Cache-Control", "no-store")
-		if !s.authorized(r) {
-			http.Error(w, "missing or wrong session token", http.StatusUnauthorized)
-			return
-		}
-		if err := cop.Check(r); err != nil {
-			http.Error(w, "cross-origin request refused", http.StatusForbidden)
-			return
-		}
-		r.Body = http.MaxBytesReader(w, r.Body, maxRequestBody)
-		api.ServeHTTP(w, r)
-	})
-}
-
-func (s *Server) authorized(r *http.Request) bool {
-	got, ok := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
-	return ok && s.cfg.Token != "" && subtle.ConstantTimeCompare([]byte(got), []byte(s.cfg.Token)) == 1
 }
 
 // contentFacts owns the facts read from file contents after the server starts, not before: which Go

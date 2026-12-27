@@ -797,7 +797,8 @@ Rejected:
 Decided by the repository owner on 2026-11-05. Proposed for contract revision 2 (REQ-SEC-002, AC-SEC-001); not
 accepted with it.
 
-Every request passes three checks in `internal/server`, in this order:
+Every request passes the first two checks in `internal/server`, in this order; the router makes the third for each route
+([Q-81](#q-81--typed-http-handlers)), so a cross-site write to a path that does not exist gets 404:
 
 1. The Host header must equal the listener's address (421). This stops DNS rebinding: a page on another name that
    resolves to 127.0.0.1 sends its own name as Host, and the next check compares Origin with that very Host.
@@ -2262,3 +2263,23 @@ Rejected:
 - **Text search for the declaration.** It needs no server, but cannot tell two names apart that are spelled the same, or find implementations.
 - **Opening the user's editor.** It shows the worktree, not the reviewed version, and leaves the review.
 - **Reading files outside the repository.** It would show the code of dependencies, but at paths that a server chooses.
+
+## Q-81 — Typed HTTP handlers
+
+Requested by the repository owner on 2026-12-27.
+
+Decision: `internal/server` builds its handlers on `github.com/jacoelho/h`. A handler takes a decoded request and returns a value or
+an error. The router decodes parameters and bodies, limits body size, checks the origin of writes with the standard library's
+`http.CrossOriginProtection`, and writes the reply. The domain's errors become status codes in one place, `refused`.
+
+- *Ended sessions.* The router sends no body when a request's context has ended, because it takes the client to be gone. The
+  session's end cancels the requests of clients that still read, so `unlessEnded` turns those errors into a 503 with a reason.
+- *Comments.* The body of a comment write has one of two shapes, chosen by its precondition header, so that handler reads the
+  raw body. The headers are checked before the body.
+- *Parameters.* A missing or malformed parameter gets 400, and every wrong parameter is named. A file index that does not exist gets 404.
+- *Failed writes.* When a reply cannot be written, the router aborts the connection.
+
+Rejected:
+
+- **Adapters written in this repository over `net/http`.** They repeat what the router does, and each handler decoded its own input.
+- **A larger web framework.** The API needs a router, decoding and error mapping, and nothing else.
