@@ -43,10 +43,39 @@ Options:
 
 When you type the command in a terminal, the review opens there, and the result is printed when it closes; you can
 redirect it with `rvw last > review.md`. When an agent runs it inside Rex or herdr, the review opens in a new pane beside the
-agent. Otherwise, or when the pane does not open within 10 seconds, the review waits: run `rvw attach` in the same worktree, in
-your own terminal.
+agent (see [In Rex and herdr](#in-rex-and-herdr)). Otherwise, or when the pane does not open within 10 seconds, the review waits: run
+`rvw attach` in the same worktree, in your own terminal.
 
 `rvw attach <id>` opens one of several reviews. Closing a terminal keeps the review running while another one shows it.
+
+### In Rex and herdr
+
+A review that an agent starts opens in a new pane to the right of the agent's pane. It takes half the width, and the focus stays on
+the agent. This needs no setup.
+
+To see the review in a tab of its own, at full width, run one of these in the worktree while the review runs:
+
+```sh
+# Rex
+rex run --interactive -- rvw attach
+
+# herdr, with jq
+herdr pane run "$(herdr tab create --cwd "$PWD" --focus | jq -r .result.root_pane.pane_id)" "rvw attach"
+```
+
+In herdr you can also press `ctrl+b` `c`, confirm the tab name with `enter`, and type `rvw attach` in the new tab. The tab shows the
+same review as the pane. You can then close the pane, but save an open comment or summary there first: the tab shows only what is
+saved.
+
+To start a review yourself beside the current pane, in Rex:
+
+```sh
+rex split --interactive --keep-open -- rvw last
+```
+
+`--interactive` reads your shell's startup files, such as `~/.zshrc`, so that Rex finds `rvw` when they put it on `PATH`. `--keep-open`
+keeps the result on screen after you send the review. In herdr, press `ctrl+b` `v` to split the pane side by side, and type `rvw last`
+in the new one.
 
 ### In the terminal
 
