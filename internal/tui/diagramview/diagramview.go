@@ -129,7 +129,7 @@ func (n *Nodes) line(t theme.Theme, node PathNode, width int, cursor theme.Curso
 	change, text := sign(node.Change), t.Row(cursor, t.Text)
 	files := ""
 	if len(node.Files) > 0 {
-		files = " " + FileCount(len(node.Files))
+		files = " " + fileCount(len(node.Files))
 	}
 	room := width - 4 - t.Meter.Width(files)
 	if room < minLabel {
