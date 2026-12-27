@@ -1,9 +1,7 @@
 package review_test
 
 import (
-	"errors"
 	"fmt"
-	"os"
 	"reflect"
 	"slices"
 	"strings"
@@ -107,14 +105,7 @@ func TestStartRejectsSeedDiagrams(t *testing.T) {
 	for name, tt := range tests {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			st := openStore(t, t.TempDir(), review.DraftKey(fx.last))
-			_, _, err := review.Start(t.Context(), st, fx.last, review.Fresh{Seed: parseSeed(t, diagramsSeed(
-				diagram(node, ``), tt.diagram))})
-			assertStepProblems(t, err, "diagram 2: ")
-			assertStepProblems(t, err, tt.problem)
-			if fileExists(t, st.Path()) {
-				t.Fatal("a rejected seed wrote a draft")
-			}
+			assertSeedRefused(t, fx, diagramsSeed(diagram(node, ``), tt.diagram), "diagram 2: ", tt.problem)
 		})
 	}
 }
@@ -147,11 +138,7 @@ func TestStartSeedDiagramCountLimit(t *testing.T) {
 	for k := range diagrams {
 		diagrams[k] = diagram(`{"id": "a", "label": "A"}`, ``)
 	}
-	_, err := startSeed(t, fx, diagramsSeed(diagrams...))
-	se, ok := errors.AsType[*review.SeedError](err)
-	if !ok || !slices.ContainsFunc(se.Problems, func(p string) bool { return strings.Contains(p, "seed has 11 diagrams") }) {
-		t.Fatalf("err = %v; want it to name the diagram limit", err)
-	}
+	assertNamesLimit(t, fx, diagramsSeed(diagrams...), "seed has 11 diagrams")
 }
 
 // TestStartPlacesSeedDiagramsOnARestoredDraft covers REQ-CMT-017 and REQ-DRF-003: with a draft
@@ -159,21 +146,9 @@ func TestStartSeedDiagramCountLimit(t *testing.T) {
 func TestStartPlacesSeedDiagramsOnARestoredDraft(t *testing.T) {
 	t.Parallel()
 	fx := newFixture(t)
-	dir := t.TempDir()
-	s, _ := fx.start(t, dir, review.Seed{})
-	if err := s.SetSummary("kept"); err != nil {
-		t.Fatal(err)
-	}
-	if err := s.Close(); err != nil {
-		t.Fatal(err)
-	}
-	st := openStore(t, dir, review.DraftKey(fx.last))
-	s, o, err := review.Start(t.Context(), st, fx.last, review.Fresh{Seed: parseSeed(t, diagramsSeed(
+	s, o := startOnRestoredDraft(t, fx, diagramsSeed(
 		diagram(`{"id": "a", "label": "A", "files": ["missing.go"]}, {"id": "b", "label": "B", "files": ["old.go", "a.go"]}`,
-			`{"from": "a", "to": "b"}`)))})
-	if err != nil {
-		t.Fatalf("Start: %v", err)
-	}
+			`{"from": "a", "to": "b"}`)))
 	if got, want := o.DroppedSeedPaths(), []string{"missing.go"}; !slices.Equal(got, want) {
 		t.Errorf("DroppedSeedPaths = %q; want %q", got, want)
 	}
@@ -191,24 +166,9 @@ func TestStartPlacesSeedDiagramsOnARestoredDraft(t *testing.T) {
 // only file left the change keeps its label and edges.
 func TestRefreshPlacesDiagrams(t *testing.T) {
 	t.Parallel()
-	r := newRefreshRepo(t)
-	dir := t.TempDir()
-	snap := r.snapshot(t)
-	st := openStore(t, dir, review.DraftKey(snap))
-	s, _, err := review.Start(t.Context(), st, snap, review.Fresh{Seed: parseSeed(t, diagramsSeed(
+	s, next := refreshPastMovedFiles(t, diagramsSeed(
 		diagram(`{"id": "g", "label": "G", "files": ["gone.txt"]}, {"id": "o", "label": "O", "files": ["old.txt", "a.txt"]}`,
-			`{"from": "g", "to": "o", "label": "l"}`)))})
-	if err != nil {
-		t.Fatal(err)
-	}
-	write(r.git, "gone.txt", numbered("gone", 5))
-	if err := os.Rename(r.git.Path("old.txt"), r.git.Path("new.txt")); err != nil {
-		t.Fatal(err)
-	}
-	next := r.snapshot(t)
-	if _, err := s.Refresh(t.Context(), next, returns(openStore(t, dir, review.DraftKey(next)))); err != nil {
-		t.Fatalf("Refresh: %v", err)
-	}
+			`{"from": "g", "to": "o", "label": "l"}`)))
 	want := []review.Diagram{{
 		Title: "d",
 		Nodes: []review.DiagramNode{{ID: "g", Label: "G"}, {ID: "o", Label: "O", Files: []int{sourcetest.FileIndex(t, next, "new.txt"), sourcetest.FileIndex(t, next, "a.txt")}}},

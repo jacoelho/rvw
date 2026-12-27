@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/jacoelho/rvw/internal/review"
+	"github.com/jacoelho/rvw/internal/source"
 	"github.com/jacoelho/rvw/internal/source/sourcetest"
 )
 
@@ -31,6 +32,74 @@ func assertStepProblems(t *testing.T, err error, want ...string) {
 			t.Errorf("problem %d = %q; want it to contain %q", i, se.Problems[i], w)
 		}
 	}
+}
+
+// assertSeedRefused checks that Start refuses the seed document with one problem that contains each
+// of wants, and writes no draft.
+func assertSeedRefused(t *testing.T, fx *fixture, doc string, wants ...string) {
+	t.Helper()
+	st := openStore(t, t.TempDir(), review.DraftKey(fx.last))
+	_, _, err := review.Start(t.Context(), st, fx.last, review.Fresh{Seed: parseSeed(t, doc)})
+	for _, want := range wants {
+		assertStepProblems(t, err, want)
+	}
+	if fileExists(t, st.Path()) {
+		t.Fatal("a rejected seed wrote a draft")
+	}
+}
+
+// assertNamesLimit checks that Start refuses the seed document with a problem that contains want
+// among others.
+func assertNamesLimit(t *testing.T, fx *fixture, doc, want string) {
+	t.Helper()
+	_, err := startSeed(t, fx, doc)
+	se, ok := errors.AsType[*review.SeedError](err)
+	if !ok || !slices.ContainsFunc(se.Problems, func(p string) bool { return strings.Contains(p, want) }) {
+		t.Fatalf("err = %v; want it to name the limit: %q", err, want)
+	}
+}
+
+// startOnRestoredDraft starts a review with the seed document on a draft that an earlier session left.
+func startOnRestoredDraft(t *testing.T, fx *fixture, doc string) (*review.Session, review.Opening) {
+	t.Helper()
+	dir := t.TempDir()
+	s, _ := fx.start(t, dir, review.Seed{})
+	if err := s.SetSummary("kept"); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Close(); err != nil {
+		t.Fatal(err)
+	}
+	s, o, err := review.Start(t.Context(), openStore(t, dir, review.DraftKey(fx.last)), fx.last, review.Fresh{Seed: parseSeed(t, doc)})
+	if err != nil {
+		t.Fatalf("Start: %v", err)
+	}
+	if !o.Resumed() {
+		t.Fatal("Start did not resume the draft")
+	}
+	return s, o
+}
+
+// refreshPastMovedFiles starts a review with the seed document and refreshes it to a snapshot in which
+// gone.txt is no longer changed and old.txt is named new.txt.
+func refreshPastMovedFiles(t *testing.T, doc string) (*review.Session, *source.Snapshot) {
+	t.Helper()
+	r := newRefreshRepo(t)
+	dir := t.TempDir()
+	snap := r.snapshot(t)
+	s, _, err := review.Start(t.Context(), openStore(t, dir, review.DraftKey(snap)), snap, review.Fresh{Seed: parseSeed(t, doc)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	write(r.git, "gone.txt", numbered("gone", 5))
+	if err := os.Rename(r.git.Path("old.txt"), r.git.Path("new.txt")); err != nil {
+		t.Fatal(err)
+	}
+	next := r.snapshot(t)
+	if _, err := s.Refresh(t.Context(), next, returns(openStore(t, dir, review.DraftKey(next)))); err != nil {
+		t.Fatalf("Refresh: %v", err)
+	}
+	return s, next
 }
 
 func TestParseSeedStepsDocument(t *testing.T) {
@@ -100,14 +169,7 @@ func TestStartRejectsSeedSteps(t *testing.T) {
 	for name, tt := range tests {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			st := openStore(t, t.TempDir(), review.DraftKey(fx.last))
-			_, _, err := review.Start(t.Context(), st, fx.last, review.Fresh{Seed: parseSeed(t, stepsSeed(
-				`{"title": "fine", "files": ["a.go"]}`, tt.step))})
-			assertStepProblems(t, err, "step 2: ")
-			assertStepProblems(t, err, tt.problem)
-			if fileExists(t, st.Path()) {
-				t.Fatal("a rejected seed wrote a draft")
-			}
+			assertSeedRefused(t, fx, stepsSeed(`{"title": "fine", "files": ["a.go"]}`, tt.step), "step 2: ", tt.problem)
 		})
 	}
 }
@@ -119,11 +181,7 @@ func TestStartSeedStepCountLimit(t *testing.T) {
 	for k := range steps {
 		steps[k] = fmt.Sprintf(`{"title": "t", "files": ["p%d.go"]}`, k)
 	}
-	_, err := startSeed(t, fx, stepsSeed(steps...))
-	se, ok := errors.AsType[*review.SeedError](err)
-	if !ok || !slices.ContainsFunc(se.Problems, func(p string) bool { return strings.Contains(p, "seed has 501 steps") }) {
-		t.Fatalf("err = %v; want it to name the step limit", err)
-	}
+	assertNamesLimit(t, fx, stepsSeed(steps...), "seed has 501 steps")
 }
 
 // TestStartReportsCommentAndStepProblemsTogether: a bad comment and a bad step path are reported
@@ -142,25 +200,10 @@ func TestStartReportsCommentAndStepProblemsTogether(t *testing.T) {
 func TestStartPlacesSeedStepsOnARestoredDraft(t *testing.T) {
 	t.Parallel()
 	fx := newFixture(t)
-	dir := t.TempDir()
-	s, _ := fx.start(t, dir, review.Seed{})
-	if err := s.SetSummary("kept"); err != nil {
-		t.Fatal(err)
-	}
-	if err := s.Close(); err != nil {
-		t.Fatal(err)
-	}
-	st := openStore(t, dir, review.DraftKey(fx.last))
-	s, o, err := review.Start(t.Context(), st, fx.last, review.Fresh{Seed: parseSeed(t, stepsSeed(
+	s, o := startOnRestoredDraft(t, fx, stepsSeed(
 		`{"title": "gone", "files": ["missing.go"]}`,
 		`{"title": "kept", "files": ["old.go", "missing2.go", "a.go"]}`,
-	))})
-	if err != nil {
-		t.Fatalf("Start: %v", err)
-	}
-	if !o.Resumed() {
-		t.Fatal("Start did not resume the draft")
-	}
+	))
 	if got, want := o.DroppedSeedPaths(), []string{"missing.go", "missing2.go"}; !slices.Equal(got, want) {
 		t.Errorf("DroppedSeedPaths = %q; want %q", got, want)
 	}
@@ -174,26 +217,11 @@ func TestStartPlacesSeedStepsOnARestoredDraft(t *testing.T) {
 // the change is dropped, and a step left with no file is not kept.
 func TestRefreshPlacesSteps(t *testing.T) {
 	t.Parallel()
-	r := newRefreshRepo(t)
-	dir := t.TempDir()
-	snap := r.snapshot(t)
-	st := openStore(t, dir, review.DraftKey(snap))
-	s, _, err := review.Start(t.Context(), st, snap, review.Fresh{Seed: parseSeed(t, stepsSeed(
+	s, next := refreshPastMovedFiles(t, stepsSeed(
 		`{"title": "one", "files": ["gone.txt"]}`,
 		`{"title": "two", "note": "n", "files": ["old.txt", "a.txt"]}`,
 		`{"title": "three", "files": ["kept.txt"]}`,
-	))})
-	if err != nil {
-		t.Fatal(err)
-	}
-	write(r.git, "gone.txt", numbered("gone", 5))
-	if err := os.Rename(r.git.Path("old.txt"), r.git.Path("new.txt")); err != nil {
-		t.Fatal(err)
-	}
-	next := r.snapshot(t)
-	if _, err := s.Refresh(t.Context(), next, returns(openStore(t, dir, review.DraftKey(next)))); err != nil {
-		t.Fatalf("Refresh: %v", err)
-	}
+	))
 	want := []review.Step{
 		{Title: "two", Note: "n", Files: []int{sourcetest.FileIndex(t, next, "new.txt"), sourcetest.FileIndex(t, next, "a.txt")}},
 		{Title: "three", Files: []int{sourcetest.FileIndex(t, next, "kept.txt")}},

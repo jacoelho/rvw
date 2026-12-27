@@ -1,7 +1,6 @@
 package review_test
 
 import (
-	"errors"
 	"fmt"
 	"reflect"
 	"slices"
@@ -101,13 +100,7 @@ func TestStartRejectsSeedInterface(t *testing.T) {
 	for name, tt := range tests {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			st := openStore(t, t.TempDir(), review.DraftKey(fx.last))
-			_, _, err := review.Start(t.Context(), st, fx.last, review.Fresh{Seed: parseSeed(t, interfaceSeed(ok, tt.entry))})
-			assertStepProblems(t, err, "interface change 2: ")
-			assertStepProblems(t, err, tt.problem)
-			if fileExists(t, st.Path()) {
-				t.Fatal("a rejected seed wrote a draft")
-			}
+			assertSeedRefused(t, fx, interfaceSeed(ok, tt.entry), "interface change 2: ", tt.problem)
 		})
 	}
 }
@@ -134,11 +127,7 @@ func TestStartSeedInterfaceCountLimit(t *testing.T) {
 	for k := range entries {
 		entries[k] = fmt.Sprintf(`{"name": "n%d", "new": {"path": "add.go", "start": 1, "end": 1}}`, k)
 	}
-	_, err := startSeed(t, fx, interfaceSeed(entries...))
-	se, ok := errors.AsType[*review.SeedError](err)
-	if !ok || !slices.ContainsFunc(se.Problems, func(p string) bool { return strings.Contains(p, "seed has 501 interface changes") }) {
-		t.Fatalf("err = %v; want it to name the interface change limit", err)
-	}
+	assertNamesLimit(t, fx, interfaceSeed(entries...), "seed has 501 interface changes")
 }
 
 // TestValidateSeedInterface covers REQ-CMT-015: validation refuses what Start refuses.
@@ -156,24 +145,12 @@ func TestValidateSeedInterface(t *testing.T) {
 func TestStartPlacesSeedInterfaceOnARestoredDraft(t *testing.T) {
 	t.Parallel()
 	fx := newFixture(t)
-	dir := t.TempDir()
-	s, _ := fx.start(t, dir, review.Seed{})
-	if err := s.SetSummary("kept"); err != nil {
-		t.Fatal(err)
-	}
-	if err := s.Close(); err != nil {
-		t.Fatal(err)
-	}
-	st := openStore(t, dir, review.DraftKey(fx.last))
-	s, o, err := review.Start(t.Context(), st, fx.last, review.Fresh{Seed: parseSeed(t, interfaceSeed(
+	s, o := startOnRestoredDraft(t, fx, interfaceSeed(
 		`{"name": "first", "new": {"path": "add.go", "start": 1, "end": 1}}`,
 		`{"name": "stale", "new": {"path": "a.go", "start": 1, "end": 1}}`,
 		`{"name": "gone", "old": {"path": "missing.go", "start": 1, "end": 1}}`,
 		`{"name": "last", "old": {"path": "del.go", "start": 2, "end": 2}}`,
-	))})
-	if err != nil {
-		t.Fatalf("Start: %v", err)
-	}
+	))
 	if got, want := o.DroppedInterfaceChanges(), []string{"stale", "gone"}; !slices.Equal(got, want) {
 		t.Errorf("DroppedInterfaceChanges = %q; want %q", got, want)
 	}
