@@ -146,7 +146,7 @@ func TestChangedWordsAndSyntaxKeepTheText(t *testing.T) {
 	emoji := string(rune(0x1f600))
 	m.Show(reviewapi.File{}, reviewapi.FileDiff{Kind: reviewapi.KindText, Hunks: []reviewapi.Hunk{{Blocks: []reviewapi.Block{{
 		Add: []reviewapi.Line{{
-			New: 1, Text: emoji + " := old", Words: []worddiff.Range{{6, 9}},
+			New: 1, Text: emoji + " := old", Words: []worddiff.Range{{8, 11}},
 			Spans: reviewapi.Spans{{Text: emoji + " := "}, {Class: highlight.ClassKeyword, Text: "old"}},
 		}},
 	}}}}})

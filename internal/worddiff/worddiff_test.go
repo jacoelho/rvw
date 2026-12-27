@@ -6,13 +6,13 @@ import (
 	"slices"
 	"strings"
 	"testing"
-	"unicode/utf16"
+	"unicode/utf8"
 
 	"github.com/jacoelho/rvw/internal/worddiff"
 )
 
-// TestDiffKnownPairs covers literal cases: a one-word edit highlights only that word, in UTF-16
-// code units.
+// TestDiffKnownPairs covers literal cases: a one-word edit highlights only that word, in
+// bytes.
 func TestDiffKnownPairs(t *testing.T) {
 	t.Parallel()
 	tests := []struct {
@@ -24,11 +24,11 @@ func TestDiffKnownPairs(t *testing.T) {
 		{"inserted argument", "call(a)", "call(a, b)", nil, []worddiff.Range{{6, 9}}},
 		{"deleted word", "return x + y", "return x", []worddiff.Range{{8, 12}}, nil},
 		{"punctuation", "a.b", "a,b", []worddiff.Range{{1, 2}}, []worddiff.Range{{1, 2}}},
-		{"after accented letter", "café old", "café new", []worddiff.Range{{5, 8}}, []worddiff.Range{{5, 8}}},
-		{"after combining mark", "café old", "café new", []worddiff.Range{{6, 9}}, []worddiff.Range{{6, 9}}},
-		{"surrogate pair changed", "a 😀 b", "a 😃 b", []worddiff.Range{{2, 4}}, []worddiff.Range{{2, 4}}},
-		{"after surrogate pair", "😀 old", "😀 new", []worddiff.Range{{3, 6}}, []worddiff.Range{{3, 6}}},
-		{"CJK word", "値 is 古い", "値 is 新しい", []worddiff.Range{{5, 7}}, []worddiff.Range{{5, 8}}},
+		{"after accented letter", "café old", "café new", []worddiff.Range{{6, 9}}, []worddiff.Range{{6, 9}}},
+		{"after combining mark", "café old", "café new", []worddiff.Range{{7, 10}}, []worddiff.Range{{7, 10}}},
+		{"emoji changed", "a 😀 b", "a 😃 b", []worddiff.Range{{2, 6}}, []worddiff.Range{{2, 6}}},
+		{"after emoji", "😀 old", "😀 new", []worddiff.Range{{5, 8}}, []worddiff.Range{{5, 8}}},
+		{"CJK word", "値 is 古い", "値 is 新しい", []worddiff.Range{{7, 13}}, []worddiff.Range{{7, 16}}},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
@@ -42,18 +42,6 @@ func TestDiffKnownPairs(t *testing.T) {
 			}
 			checkRanges(t, tc.a, tc.b, ra, rb)
 		})
-	}
-}
-
-func TestBytes(t *testing.T) {
-	t.Parallel()
-	line := string([]rune{0x1f600, ' ', 0x5024}) + " old x"
-	got := []string{}
-	for _, r := range worddiff.Bytes(line, []worddiff.Range{{0, 2}, {3, 4}, {5, 8}, {9, 99}}) {
-		got = append(got, line[r[0]:r[1]])
-	}
-	if want := []string{string(rune(0x1f600)), string(rune(0x5024)), "old", "x"}; !slices.Equal(got, want) {
-		t.Errorf("the ranges cover %q, want %q", got, want)
 	}
 }
 
@@ -107,7 +95,7 @@ func TestDiffEditCap(t *testing.T) {
 }
 
 // TestDiffRangeProperties checks every result over a seeded corpus: ranges are sorted,
-// non-empty, disjoint, in bounds and never split a surrogate pair, and removing the ranged
+// non-empty, disjoint, in bounds and never split a character, and removing the ranged
 // spans from both lines leaves the same common text.
 func TestDiffRangeProperties(t *testing.T) {
 	t.Parallel()
@@ -168,9 +156,8 @@ func utf8Start(b byte) bool { return b&0xC0 != 0x80 }
 
 func checkRanges(t *testing.T, a, b string, ra, rb []worddiff.Range) {
 	t.Helper()
-	ua, ub := utf16.Encode([]rune(a)), utf16.Encode([]rune(b))
-	ca, okA := common(ua, ra)
-	cb, okB := common(ub, rb)
+	ca, okA := common(a, ra)
+	cb, okB := common(b, rb)
 	if !okA || !okB {
 		t.Errorf("Diff(%q, %q): invalid ranges %v, %v", a, b, ra, rb)
 		return
@@ -180,23 +167,19 @@ func checkRanges(t *testing.T, a, b string, ra, rb []worddiff.Range) {
 	}
 }
 
-// common removes the ranges from u and reports whether they are well formed.
-func common(u []uint16, rs []worddiff.Range) (string, bool) {
-	var out []uint16
+// common removes the ranges from s and reports whether they are well formed.
+func common(s string, rs []worddiff.Range) (string, bool) {
+	var out strings.Builder
 	pos := 0
 	for _, r := range rs {
-		if r[0] < pos || r[1] <= r[0] || r[1] > len(u) || splitsPair(u, r[0]) || splitsPair(u, r[1]) {
+		if r[0] < pos || r[1] <= r[0] || r[1] > len(s) || !utf8.ValidString(s[r[0]:r[1]]) {
 			return "", false
 		}
-		out = append(out, u[pos:r[0]]...)
+		out.WriteString(s[pos:r[0]])
 		pos = r[1]
 	}
-	out = append(out, u[pos:]...)
-	return string(utf16.Decode(out)), true
-}
-
-func splitsPair(u []uint16, i int) bool {
-	return i > 0 && i < len(u) && utf16.IsSurrogate(rune(u[i])) && u[i] >= 0xDC00
+	out.WriteString(s[pos:])
+	return out.String(), true
 }
 
 // TestDiffEditCapBoundary rewrites every word of a line, so the only common tokens are the
@@ -252,7 +235,7 @@ func wordRanges(s string) []worddiff.Range {
 
 // TestDiffIsMinimal checks Diff against a longest-common-subsequence oracle. Lines alternate
 // single word characters and single punctuation characters, so every character is its own
-// token and one UTF-16 unit: the characters left outside the ranges are the common tokens.
+// token and one byte: the characters left outside the ranges are the common tokens.
 // Diff must keep as many as the LCS and report ok exactly when the edit distance is within 256.
 func TestDiffIsMinimal(t *testing.T) {
 	t.Parallel()

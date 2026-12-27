@@ -7,7 +7,7 @@ type Files struct {
 
 // RankedFile is one file that matches a file search.
 type RankedFile struct {
-	// Ranges are the matched parts of the new path, or of the old path when Old is set: UTF-16
+	// Ranges are the matched parts of the new path, or of the old path when Old is set: byte
 	// offsets, each a start and an exclusive end. An empty query matches no part.
 	Ranges [][2]int `json:"ranges"`
 	// File is the index in Session.Files.

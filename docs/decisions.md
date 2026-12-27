@@ -45,7 +45,8 @@ per-line spans for viewed files.
 Refinement, decided by the repository owner 2026-11-05 ("could we have the backend do the calculations of the
 hunks?"): the server derives everything about a file's diff — line numbers, change blocks and their pairing, word
 changes and expandable gaps — and the browser only lays out rows. Word changes use Myers' O(ND) algorithm over tokens
-(`internal/worddiff`), capped at 256 edits per pair, with ranges in UTF-16 code units.
+(`internal/worddiff`), capped at 256 edits per pair, with ranges in bytes of the line; they were
+UTF-16 code units while a browser read them.
 
 Rejected:
 

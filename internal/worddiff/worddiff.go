@@ -4,7 +4,6 @@ package worddiff
 
 import (
 	"unicode"
-	"unicode/utf16"
 	"unicode/utf8"
 )
 
@@ -15,27 +14,8 @@ const MaxChars = 1000
 // their words adds nothing to the line's own deleted or added colour.
 const maxEdits = 256
 
-// Range is a changed span [start, end) in UTF-16 code units.
+// Range is a changed span [start, end) in bytes of its line.
 type Range [2]int
-
-// Bytes returns the byte ranges of s that rs covers.
-func Bytes(s string, rs []Range) [][2]int {
-	out := make([][2]int, 0, len(rs))
-	unit, at := 0, 0
-	offset := func(units int) int {
-		for at < len(s) && unit < units {
-			r, size := utf8.DecodeRuneInString(s[at:])
-			unit += utf16.RuneLen(r)
-			at += size
-		}
-		return at
-	}
-	for _, r := range rs {
-		from := offset(r[0])
-		out = append(out, [2]int{from, offset(r[1])})
-	}
-	return out
-}
 
 // Diff returns the changed ranges of a and b. ok is false when either line is longer than
 // MaxChars or the lines differ by more than maxEdits tokens.
@@ -184,28 +164,19 @@ func backtrack(trace []int, dist, n, m int) (keepA, keepB []bool) {
 	return keepA, keepB
 }
 
-// ranges merges adjacent changed tokens into UTF-16 ranges.
+// ranges merges adjacent changed tokens into ranges.
 func ranges(toks []string, keep []bool) []Range {
 	var out []Range
 	pos := 0
 	for i, t := range toks {
-		w := utf16Len(t)
 		if !keep[i] {
 			if n := len(out); n > 0 && out[n-1][1] == pos {
-				out[n-1][1] = pos + w
+				out[n-1][1] = pos + len(t)
 			} else {
-				out = append(out, Range{pos, pos + w})
+				out = append(out, Range{pos, pos + len(t)})
 			}
 		}
-		pos += w
+		pos += len(t)
 	}
 	return out
-}
-
-func utf16Len(s string) int {
-	n := 0
-	for _, r := range s {
-		n += utf16.RuneLen(r)
-	}
-	return n
 }

@@ -674,9 +674,7 @@ func TestMissingBlob(t *testing.T) {
 	}
 }
 
-// TestWordRangesAreUTF16 checks that word ranges index the line as UTF-16 code units, so a non-BMP
-// character before the change counts as two.
-func TestWordRangesAreUTF16(t *testing.T) {
+func TestWordRangesAreBytesOfTheLine(t *testing.T) {
 	t.Parallel()
 	repo := newTestRepo(t)
 	repo.write("w.txt", "\U0001F600 alpha\n")
@@ -693,11 +691,10 @@ func TestWordRangesAreUTF16(t *testing.T) {
 	if len(b.Del) != 1 || len(b.Add) != 1 {
 		t.Fatalf("block %+v, want one deleted and one added line", b)
 	}
-	// U+1F600 is two UTF-16 units and the space one, so the word starts at 3.
-	if want := [][2]int{{3, 8}}; !slices.Equal(b.Del[0].W, want) {
+	if want := [][2]int{{5, 10}}; !slices.Equal(b.Del[0].W, want) {
 		t.Errorf("deleted line ranges %v, want %v", b.Del[0].W, want)
 	}
-	if want := [][2]int{{3, 7}}; !slices.Equal(b.Add[0].W, want) {
+	if want := [][2]int{{5, 9}}; !slices.Equal(b.Add[0].W, want) {
 		t.Errorf("added line ranges %v, want %v", b.Add[0].W, want)
 	}
 }
