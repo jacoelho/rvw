@@ -2276,7 +2276,7 @@ an error. The router decodes parameters and bodies, limits body size, checks the
   session's end cancels the requests of clients that still read, so `unlessEnded` turns those errors into a 503 with a reason.
 - *Comments.* The body of a comment write has one of two shapes, chosen by its precondition header, so that handler reads the
   raw body. The headers are checked before the body.
-- *Parameters.* A missing, empty or malformed parameter gets 400, and every wrong parameter is named. A file index that does not exist gets 404.
+- *Parameters.* A missing, empty or malformed parameter gets 400, and every wrong parameter is named. A file index that names no file gets 404, also when it is not a number.
 - *Failed writes.* When a reply cannot be written, the router aborts the connection.
 
 Rejected:

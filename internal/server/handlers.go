@@ -114,11 +114,7 @@ func displayPath(f source.ChangedFile) func(string) string {
 // getSession returns the session document for the current generation, which the request does not name.
 func (s *Server) getSession(context.Context, h.Request[h.Empty]) (h.Response[reviewapi.Session], error) {
 	out, err := s.session(s.gen.Load())
-	if err != nil {
-		return h.Response[reviewapi.Session]{}, err
-	}
-	s.facts.sessionServed()
-	return h.OK(out), nil
+	return h.OK(out), err
 }
 
 func (s *Server) session(g *generation) (reviewapi.Session, error) {
@@ -672,7 +668,7 @@ func (s *Server) getStatus(ctx context.Context, r h.Request[h.Empty]) (h.Respons
 	var since int
 	var wsKnown, check bool
 	if err := r.Parse(func(p *h.Params) {
-		since = p.QueryOr("since", 0, strconv.Atoi)
+		since = p.QueryOr("since", 0, integer)
 		wsKnown, check = p.QueryOr("ws_known", false, flag), p.QueryOr("check", false, flag)
 	}); err != nil {
 		return h.Response[reviewapi.Status]{}, err
@@ -710,6 +706,14 @@ func flag(v string) (bool, error) {
 	default:
 		return false, fmt.Errorf(`%q is not "0" or "1"`, v)
 	}
+}
+
+func integer(v string) (int, error) {
+	n, err := strconv.Atoi(v)
+	if err != nil {
+		return 0, fmt.Errorf("%q is not an integer", v)
+	}
+	return n, nil
 }
 
 func lineNumber(v string) (int, error) {

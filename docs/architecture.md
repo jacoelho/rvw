@@ -255,7 +255,7 @@ Inside a boundary, values are trusted; there is no re-validation.
 Designed for at least 1,000 changed files of 10,000 lines each and up to 4,096 comments:
 
 - A file's patch and contents are read only when the UI asks for it. Every request handler that runs `git` takes one of
-  two file slots first: file and context views, line and range creates, quotes, content searches and the result preview. A search and a create take it once their input is valid. This bounds
+  two file slots first: file and context views, line and range creates, quotes, content searches and the result preview. A search, a create and a copy of an earlier comment take it once their input is valid. This bounds
   server memory to two files. A request still waiting for a slot when the session ends replies 503. Two paths take no
   slot: Finish, which the session phase serializes and which must not wait behind UI reads, and the change check,
   which runs one at a time and at most once per 10 s. A refresh takes no slot: it holds `refreshMu` exclusively, so no

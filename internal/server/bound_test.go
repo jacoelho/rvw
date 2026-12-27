@@ -61,3 +61,20 @@ func TestRefreshWaitsForBoundRequest(t *testing.T) {
 		t.Fatal(refused)
 	}
 }
+
+func TestAnalysisWaitsForTheSessionReply(t *testing.T) {
+	s := Server{facts: &factRuns{}}
+	served := func() bool {
+		s.facts.mu.Lock()
+		defer s.facts.mu.Unlock()
+		return s.facts.served
+	}
+	s.opening(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {
+		if served() {
+			t.Error("analysis may start before the session reply is written")
+		}
+	})).ServeHTTP(httptest.NewRecorder(), httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/api/session", nil))
+	if !served() {
+		t.Error("analysis may not start after the session reply")
+	}
+}

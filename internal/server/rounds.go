@@ -147,6 +147,10 @@ func (s *Server) postEarlierCopy(ctx context.Context, g *generation, r h.Request
 	if !ok {
 		return reviewapi.Comment{}, refuse(http.StatusNotFound, "unknown earlier comment")
 	}
+	if err := s.acquire(ctx); err != nil {
+		return reviewapi.Comment{}, err
+	}
+	defer s.release()
 	places, err := g.prior.StillApplies(ctx, c)
 	if err != nil {
 		return reviewapi.Comment{}, err

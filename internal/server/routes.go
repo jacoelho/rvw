@@ -50,7 +50,7 @@ func (s *Server) handler(addr string) (http.Handler, error) {
 	// Requests that read a generation's file indexes or facts, or write the draft, are bound to the
 	// generation the client shows, or ask a language server about it; the session document is the current one's. Status, cancel and
 	// presence are not: they work while a refresh runs and from a client showing any generation.
-	bound.Get("/api/session", s.getSession)
+	bound.Get("/api/session", s.getSession, h.Use(s.opening))
 	shown.Get("/api/draft", s.about(s.getDraft))
 	shown.Get("/api/arrangement", s.about(s.getArrangement))
 	shown.Get("/api/files", s.about(s.getFiles))
@@ -69,7 +69,7 @@ func (s *Server) handler(addr string) (http.Handler, error) {
 	shown.Post("/api/comments/delete", s.about(s.deleteComments))
 	shown.Put("/api/viewed", s.about(s.putViewed))
 	shown.Put("/api/hide-whitespace", s.about(s.putHideWhitespace))
-	shown.Post("/api/earlier/{eid}/copy", s.about(s.postEarlierCopy), slot)
+	shown.Post("/api/earlier/{eid}/copy", s.about(s.postEarlierCopy))
 	shown.Put("/api/summary", s.about(s.putSummary))
 	shown.Get("/api/result.md", s.about(s.getResult), slot)
 	shown.Post("/api/finish", s.about(s.postFinish))
@@ -124,6 +124,14 @@ func (s *Server) named(next http.Handler) http.Handler {
 			http.Error(w, refusal.Title, refusal.Status)
 			return
 		}
+		next.ServeHTTP(w, r)
+	})
+}
+
+// opening serves next, which replies with the session document, and only then lets background analysis start.
+func (s *Server) opening(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		defer s.facts.sessionServed()
 		next.ServeHTTP(w, r)
 	})
 }
