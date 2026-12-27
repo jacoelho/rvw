@@ -163,9 +163,10 @@ a `line` or `range` comment:
 - Ask at most five: those where a wrong choice does the most damage, even when one line holds the choice. Damage is greater
   when it reaches users or their data, cannot be undone, or stays unnoticed. Do not ask what the task, the code or a test
   already answers. With no open decision, ask nothing.
-- When you added something the task did not ask for, such as a feature, a setting or a dependency, use one of the five for all of
-  it: a `review` comment that lists each addition and asks whether to keep it. An addition that can do serious damage gets its own
-  question at its code instead.
+- When you added something the task did not ask for, such as a feature, a setting or a dependency, rank it with your other choices. An
+  addition that can do serious damage and ranks among the first four gets its own question at its code. Use one of the five for all
+  other additions: a `review` comment that lists them, the most harmful first, gives the place of each and the harm it can do, and asks
+  for each one whether to keep it.
 - Tell the human that they answer by editing the comment, which makes them its author. The edited text may still hold your
   question; act on the answer in it.
 - A question that is still an `agent` comment, or is missing from the result, is **unanswered**. Keep the choice you stated,

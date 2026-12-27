@@ -2098,15 +2098,18 @@ risky or large change another agent, which has not seen the author's reasoning, 
 
 On 2026-12-27 the owner asked for the five to be those where a wrong choice does the most damage. This changes only the skill text,
 so the contract revision stays. Each question says whom a wrong choice affects, whether it can be undone and whether anyone would
-notice. One line can hold such a choice, for example a permanent delete. Additions that the task did not ask for seldom do such
-damage, so one of the five questions lists them and asks whether to keep them.
+notice. One line can hold such a choice, for example a permanent delete. Additions that the task did not ask for are ranked with
+the other choices. One that can do serious damage and ranks among the first four gets its own question. One combined question, which
+counts towards the five, lists the others with their place and the harm each can do.
 
 A question left untouched is unanswered. The rule that a kept `agent` comment is accepted does not hold for it, because a human
 who overlooks a question has not agreed to anything.
 
 Rejected: **a question kind in the seed and the result.** Comments already carry a place, an author and an edit by the human. A new kind
 would change the seed, the draft, the result and the UI before anyone has used it. Rejected: **choosing the questions whose other
-answer would change the most code.** Large design choices then take the five places from short ones that do more damage.
+answer would change the most code.** Large design choices then take the five places from short ones that do more damage. Rejected:
+**an extra question for a dangerous addition without a rank.** The rule did not say which question gives way at the limit of five, and in
+trials agents left the dangerous addition in the combined list.
 
 ## Q-77 — Diagrams as pictures
 
