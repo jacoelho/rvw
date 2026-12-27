@@ -2107,11 +2107,19 @@ goes unnoticed, cannot be undone or can be repaired. It looks at everything that
 of the code and at its other comments. It calls something a repair only after it ran or traced the repair from the state that the
 failure leaves. The human judges the damage from such claims, and the agent ranks its decisions by them. It therefore keeps the ranked
 list of decisions it left out, also when another agent wrote the questions, and ranks them again when a correction changes the damage.
-It checks the claims of the three ranked just below the questions, which a correction can turn into questions, and of each one ranked
-low because its damage is believed to be repaired, noticed or impossible, which a wrong claim can hide. Checking every decision was
-rejected: on a large change the work has no limit, and most of it cannot change a question. Rules that applied while the agent wrote
-were not enough: in trials, questions still said that a record was lost while another file held it, or that a later run repairs a
-deletion that no later run finds.
+It checks the claims of the three ranked just below the questions, which a correction can turn into questions, and of up to five ranked
+low because their damage is believed to be repaired, noticed, impossible or without anyone affected, which a wrong claim can hide. It
+tells the human which decisions it left out because of an assumption, so that the human can judge the assumption. Checking every
+decision was rejected: on a large change the work has no limit, and most of it cannot change a question. Rules that applied while the
+agent wrote were not enough: in trials, questions still said that a record was lost while another file held it, or that a later run
+repairs a deletion that no later run finds.
+
+For a risky change, which includes one too large to read in one sitting, a fresh agent that wrote no part of the seed then tries to
+prove it wrong before the review starts, and the author of the seed corrects what does not hold. It checks the whole seed, also when
+there are no questions, because findings and notes make claims too. More rules for the writer had stopped helping: trials still found a
+wrong count, or an "only" with an exception, in comments that their writer had checked. The step reduced such statements in trials but
+did not remove them. With both helper agents, preparing a review took two to five times as long, so other changes go without it. The
+agent runs once, plus one check of the questions that it caused to change.
 
 A question left untouched is unanswered. The rule that a kept `agent` comment is accepted does not hold for it, because a human
 who overlooks a question has not agreed to anything.
