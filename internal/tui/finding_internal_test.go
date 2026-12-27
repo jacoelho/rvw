@@ -234,9 +234,7 @@ func TestSymbolsCloseWhileTheirFileLoadsAgain(t *testing.T) {
 	press(m, tea.KeyTab, 'S')
 	late := replyTo(&m.symbolsRead, m.showSymbols, reviewapi.Symbols{Entries: []reviewapi.Symbol{{Name: "Gone"}}}, nil)
 	has(t, m, "the symbols", symbolsTitle)
-	reload := draftWith(1)
-	reload.draft.HideWhitespace = true
-	_, load := m.Update(reload)
+	_, load := m.Update(draftOf(m, reviewapi.Draft{Draft: 1, HideWhitespace: true}))
 	runSlow(m, load)
 	lacks(t, m, "while the file loads", symbolsTitle)
 	m.Update(late)

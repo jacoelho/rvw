@@ -19,33 +19,16 @@ import (
 	"github.com/jacoelho/rvw/internal/tui/finish"
 )
 
-// The messages of finished changes to the review that are not about its comments.
-type (
-	viewedSaved struct {
-		err        error
-		files      []int
-		generation uint64
-		viewed     bool
-		next       bool // go on to the next file
-	}
-	whitespaceSaved struct {
-		err        error
-		generation uint64
-		hide       bool
-	}
-	refreshed struct {
-		err   error
-		reply reviewapi.Refresh
-	}
-	earlierCopied struct {
-		err        error
-		comment    reviewapi.Comment
-		generation uint64
-	}
-)
+// viewedMark is a change of which files count as viewed.
+type viewedMark struct {
+	files      []int
+	generation uint64
+	viewed     bool
+	next       bool // go on to the next file
+}
 
 // send queues a change, and says so when too many wait.
-func (m *root) send(change func(context.Context) reply) tea.Cmd {
+func (m *root) send(change func(context.Context) written) tea.Cmd {
 	cmd, ok := m.writes.add(change)
 	if !ok {
 		m.flash = tooBusy
@@ -55,39 +38,38 @@ func (m *root) send(change func(context.Context) reply) tea.Cmd {
 
 // toggleViewed marks the shown file viewed or not viewed, or every file of the group at the cursor of the list.
 func (m *root) toggleViewed() tea.Cmd {
-	msg := viewedSaved{generation: m.generation.ID(), next: true, files: []int{m.wanted}}
+	mark := viewedMark{generation: m.generation.ID(), next: true, files: []int{m.wanted}}
 	if _, files, ok := m.tree.Group(); ok && m.focus == panelList {
-		msg.files, msg.next = files, false
+		mark.files, mark.next = files, false
 	}
-	if len(msg.files) == 0 || msg.files[0] == none {
+	if len(mark.files) == 0 || mark.files[0] == none {
 		return nil
 	}
-	msg.viewed = slices.ContainsFunc(msg.files, func(i int) bool { return !m.facts.Viewed[i] })
+	mark.viewed = slices.ContainsFunc(mark.files, func(i int) bool { return !m.facts.Viewed[i] })
 	g := m.generation
-	return m.send(func(ctx context.Context) reply {
-		msg.err = g.SetViewed(ctx, msg.files, msg.viewed)
-		return msg
-	})
+	return m.send(saving(
+		func(ctx context.Context) error { return g.SetViewed(ctx, mark.files, mark.viewed) },
+		func(err error) tea.Cmd { return m.viewedSaved(mark, err) }))
 }
 
-func (m *root) viewedSaved(msg viewedSaved) tea.Cmd {
-	if msg.err != nil {
-		m.flash = "Not saved: " + msg.err.Error()
-		return m.readFailed(msg.err)
+func (m *root) viewedSaved(mark viewedMark, err error) tea.Cmd {
+	if err != nil {
+		m.flash = "Not saved: " + err.Error()
+		return m.readFailed(err)
 	}
-	if msg.generation != m.generation.ID() {
+	if mark.generation != m.generation.ID() {
 		return nil
 	}
 	viewed := maps.Clone(m.facts.Viewed)
-	for _, i := range msg.files {
-		if msg.viewed {
+	for _, i := range mark.files {
+		if mark.viewed {
 			viewed[i] = true
 		} else {
 			delete(viewed, i)
 		}
 	}
 	m.setViewed(slices.Collect(maps.Keys(viewed)))
-	if !msg.next || !msg.viewed || msg.files[0] != m.wanted {
+	if !mark.next || !mark.viewed || mark.files[0] != m.wanted {
 		return nil
 	}
 	m.tree.MoveToNext(func(i int) bool { return !m.facts.Viewed[i] })
@@ -97,20 +79,20 @@ func (m *root) viewedSaved(msg viewedSaved) tea.Cmd {
 func (m *root) refresh() tea.Cmd {
 	g := m.generation
 	m.flash = "Refreshing…"
-	return m.send(func(ctx context.Context) reply {
+	return m.send(func(ctx context.Context) written {
 		reply, err := g.Refresh(ctx)
-		return refreshed{err: err, reply: reply}
+		return written{show: func() tea.Cmd { return m.refreshed(reply, err) }}
 	})
 }
 
-func (m *root) refreshed(msg refreshed) tea.Cmd {
+func (m *root) refreshed(reply reviewapi.Refresh, err error) tea.Cmd {
 	m.flash = ""
 	switch {
-	case errors.Is(msg.err, reviewclient.ErrSuperseded):
-	case msg.err != nil:
-		m.flash = "Not refreshed: " + msg.err.Error()
-		return m.readFailed(msg.err)
-	case msg.reply.Unchanged:
+	case errors.Is(err, reviewclient.ErrSuperseded):
+	case err != nil:
+		m.flash = "Not refreshed: " + err.Error()
+		return m.readFailed(err)
+	case reply.Unchanged:
 		m.flash = "Nothing changed: the review already shows the current changes."
 		return nil
 	}
@@ -118,27 +100,26 @@ func (m *root) refreshed(msg refreshed) tea.Cmd {
 }
 
 func (m *root) toggleWhitespace() tea.Cmd {
-	msg := whitespaceSaved{generation: m.generation.ID(), hide: !m.session.HideWhitespace}
-	g := m.generation
-	return m.send(func(ctx context.Context) reply {
-		msg.err = g.SetHideWhitespace(ctx, msg.hide)
-		return msg
-	})
+	g, hide := m.generation, !m.session.HideWhitespace
+	return m.send(saving(
+		func(ctx context.Context) error { return g.SetHideWhitespace(ctx, hide) },
+		func(err error) tea.Cmd { return m.whitespaceSaved(g.ID(), hide, err) }))
 }
 
-func (m *root) whitespaceSaved(msg whitespaceSaved) tea.Cmd {
-	if msg.err != nil {
-		m.flash = "Not saved: " + msg.err.Error()
-		return m.readFailed(msg.err)
+func (m *root) whitespaceSaved(generation uint64, hide bool, err error) tea.Cmd {
+	if err != nil {
+		m.flash = "Not saved: " + err.Error()
+		return m.readFailed(err)
 	}
-	if msg.generation != m.generation.ID() {
+	if generation != m.generation.ID() {
 		return nil
 	}
+	cmd := m.setWhitespace(hide)
 	m.flash = "Whitespace changes are shown."
-	if msg.hide {
+	if m.session.HideWhitespace {
 		m.flash = "Whitespace-only changes are hidden."
 	}
-	return m.setWhitespace(msg.hide)
+	return cmd
 }
 
 // setWhitespace follows the review's setting to hide whitespace changes.
@@ -431,19 +412,19 @@ func (m *root) copyEarlier() tea.Cmd {
 		return nil
 	}
 	g, id := m.generation, "t-"+rand.Text()
-	return m.send(func(ctx context.Context) reply {
+	return m.send(func(ctx context.Context) written {
 		c, err := g.CopyEarlier(ctx, earlier, id)
-		return earlierCopied{err: err, comment: c, generation: g.ID()}
+		return written{lost: err, show: func() tea.Cmd { return m.earlierCopied(g.ID(), c, err) }}
 	})
 }
 
-func (m *root) earlierCopied(msg earlierCopied) tea.Cmd {
-	if msg.err != nil {
-		m.flash = "Not copied: " + msg.err.Error()
-		return m.readFailed(msg.err)
+func (m *root) earlierCopied(generation uint64, c reviewapi.Comment, err error) tea.Cmd {
+	if err != nil {
+		m.flash = "Not copied: " + err.Error()
+		return m.readFailed(err)
 	}
-	if msg.generation == m.generation.ID() {
-		m.putComment(msg.comment)
+	if generation == m.generation.ID() {
+		m.putComment(c)
 		m.flash = "Copied the comment into your review."
 	}
 	return nil

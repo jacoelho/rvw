@@ -12,25 +12,30 @@ import (
 // maxWrites bounds the changes that wait for the server.
 const maxWrites = 64
 
-// reply is the message of a finished request.
-type reply interface {
-	// lost returns the error that kept a change of the human from the server, or nil.
-	lost() error
+// written is the message of a finished change, or of a finished read of the draft.
+type written struct {
+	lost error          // kept a change of the human from the server; a read or a refresh that fails loses nothing
+	show func() tea.Cmd // runs in Update
 }
 
-// written wraps the reply of a finished write.
-type written struct{ msg reply }
+// saving returns the request of a change that the server answers without a value. In Update, show gets its error.
+func saving(change func(context.Context) error, show func(error) tea.Cmd) func(context.Context) written {
+	return func(ctx context.Context) written {
+		err := change(ctx)
+		return written{lost: err, show: func() tea.Cmd { return show(err) }}
+	}
+}
 
 // writer sends the changes of the draft, and the reads of it, one at a time and in order. So a reply never
 // shows an older draft than the reply before it. Only Update uses it, and finish after the last Update.
 type writer struct {
 	ctx     context.Context
-	running func() reply // nil when nothing runs
-	queue   []func(context.Context) reply
+	running func() written // nil when nothing runs
+	queue   []func(context.Context) written
 }
 
 // add queues a request. It returns false when too many wait.
-func (w *writer) add(send func(context.Context) reply) (tea.Cmd, bool) {
+func (w *writer) add(send func(context.Context) written) (tea.Cmd, bool) {
 	if len(w.queue) >= maxWrites {
 		return nil, false
 	}
@@ -49,9 +54,9 @@ func (w *writer) next() tea.Cmd {
 	}
 	send := w.queue[0]
 	w.queue = w.queue[1:]
-	run := sync.OnceValue(func() reply { return send(w.ctx) })
+	run := sync.OnceValue(func() written { return send(w.ctx) })
 	w.running = run
-	return func() tea.Msg { return written{run()} }
+	return func() tea.Msg { return run() }
 }
 
 // finish completes what is running and queued, and calls cancel when that takes longer than limit. Its error is about
@@ -59,9 +64,9 @@ func (w *writer) next() tea.Cmd {
 func (w *writer) finish(limit time.Duration, cancel context.CancelFunc) error {
 	defer time.AfterFunc(limit, cancel).Stop()
 	var failed []error
-	count := func(r reply) {
-		if err := r.lost(); err != nil {
-			failed = append(failed, err)
+	count := func(w written) {
+		if w.lost != nil {
+			failed = append(failed, w.lost)
 		}
 	}
 	if w.running != nil {
@@ -75,16 +80,3 @@ func (w *writer) finish(limit time.Duration, cancel context.CancelFunc) error {
 	}
 	return fmt.Errorf("%d of the last changes failed: %w", len(failed), failed[0])
 }
-
-func (m commentSaved) lost() error    { return m.err }
-func (m commentDeleted) lost() error  { return m.err }
-func (m viewedSaved) lost() error     { return m.err }
-func (m whitespaceSaved) lost() error { return m.err }
-func (m earlierCopied) lost() error   { return m.err }
-func (m finishDone) lost() error      { return m.err }
-func (m allDeleted) lost() error      { return m.err }
-func (m discarded) lost() error       { return m.err }
-
-// A read or a refresh that fails loses nothing.
-func (draftLoaded) lost() error { return nil }
-func (refreshed) lost() error   { return nil }

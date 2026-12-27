@@ -158,7 +158,7 @@ func TestHeaderShowsTotalsAndHiddenWhitespace(t *testing.T) {
 		{I: 0, Added: 4, Deleted: 1}, {I: 1, Added: 1, Deleted: 2},
 	}}})
 	has(t, m, "a counted review", "+5 -3")
-	m.Update(whitespaceSaved{generation: 1, hide: true})
+	finished(m, func() tea.Cmd { return m.whitespaceSaved(1, true, nil) })
 	press(m, 'j')
 	has(t, m, "whitespace hidden, after another key", "whitespace hidden")
 }

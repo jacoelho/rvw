@@ -95,7 +95,7 @@ func TestClickDoesNotLoseText(t *testing.T) {
 func TestClickInFinish(t *testing.T) {
 	t.Parallel()
 	m := reading(t, "a.txt")
-	m.setComments(draftWith(1, onFile("one", 0, 1, "first"), onFile("two", 0, 1, "second")).draft.Comments)
+	m.setComments([]reviewapi.Comment{onFile("one", 0, 1, "first"), onFile("two", 0, 1, "second")})
 	send(m, tea.KeyPressMsg{Code: 's', Mod: tea.ModCtrl})
 	clickOn(t, m, "second")
 	if c, _ := m.finish.view.Comment(); c.ID != "two" || m.finish.view.Focus() != finish.Comments {

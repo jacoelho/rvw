@@ -175,19 +175,7 @@ func (m *root) update(msg tea.Msg) tea.Cmd {
 	case tea.MouseMsg:
 		return m.mouse(msg)
 	case written:
-		return tea.Batch(m.writes.next(), m.update(msg.msg))
-	case draftLoaded:
-		return m.showDraft(msg)
-	case commentSaved:
-		return m.commentSaved(msg)
-	case commentDeleted:
-		return m.commentDeleted(msg)
-	case finishDone:
-		return m.finishDone(msg)
-	case allDeleted:
-		return m.allDeleted(msg)
-	case discarded:
-		return m.discarded(msg)
+		return tea.Batch(m.writes.next(), msg.show())
 	case lastCopied:
 		m.lastCopied(msg)
 	case holdEnded:
@@ -203,14 +191,6 @@ func (m *root) update(msg tea.Msg) tea.Cmd {
 		if msg.number == msg.to.number {
 			msg.show()
 		}
-	case viewedSaved:
-		return m.viewedSaved(msg)
-	case whitespaceSaved:
-		return m.whitespaceSaved(msg)
-	case refreshed:
-		return m.refreshed(msg)
-	case earlierCopied:
-		return m.earlierCopied(msg)
 	case statusDue:
 		return m.loadStatus()
 	case statusLoaded:

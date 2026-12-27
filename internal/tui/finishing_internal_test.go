@@ -19,8 +19,8 @@ import (
 	"github.com/jacoelho/rvw/internal/tui/finish"
 )
 
-// finishingReview returns a root whose requests reach serve, and the list of those requests.
-func finishingReview(t *testing.T, serve http.HandlerFunc) (*root, *[]string) {
+// serving makes the requests of m reach serve, and returns the list of those requests.
+func serving(t *testing.T, m *root, serve http.HandlerFunc) *[]string {
 	t.Helper()
 	var asked []string
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -36,14 +36,21 @@ func finishingReview(t *testing.T, serve http.HandlerFunc) (*root, *[]string) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	m := reading(t, "a.go", "b.go")
 	m.client, m.generation = client, client.At(1)
+	return &asked
+}
+
+// finishingReview returns a root whose requests reach serve, and the list of those requests.
+func finishingReview(t *testing.T, serve http.HandlerFunc) (*root, *[]string) {
+	t.Helper()
+	m := reading(t, "a.go", "b.go")
+	asked := serving(t, m, serve)
 	m.copyText = func(_ context.Context, text string) error {
-		asked = append(asked, "copy "+text)
+		*asked = append(*asked, "copy "+text)
 		return nil
 	}
-	m.Update(draftWith(1, onFile("a", 0, 3, "first"), onFile("b", 1, 5, "second")))
-	return m, &asked
+	m.Update(draftWith(m, 1, onFile("a", 0, 3, "first"), onFile("b", 1, 5, "second")))
+	return m, asked
 }
 
 // deliver answers the requests of a review that finish ends with d.
@@ -158,14 +165,14 @@ func TestCopyAndSend(t *testing.T) {
 func TestEndOfTheReviewWaitsForTheDelivery(t *testing.T) {
 	t.Parallel()
 	for name, c := range map[string]struct {
-		done finishDone
+		done outcome
 		want string
 	}{
 		"not delivered": {
-			finishDone{goal: goalSend, asked: true, delivery: reviewapi.Delivery{Error: "the review result was not delivered: pipe", Markdown: "# Review"}},
+			outcome{goal: goalSend, asked: true, delivery: reviewapi.Delivery{Error: "the review result was not delivered: pipe", Markdown: "# Review"}},
 			"c copy review",
 		},
-		"no reply": {finishDone{goal: goalSend, asked: true, failed: "Not sent", err: io.ErrUnexpectedEOF}, "before it said whether"},
+		"no reply": {outcome{goal: goalSend, asked: true, failed: "Not sent", err: io.ErrUnexpectedEOF}, "before it said whether"},
 	} {
 		m, _ := finishingReview(t, deliver(t, reviewapi.Delivery{}))
 		save(m)
@@ -173,7 +180,7 @@ func TestEndOfTheReviewWaitsForTheDelivery(t *testing.T) {
 		if cmd := m.update(holdEnded{reviewclient.ErrEnded}); cmd != nil {
 			t.Errorf("%s: the program ends before the reply of the send", name)
 		}
-		if cmd := m.update(written{c.done}); cmd != nil {
+		if cmd := m.update(written{show: func() tea.Cmd { return m.finishDone(c.done) }}); cmd != nil {
 			t.Errorf("%s: the program ends before the human read about it", name)
 		}
 		m.resize()
@@ -230,7 +237,7 @@ func TestDeleteAllShown(t *testing.T) {
 	m, asked := finishingReview(t, func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(status) })
 	mine := onFile("mine", 0, 1, "mine")
 	mine.Author = reviewapi.Human
-	m.Update(draftWith(2, onFile("a", 0, 3, "first"), mine, onFile("b", 1, 5, "second")))
+	m.Update(draftWith(m, 2, onFile("a", 0, 3, "first"), mine, onFile("b", 1, 5, "second")))
 	save(m)
 	press(m, tea.KeyTab, 'a', 'X')
 	if got := shownText(m); !strings.Contains(got, "Delete 2 comments?") {
@@ -242,7 +249,7 @@ func TestDeleteAllShown(t *testing.T) {
 	if got := shownText(m); !strings.Contains(got, "Nothing is deleted") || len(m.session.Comments) != 3 {
 		t.Fatalf("after a stale delete %d comments are left and the screen is\n%s", len(m.session.Comments), got)
 	}
-	m.Update(written{draftWith(3, onFile("a", 0, 4, "first"), mine, onFile("b", 1, 5, "second"))})
+	m.Update(draftWith(m, 3, onFile("a", 0, 4, "first"), mine, onFile("b", 1, 5, "second")))
 	status = http.StatusNoContent
 	m.askDeleteAll()
 	m.dialog = dialogNone
@@ -267,7 +274,7 @@ func TestEditInFinishStaysThere(t *testing.T) {
 	save(m)
 	changed := onFile("b", 1, 6, "second!")
 	changed.Order = [4]int64{1}
-	m.Update(commentSaved{comment: changed, generation: 1})
+	finished(m, func() tea.Cmd { return m.commentSaved(1, changed, nil) })
 	if c, _ := m.finish.view.Comment(); m.editor != nil || c.Body != "second!" {
 		t.Errorf("after the save the cursor is on %q, the editor is open: %v", c.Body, m.editor != nil)
 	}
@@ -281,14 +288,12 @@ func TestSummaryFromElsewhere(t *testing.T) {
 	t.Parallel()
 	m, _ := finishingReview(t, deliver(t, reviewapi.Delivery{}))
 	save(m)
-	theirs := draftLoaded{generation: 1, draft: reviewapi.Draft{Draft: 5, Summary: "theirs"}}
-	m.Update(theirs)
+	m.Update(draftOf(m, reviewapi.Draft{Draft: 5, Summary: "theirs"}))
 	if got := m.finish.summary.Text(); got != "theirs" {
 		t.Errorf("an untouched summary shows %q, want theirs", got)
 	}
 	press(m, '!')
-	theirs.draft.Summary = "again"
-	m.Update(theirs)
+	m.Update(draftOf(m, reviewapi.Draft{Draft: 5, Summary: "again"}))
 	if got := m.finish.summary.Text(); got != "theirs!" {
 		t.Errorf("a summary being written became %q", got)
 	}
@@ -321,7 +326,7 @@ func TestFinishFillsTheTerminalAtEverySize(t *testing.T) {
 func TestSummaryWithControlCharactersChangesOnlyWithAnEdit(t *testing.T) {
 	t.Parallel()
 	m, _ := finishingReview(t, deliver(t, reviewapi.Delivery{}))
-	m.Update(draftLoaded{generation: 1, draft: reviewapi.Draft{Draft: 5, Summary: "a\x1b[31mb"}})
+	m.Update(draftOf(m, reviewapi.Draft{Draft: 5, Summary: "a\x1b[31mb"}))
 	save(m)
 	m.View()
 	has(t, m, "the opened summary", "cannot hold", "a[31mb")

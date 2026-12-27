@@ -15,24 +15,6 @@ import (
 	"github.com/jacoelho/rvw/internal/tui/diffview"
 )
 
-// The messages of finished writes and draft reads.
-type (
-	draftLoaded struct {
-		err        error
-		draft      reviewapi.Draft
-		generation uint64
-	}
-	commentSaved struct {
-		err        error
-		comment    reviewapi.Comment
-		generation uint64
-	}
-	commentDeleted struct {
-		err error
-		id  string
-	}
-)
-
 // editor is an open editor and the comment that its text is for.
 type editor struct {
 	text    *composer.Model
@@ -191,14 +173,16 @@ func (m *root) save() tea.Cmd {
 		at = placement(m.fileAt(e.path), e.at)
 	}
 	g, id, version := m.generation, e.id, e.version
-	cmd, ok := m.writes.add(func(ctx context.Context) reply {
-		out := commentSaved{generation: g.ID()}
+	show := func(c reviewapi.Comment, err error) tea.Cmd { return m.commentSaved(g.ID(), c, err) }
+	cmd, ok := m.writes.add(func(ctx context.Context) written {
+		var c reviewapi.Comment
+		var err error
 		if version == 0 {
-			out.comment, out.err = g.CreateComment(ctx, id, at, body)
+			c, err = g.CreateComment(ctx, id, at, body)
 		} else {
-			out.comment, out.err = g.UpdateComment(ctx, id, version, body)
+			c, err = g.UpdateComment(ctx, id, version, body)
 		}
-		return out
+		return written{lost: err, show: func() tea.Cmd { return show(c, err) }}
 	})
 	if !ok {
 		e.text.Notify(tooBusy)
@@ -222,31 +206,31 @@ func placement(file int, at diffview.Lines) reviewapi.Placement {
 	return p
 }
 
-func (m *root) commentSaved(msg commentSaved) tea.Cmd {
+func (m *root) commentSaved(generation uint64, c reviewapi.Comment, err error) tea.Cmd {
 	e := m.editor
 	e.saving = false
 	switch {
-	case errors.Is(msg.err, reviewclient.ErrEnded):
-		return m.end(msg.err)
-	case errors.Is(msg.err, reviewclient.ErrStaleEdit):
+	case errors.Is(err, reviewclient.ErrEnded):
+		return m.end(err)
+	case errors.Is(err, reviewclient.ErrStaleEdit):
 		e.saving, e.stale = true, true
 		return m.readDraft()
-	case errors.Is(msg.err, reviewclient.ErrSuperseded):
+	case errors.Is(err, reviewclient.ErrSuperseded):
 		e.text.Notify("Not saved: the change under review was refreshed. Save again.")
 		return nil
-	case msg.err != nil:
-		e.text.Notify("Not saved: " + msg.err.Error())
+	case err != nil:
+		e.text.Notify("Not saved: " + err.Error())
 		return nil
 	}
-	if msg.generation == m.generation.ID() {
-		m.putComment(msg.comment)
+	if generation == m.generation.ID() {
+		m.putComment(c)
 	}
 	edited := e.version != 0
 	m.closeEditor()
 	if m.finish != nil {
-		m.finish.view.Select(msg.comment.ID)
+		m.finish.view.Select(c.ID)
 	} else if edited {
-		m.diff.GoToComment(msg.comment.ID)
+		m.diff.GoToComment(c.ID)
 	}
 	return nil
 }
@@ -267,21 +251,21 @@ func (m *root) askDelete() {
 
 func (m *root) deleteComment() tea.Cmd {
 	g, id, version := m.generation, m.deleting.ID, m.deleting.Version
-	return m.send(func(ctx context.Context) reply {
-		return commentDeleted{id: id, err: g.DeleteComment(ctx, id, version)}
-	})
+	return m.send(saving(
+		func(ctx context.Context) error { return g.DeleteComment(ctx, id, version) },
+		func(err error) tea.Cmd { return m.commentDeleted(id, err) }))
 }
 
-func (m *root) commentDeleted(msg commentDeleted) tea.Cmd {
+func (m *root) commentDeleted(id string, err error) tea.Cmd {
 	switch {
-	case msg.err == nil:
-		m.setComments(slices.DeleteFunc(slices.Clone(m.session.Comments), func(c reviewapi.Comment) bool { return c.ID == msg.id }))
-	case errors.Is(msg.err, reviewclient.ErrStaleEdit), errors.Is(msg.err, reviewclient.ErrSuperseded):
+	case err == nil:
+		m.setComments(slices.DeleteFunc(slices.Clone(m.session.Comments), func(c reviewapi.Comment) bool { return c.ID == id }))
+	case errors.Is(err, reviewclient.ErrStaleEdit), errors.Is(err, reviewclient.ErrSuperseded):
 		m.flash = "Not deleted: the comment has changed. Read it again first."
 		return m.readDraft()
 	default:
-		m.flash = "Not deleted: " + msg.err.Error()
-		return m.readFailed(msg.err)
+		m.flash = "Not deleted: " + err.Error()
+		return m.readFailed(err)
 	}
 	return nil
 }
@@ -289,43 +273,44 @@ func (m *root) commentDeleted(msg commentDeleted) tea.Cmd {
 // readDraft loads the draft after the writes that are queued. When too many are, the next status asks again.
 func (m *root) readDraft() tea.Cmd {
 	g := m.generation
-	cmd, ok := m.writes.add(func(ctx context.Context) reply {
+	show := func(d reviewapi.Draft, err error) tea.Cmd { return m.showDraft(g.ID(), d, err) }
+	cmd, ok := m.writes.add(func(ctx context.Context) written {
 		d, err := g.Draft(ctx)
-		return draftLoaded{err: err, draft: d, generation: g.ID()}
+		return written{show: func() tea.Cmd { return show(d, err) }}
 	})
 	m.draftAsked = ok
 	return cmd
 }
 
-func (m *root) showDraft(msg draftLoaded) tea.Cmd {
+func (m *root) showDraft(generation uint64, d reviewapi.Draft, err error) tea.Cmd {
 	m.draftAsked = false
 	e := m.editor
 	stale := e != nil && e.stale
 	if stale {
 		e.saving, e.stale = false, false
 	}
-	if msg.err != nil || msg.generation != m.generation.ID() {
+	if err != nil || generation != m.generation.ID() {
 		if stale {
 			e.text.Notify("Not saved: the comment has changed elsewhere. Save again.")
 		}
-		return m.readFailed(msg.err)
+		return m.readFailed(err)
 	}
-	m.draft = msg.draft.Draft
-	m.setViewed(msg.draft.Viewed)
-	m.setSummary(msg.draft.Summary)
-	m.setComments(msg.draft.Comments)
-	reload := m.setWhitespace(msg.draft.HideWhitespace)
+	m.draft = d.Draft
+	m.setViewed(d.Viewed)
+	m.setSummary(d.Summary)
+	m.setComments(d.Comments)
+	reload := m.setWhitespace(d.HideWhitespace)
 	if !stale {
 		return reload
 	}
-	i := slices.IndexFunc(msg.draft.Comments, func(c reviewapi.Comment) bool { return c.ID == e.id })
+	i := slices.IndexFunc(d.Comments, func(c reviewapi.Comment) bool { return c.ID == e.id })
 	if i < 0 {
 		e.id, e.version = "t-"+rand.Text(), 0
 		e.text.Retitle(e.title())
 		e.text.Notify("Not saved: the comment was deleted elsewhere. Save again to add it.")
 		return reload
 	}
-	e.version = msg.draft.Comments[i].Version
+	e.version = d.Comments[i].Version
 	e.text.Notify("Not saved: the comment was changed elsewhere. Save again to replace it.")
 	return reload
 }
