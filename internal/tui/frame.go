@@ -195,8 +195,8 @@ func (m *root) frame() string {
 		return m.searchBox(screen)
 	case dialogSymbols:
 		return m.symbolsBox(screen)
-	case dialogDefinitions:
-		return m.definitionsBox(screen)
+	case dialogNamesOnLine:
+		return m.namesOnLineBox(screen)
 	case dialogCode:
 		return m.codeBox(screen)
 	case dialogNone:
