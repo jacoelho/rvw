@@ -23,7 +23,6 @@ type FileDiff struct { //nolint:govet // fieldalignment: field order is the JSON
 	// WsOnly has one entry per hunk; present only when asked for and computed.
 	WsOnly     []bool             `json:"ws_only,omitzero"`
 	SinceAdded [][2]int           `json:"since_added,omitzero"`
-	Symbols    *Symbols           `json:"symbols,omitzero"`
 	Earlier    []EarlierPlacement `json:"earlier"`
 }
 
@@ -146,28 +145,24 @@ type ContextLines struct {
 	Highlighted bool   `json:"highlighted"`
 }
 
-// Symbols lists a Go file's changed declarations, or says why there are none.
+// Symbols is the reply of GET /api/file/symbols: a file's changed declarations, or why they are not
+// known.
 type Symbols struct {
 	Unavailable string   `json:"unavailable,omitzero"`
 	Entries     []Symbol `json:"entries"`
 	Omitted     int      `json:"omitted"`
 }
 
-// Symbol is one changed declaration. Header, Body and Doc say which parts changed.
+// Symbol is one changed declaration. Only one side is set when the other has no declaration to pair it with.
 type Symbol struct {
-	Old    *SymbolSite `json:"old,omitzero"`
-	New    *SymbolSite `json:"new,omitzero"`
-	Name   string      `json:"name"`
-	Header bool        `json:"header"`
-	Body   bool        `json:"body"`
-	Doc    bool        `json:"doc"`
+	Old  *SymbolSite `json:"old,omitzero"`
+	New  *SymbolSite `json:"new,omitzero"`
+	Name string      `json:"name"`
 }
 
-// SymbolSite is a declaration's first and last lines on one side. First is the first changed line
-// of the body, 0 when none changed there.
+// SymbolSite is where a declaration is on one side. Line has its name. First is the first changed
+// line of its own, not of a declaration listed inside it, or Line when there is none.
 type SymbolSite struct {
-	Header [2]int `json:"header"`
-	Body   [2]int `json:"body,omitzero"`
-	Doc    [2]int `json:"doc,omitzero"`
-	First  int    `json:"first,omitzero"`
+	Line  int `json:"line"`
+	First int `json:"first"`
 }

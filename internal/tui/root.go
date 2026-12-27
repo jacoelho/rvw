@@ -79,6 +79,7 @@ type root struct { //nolint:govet // fieldalignment: grouped by what the fields 
 	contextRead  read
 	rowsRead     read
 	searchRead   read
+	symbolsRead  read
 	pageRead     read
 	quoteRead    read
 	packagesRead read
@@ -199,6 +200,8 @@ func (m *root) update(msg tea.Msg) tea.Cmd {
 		}
 	case contextLoaded:
 		return m.contextLoaded(msg)
+	case symbolsLoaded:
+		return m.symbolsLoaded(msg)
 	case filesFound:
 		return m.filesFound(msg)
 	case matchesFound:
@@ -311,7 +314,7 @@ func (m *root) showReview(msg reviewLoaded) tea.Cmd {
 	m.showNoFile(loadingText)
 	m.outdated, m.movedClosed, m.roundClosed, m.scope = false, false, false, reviewapi.ScopeSince
 	m.whitespace, m.whitespaceDone = nil, false
-	for _, r := range []*read{&m.fileRead, &m.contextRead, &m.rowsRead, &m.searchRead, &m.pageRead, &m.quoteRead, &m.packagesRead} {
+	for _, r := range []*read{&m.fileRead, &m.contextRead, &m.rowsRead, &m.searchRead, &m.symbolsRead, &m.pageRead, &m.quoteRead, &m.packagesRead} {
 		r.stop()
 	}
 	for i := range m.drawingReads {
@@ -388,7 +391,7 @@ func (m *root) follow() tea.Cmd {
 func (m *root) showNoFile(text string) {
 	m.shown, m.placeholder = none, text
 	if m.dialog == dialogSymbols {
-		m.dialog = dialogNone
+		m.closeDialog()
 	}
 }
 
@@ -402,12 +405,13 @@ func (m *root) showFile(msg fileLoaded) tea.Cmd {
 		return m.readFailed(msg.err)
 	}
 	m.shown, m.file = m.wanted, msg.diff
-	if m.dialog == dialogSymbols && m.file.Symbols == nil {
-		m.dialog = dialogNone
-	}
 	m.diff.Show(m.session.Files[m.shown], msg.diff)
 	m.showComments()
-	return m.arrive()
+	arrived := m.arrive()
+	if m.dialog == dialogSymbols {
+		return tea.Batch(arrived, m.loadSymbols())
+	}
+	return arrived
 }
 
 func (m *root) applyStatus(msg statusLoaded) tea.Cmd {
@@ -702,7 +706,7 @@ func (m *root) actOnReview(a action) tea.Cmd {
 	case actOpenFound:
 		return m.chooseFound()
 	case actSymbols:
-		m.openSymbols()
+		return m.openSymbols()
 	case actOpenSymbol:
 		return m.openSymbol()
 	case actOtherSide:
@@ -769,7 +773,7 @@ func (m *root) move(n int) tea.Cmd {
 	case dialogSearch:
 		m.search.Move(n)
 	case dialogSymbols:
-		m.symbols.row = rows.Clamp(m.symbols.row+n, len(m.file.Symbols.Entries))
+		m.symbols.row = rows.Clamp(m.symbols.row+n, len(m.symbols.list.Entries))
 	case dialogFiles:
 		m.choice.at = rows.Clamp(m.choice.at+n, len(m.choice.files))
 	case dialogNeighbours:

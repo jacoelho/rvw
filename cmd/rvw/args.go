@@ -27,6 +27,7 @@ Options:
   --json             print the review result as JSON instead of Markdown
   --seed <file|->    add agent comments from a JSON seed document (- reads stdin;
                      name a file starting with - as ./-x)
+  --no-lsp           do not start language servers; changed symbols are then not available
   -h, --help         show this help
 
 Started by a person in a terminal, rvw shows the review there. Started by an agent in Rex or herdr,
@@ -59,6 +60,7 @@ const (
 	wordAttach     = "attach"
 	optUncommitted = "--uncommitted"
 	optJSON        = "--json"
+	optNoLSP       = "--no-lsp"
 	optSeed        = "--seed"
 	optSeedJoined  = optSeed + "="
 	optHelp        = "--help"
@@ -72,6 +74,7 @@ type command struct {
 	request  request
 	mode     mode
 	format   format
+	noLSP    bool
 }
 
 // requestKind says how much of the source the command line settles.
@@ -104,7 +107,7 @@ const (
 // argument after "branch" is the base ref unless it is one of these.
 func isOption(tok string) bool {
 	switch tok {
-	case optUncommitted, optJSON, optSeed, optHelpShort, optHelp:
+	case optUncommitted, optJSON, optNoLSP, optSeed, optHelpShort, optHelp:
 		return true
 	}
 	return strings.HasPrefix(tok, optSeedJoined)
@@ -141,6 +144,8 @@ func parseArgs(args []string) (command, error) {
 			help = true
 		case a == optJSON:
 			cmd.format = formatJSON
+		case a == optNoLSP:
+			cmd.noLSP = true
 		case a == optUncommitted:
 			head = source.HeadUncommitted
 		case a == optSeed || strings.HasPrefix(a, optSeedJoined):
@@ -181,6 +186,9 @@ func parseArgs(args []string) (command, error) {
 	}
 	if cmd.mode == modeValidate && cmd.format == formatJSON {
 		return command{}, errors.New("--json does not apply to rvw validate")
+	}
+	if cmd.mode == modeValidate && cmd.noLSP {
+		return command{}, errors.New("--no-lsp does not apply to rvw validate")
 	}
 	req, err := parseSource(kind, baseRef, base, head)
 	if err != nil {

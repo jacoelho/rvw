@@ -85,6 +85,8 @@ type Config struct {
 	// CheckInterval is the least time between two change checks (REQ-SES-014); zero means 10
 	// seconds.
 	CheckInterval time.Duration
+	// NoLanguageServers keeps Changed symbols from starting a language server.
+	NoLanguageServers bool
 }
 
 // Server is one session's HTTP server.
@@ -268,6 +270,7 @@ func (s *Server) handler(addr string) http.Handler {
 	api.HandleFunc("GET /api/files", s.bound(s.getFiles))
 	api.HandleFunc("GET /api/file", s.bound(s.getFile))
 	api.HandleFunc("GET /api/file/context", s.bound(s.getContext))
+	api.HandleFunc("GET /api/file/symbols", s.bound(s.getSymbols))
 	api.HandleFunc("GET /api/interface/quotes", s.bound(draftOnly(s.getInterfaceQuotes)))
 	api.HandleFunc("GET /api/interface/derived", s.bound(s.getDerived))
 	api.HandleFunc("GET /api/interface/derived/quotes", s.bound(s.getDerivedQuotes))

@@ -272,26 +272,41 @@ func (m *root) openFound(to palette.Target) tea.Cmd {
 	return m.openAt(to.File, at)
 }
 
-// closeDialog closes the open dialog, and drops what the search window waits for.
 func (m *root) closeDialog() {
 	m.dialog = dialogNone
 	m.searchRead.stop()
+	m.symbolsRead.stop()
 }
 
-// symbolsAt is the cursor of the window with the changed symbols.
+// symbolsAt is what the changed symbols window lists and where its cursor is.
 type symbolsAt struct {
-	row int
-	old bool // go to the lines before the change
+	list reviewapi.Symbols
+	row  int
+	old  bool // go to the lines before the change
 }
 
 const symbolsTitle = "Changed symbols"
 
-func (m *root) openSymbols() {
-	if m.shown == none || m.file.Symbols == nil {
-		m.flash = "Changed symbols are known only for Go files."
-		return
+func (m *root) openSymbols() tea.Cmd {
+	if m.shown == none {
+		m.flash = "Show a file to list its changed symbols."
+		return nil
 	}
 	m.dialog, m.symbols = dialogSymbols, symbolsAt{}
+	return m.loadSymbols()
+}
+
+func (m *root) symbolsLoaded(msg symbolsLoaded) tea.Cmd {
+	if !m.symbolsRead.ends(msg.request) {
+		return nil
+	}
+	if msg.err != nil {
+		m.symbols.list.Unavailable = "The changed symbols could not be read: " + msg.err.Error()
+		return m.readFailed(msg.err)
+	}
+	m.symbols.list = msg.symbols
+	m.symbols.row = rows.Clamp(m.symbols.row, len(msg.symbols.Entries))
+	return nil
 }
 
 // site returns the declaration on the side that the window shows, or on the only side that has it.
@@ -303,7 +318,7 @@ func (m *root) site(s *reviewapi.Symbol) (site *reviewapi.SymbolSite, side diffv
 }
 
 func (m *root) openSymbol() tea.Cmd {
-	list := m.file.Symbols.Entries
+	list := m.symbols.list.Entries
 	if m.symbols.row >= len(list) {
 		return nil
 	}
@@ -312,30 +327,27 @@ func (m *root) openSymbol() tea.Cmd {
 	if at == nil {
 		return nil
 	}
-	line := at.First
-	if line == 0 {
-		line = at.Header[0]
-	}
-	return m.openAt(m.shown, diffview.Lines{Start: line, End: line, Side: side})
+	return m.openAt(m.shown, diffview.Lines{Start: at.First, End: at.First, Side: side})
 }
 
 func (m *root) symbolsBox(screen string) string {
-	s, width := m.file.Symbols, min(searchWidth, m.width-4)
+	s, width := &m.symbols.list, min(searchWidth, m.width-4)
 	var lines []string
 	say := func(text string) { lines = append(lines, m.theme.Meter.Wrap(text, width)...) }
 	switch {
+	case m.symbolsRead.waiting:
+		say("Reading the declarations…")
 	case s.Unavailable != "":
 		say(s.Unavailable)
 	case len(s.Entries) == 0:
-		say("No changed declarations in this file.")
+		say("No changed declarations in this file. Imports and other top-level lines are not listed.")
 	default:
-		say("Go source edits include formatting and ignore build selection. Unpaired entries show one side.")
+		say("Edits include formatting and ignore build selection. Imports and other top-level lines are not listed.")
 	}
 	if s.Omitted > 0 {
 		say(fmt.Sprintf("%d omitted at the 500-entry or 256 KiB limit.", s.Omitted))
 	}
 	height := max(1, m.dialogHeight()-len(lines))
-	m.symbols.row = rows.Clamp(m.symbols.row, len(s.Entries))
 	top := rows.Scroll(0, m.symbols.row, height, len(s.Entries))
 	for i := top; i < min(len(s.Entries), top+height); i++ {
 		cursor := theme.CursorNone
@@ -344,23 +356,26 @@ func (m *root) symbolsBox(screen string) string {
 		}
 		lines = append(lines, cursor.Sign()+" "+m.symbolText(&s.Entries[i]))
 	}
-	return m.overlay(screen, fmt.Sprintf("%s  %d", symbolsTitle, len(s.Entries)), lines)
+	title := symbolsTitle
+	if len(s.Entries) > 0 {
+		title = fmt.Sprintf("%s  %d", symbolsTitle, len(s.Entries))
+	}
+	return m.overlay(screen, title, lines)
 }
 
 func (m *root) symbolText(s *reviewapi.Symbol) string {
-	var parts []string
-	for _, p := range []struct {
-		name    string
-		changed bool
-	}{{"header", s.Header}, {"body", s.Body}, {"documentation", s.Doc}} {
-		if p.changed {
-			parts = append(parts, p.name)
-		}
-	}
 	at, side := m.site(s)
 	where := ""
 	if at != nil {
-		where = "  " + diffview.Lines{Start: at.Header[0], End: at.Header[0], Side: side}.String()
+		where = "  " + diffview.Lines{Start: at.Line, End: at.Line, Side: side}.String()
 	}
-	return s.Name + "  " + strings.Join(parts, ", ") + where
+	return s.Name + "  " + symbolChange(s) + where
+}
+
+// symbolChange says what changed. The side and line that follow it complete "only in".
+func symbolChange(s *reviewapi.Symbol) string {
+	if s.Old == nil || s.New == nil {
+		return "only in"
+	}
+	return "changed"
 }

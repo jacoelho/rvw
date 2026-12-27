@@ -339,7 +339,7 @@ func session(ctx context.Context, msg *slog.Logger, notes *held, cmd command, st
 		Session: sess, Ledger: ledger, Token: token, Log: msg,
 		Deliver:   func(r review.Result) error { return deliver(stdout, r, cmd.format) },
 		Refresh:   drafts.refresh,
-		Extractor: interfaces.Extractor{},
+		Extractor: interfaces.Extractor{}, NoLanguageServers: cmd.noLSP,
 	})
 	l := &live{srv: srv, sess: sess, terminal: terminal}
 	current.Store(l)

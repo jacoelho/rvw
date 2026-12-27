@@ -164,6 +164,12 @@ REQ-NAV-020, REQ-NAV-022, REQ-PKG-004, REQ-PKG-006, REQ-PKG-007, REQ-PERF-001, R
 that revisions 2, 3 and 13 proposed, and accepts those clauses as they stand now. The other clauses of those
 revisions, and revision 21, remain proposed.
 
+Contract revision: 27, 2026-12-27, against workspace `main` at dd80292. Accepted by the repository owner on 2026-12-27: it extends
+Changed symbols to Rust and TypeScript, and reads them for Go too, by running the user's language server (Q-79; new INV-PLAT-006), on request
+instead of with each file. **It changes INV-PLAT-003, which revision 1 accepted**: the network rule does not cover those language
+servers. The owner added `--no-lsp` to this revision the same day, and chose language servers for Go as well. It amends REQ-NAV-021 and the revision 21 amendment of REQ-PERF-002, and accepts only its own amendments there.
+Revision 21 remains proposed.
+
 ## Intent and boundary
 
 A coding agent finishes a change and needs a human decision before it continues. The agent runs one `rvw` command.
@@ -240,7 +246,7 @@ two and INV-PLAT-005 clears the environment.
 - **Changed file**: one entry of the snapshot diff command's raw output. A changed file has an old path, a new path, or
   both when renamed.
 - **Base ref**: the argument directly after `rvw branch` unless it is absent or one of rvw's options (`--uncommitted`,
-  `--json`, `--seed`, `--seed=…`, `-h`, `--help`), so another argument starting with `-` is a ref; a ref named like an
+  `--json`, `--no-lsp`, `--seed`, `--seed=…`, `-h`, `--help`), so another argument starting with `-` is a ref; a ref named like an
   option is written in full, such as `refs/heads/--json`. When absent, the base ref is the target of
   `refs/remotes/origin/HEAD` as `git symbolic-ref --short` names it. It is any revision that
   `git rev-parse --verify --end-of-options <arg>^{commit}` resolves, such as a branch, remote-tracking branch, tag or
@@ -376,6 +382,16 @@ Basis: Proposed (Q-06). A subdirectory start made root-relative pathspecs match 
 Status: accepted
 Statement: The rvw command and its child processes shall not open network connections other than the rvw loopback listener and connections to that listener.
 Basis: No GitHub, repository owner, 2026-11-05 (Q-02). Since the source no longer needs a remote, no other destination remains.
+
+**Revision 27 amendment, accepted.** The rule does not cover the language servers of INV-PLAT-006, which are the user's own
+programs. rvw itself still opens no other connection.
+Basis: Accepted (Q-79).
+
+#### INV-PLAT-006 — Language servers
+
+Status: accepted
+Statement: The rvw command shall run a language server only when the human opens Changed symbols, by a program name that rvw fixes, in an empty temporary directory and without naming the repository to it in a request, its working directory, `OLDPWD` or a `GIT_*` variable, and shall end its process group and delete that directory before it replies. It passes on every other inherited environment variable, which can hold a repository path, and does not restrict what the server reads, writes or fetches. When rvw starts with `--no-lsp`, it shall run no language server, and Changed symbols give that as the reason.
+Basis: Accepted (Q-79). Executed observation: `tsc --lsp` 7.1.2 runs `npm install types-registry@latest` by itself, unless its automatic type acquisition is turned off, which rvw asks for because declarations need no types. The repository owner decided that confining a server is the user's responsibility.
 
 #### INV-PLAT-004 — Repository left unchanged
 
@@ -1084,6 +1100,16 @@ to the list. Reject partial syntax or unsupported pairs with a reason. Preserve 
 files. Never infer compatibility, coverage or test status.
 Basis: Proposed (Q-69). This uses the existing file read and adds no repository search.
 
+**Revision 27 amendment, accepted.** Offer Changed symbols for Go, Rust, TypeScript and TSX files, from the declarations that
+`gopls`, `rust-analyzer` or `tsc` 7 or later on the user's `PATH` reports for each side's text. For Go this replaces the parts, the
+pairing, the grouping of shared initialisers and the refusal of partial syntax in the statement above. List members of modules, namespaces,
+classes, interfaces, traits and impl blocks on their own. Say that a declaration changed, not which part. Source with syntax
+errors is not refused: list what the language server reports. Pair by name; when a name is not unique, pair by name and by
+the lines that introduce the declaration and those around it. Files of a rename pair only when one server reads both. When the
+server is missing, fails or does not answer within 10 seconds, give the reason and, if it is missing or too old, name the
+program that rvw expects on `PATH`. rvw never installs one. The window says that imports and other top-level lines are not listed.
+Basis: Accepted (Q-79).
+
 ### Syntax highlighting
 
 #### REQ-HL-001 — Highlighted languages
@@ -1255,6 +1281,9 @@ Basis: Provisional value pending the measurement in Q-12.
 request's bytes and slot. Retain at most 500 entries and 256 KiB in source order, with visible
 truncation. Check cancellation between sides and discard syntax before replying.
 
+**Revision 27 amendment, accepted.** Changed symbols are a request of their own, made when the human opens their window. It reads
+the file again and holds one request slot (Q-79).
+
 #### REQ-PERF-003 — Lazy file content
 
 Status: proposed
@@ -1314,7 +1343,7 @@ This section is normative.
 `--seed <file>`, `--seed=<file>` and `--seed -` (stdin) are accepted, once. An empty path, a repeated `--seed`, and
 a separated value starting with `-` other than `-` itself (most likely a missing value, as in `--seed --json`) are
 usage errors; `--seed=-x` or `--seed ./-x` names such a file. `rvw validate` takes `--seed` with the same rules and
-requires it; `--json` with `rvw validate` is a usage error (REQ-SES-009).
+requires it; `--json` or `--no-lsp` with `rvw validate` is a usage error (REQ-SES-009).
 
 The [rvw-human-review](../skills/rvw-human-review/SKILL.md) skill documents it for agents:
 

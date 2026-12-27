@@ -2164,3 +2164,49 @@ Rejected:
 - **A field in the seed that marks a file as generated.** The mark would be the agent's claim, and a step's note already carries it.
 - **rvw running the command.** rvw would execute a program that the agent names, and could change the worktree.
 - **A step that wins over rvw's own group for generated Go files.** Q-61 rejects it.
+
+## Q-79 — Changed symbols from language servers
+
+Accepted with contract revision 27 on 2026-12-27. The repository owner asked for Changed symbols in Rust and TypeScript, which
+they review often, suggested language servers, and decided that rvw need not check that the code compiles and that it expects the
+servers on the system, without installing them or saying how to. The owner then asked for Go to use the same interface.
+
+Decision: `internal/lsp` asks `gopls`, `rust-analyzer`, or `tsc --lsp` of TypeScript 7, for one file's declarations over the
+language server protocol. rvw sends the snapshot's text, never the worktree, and opens no workspace, so no build script,
+procedural macro or plugin of the repository runs. One process answers one question for one side. `internal/outline` pairs and
+compares the result by the same rules for every language.
+
+- *Network and writes.* `tsc --lsp` runs `npm install types-registry@latest` when it opens a file. Declarations need no type
+  definitions, so rvw turns that off with `automaticTypeAcquisition`. It does not confine a server otherwise: the repository owner decided that confining a server is the user's responsibility, so INV-PLAT-003 exempts these servers. A user who
+  wants none of them starts the review with `--no-lsp`.
+- *Broken source.* Servers recover from syntax errors and list what they find.
+- *Parts.* The protocol gives a declaration's range and its name's, not its header, body or documentation, so an entry only says
+  that it changed. rust-analyzer's range includes documentation and attributes; those of gopls and TypeScript do not include documentation, so
+  a change to that alone is not listed, or is one of the class or interface around a member. `tsc` also leaves `export`, `const` and the value
+  of a destructuring out of a variable's range, and lists imported and re-exported names as variables. rvw asks it for the
+  `selectionRange` of each variable, which gives the statement, to compare that too and to drop those names. The other
+  variables of the statement are left out of that comparison, except in an array or nested pattern, where a variable's place
+  decides its value: a change to one of those is a change to all variables of the statement.
+- *Go names.* gopls names a method with its receiver, so a method whose receiver changes from `T` to `*T` is listed as an old and a
+  new one. It lists each variable of `var a, b = f()` with the whole statement, so an edit there is a change to all of them.
+- *Positions.* gopls 0.24 counts positions in UTF-16 code units, the protocol's default, also when a client offers UTF-8. rvw reads both.
+- *Repeated names.* Rust methods in two `#[cfg]` impl blocks share a name. The lines that introduce a declaration and those
+  around it tell them apart. Identical copies still pair by count when those lines changed.
+- *On request.* A server takes 30 to 330 ms per file, so the window asks for its symbols when it opens.
+
+Measured on an M2 Max with rust-analyzer 1.101.0 and TypeScript 7.1.2: 440 changed files from recent commits of hyperswitch,
+crates.io, tansu and goalert gave no error. The median was 33 to 36 ms for Rust and 88 ms for TypeScript, the maximum 97 ms. With gopls
+0.24.0, 300 changed Go files of rvw gave no error, with a median of 123 ms and a maximum of 333 ms.
+
+Rejected:
+
+- **Parsers written in rvw.** They need no installation, but TypeScript's grammar is large, and a mistake lists a wrong
+  declaration without a sign.
+- **Go's own parser for Go files.** It needs no installation, takes no process, and tells header, body and documentation apart. It is a
+  second route with its own rules, and the repository owner prefers one interface for every language.
+- **Running servers under `sandbox-exec`.** It stops the downloads, but the user chose the program, and Apple deprecated the tool.
+- **A tree-sitter runtime in Go.** `gotreesitter` 0.59.0 links GPL-3.0 scanners into its single-language packages (its issue 1938).
+  Its accuracy and speed were not measured.
+- **TypeScript's parser as a library.** Its Go packages are internal, and the public copy is an unofficial mirror.
+- **A server that runs for the whole review.** It saves the start, but keeps 60 to 80 MB per language and adds a lifecycle.
+- **`node_modules/.bin/tsc` of the repository.** The repository would choose the program that rvw runs (Q-64).
