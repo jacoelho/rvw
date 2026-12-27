@@ -289,21 +289,21 @@ func (m *root) tabs() []tab {
 		}
 		out = append(out, tab{name, v})
 	}
-	add("1 Files", len(m.session.Files), viewFiles)
+	add(showFiles.name+" Files", len(m.session.Files), viewFiles)
 	if n := len(m.session.Diagrams); n > 0 {
-		add("2 Diagrams", n, viewDiagrams)
+		add(showDiagrams.name+" Diagrams", n, viewDiagrams)
 	}
 	if m.has()&hasInterface != 0 {
 		if n, ok := m.changes.Count(); ok {
-			add("3 Interface", n, viewInterface)
+			add(showInterface.name+" Interface", n, viewInterface)
 		} else {
-			out = append(out, tab{"3 Interface", viewInterface})
+			out = append(out, tab{showInterface.name + " Interface", viewInterface})
 		}
 	}
 	if m.packages.graph != nil {
-		add("4 Packages", m.packages.graph.Changed(), viewPackages)
+		add(showPackages.name+" Packages", m.packages.graph.Changed(), viewPackages)
 	} else if m.session.Packages {
-		out = append(out, tab{"4 Packages", viewPackages})
+		out = append(out, tab{showPackages.name + " Packages", viewPackages})
 	}
 	return out
 }

@@ -25,6 +25,7 @@ const (
 	hintKeep   = "keep"
 	hintOpen   = "open"
 	hintDelete = "delete"
+	hintShow   = "show"
 )
 
 // action is what a key does. Only the table of entries may tie a key to one: the bottom row and the keys
@@ -146,10 +147,12 @@ type binding struct {
 type entry struct {
 	name     string
 	help     string
-	hint     string // for the bottom row; empty leaves the entry out of it
+	hint     string // for the bottom row and notices; empty leaves the entry out of the row
 	bindings []binding
 	needs    content // what the review must have for the entry to hold
 }
+
+func (e entry) label() string { return e.name + " " + e.hint }
 
 // mode says which entries hold. The most specific one wins: a dialog, then the editor, then the focused panel.
 type mode uint8
@@ -251,17 +254,23 @@ var (
 	choosing        = entry{name: keysUpDown, help: helpMove, hint: helpMove, bindings: []binding{{keyUp, actUp}, {keyDown, actDown}}}
 	closeKey        = entry{name: keyEsc, help: helpClose, hint: helpClose, bindings: []binding{{keyEsc, actClose}}}
 
+	refreshKey  = entry{name: "r", help: "refresh the review", hint: "refresh", bindings: []binding{{"r", actRefresh}}}
+	showMoved   = entry{name: "m", help: "show the moved comments", hint: hintShow, needs: hasMoved, bindings: []binding{{"m", actShowMoved}}}
+	closeNotice = entry{name: keyEsc, help: "close the notice, back", hint: helpClose, bindings: []binding{{keyEsc, actBack}}}
+
+	showFiles     = entry{name: "1", help: "show the files", needs: hasViews, bindings: []binding{{"1", actShowFiles}}}
+	showDiagrams  = entry{name: "2", help: "show the diagrams", needs: hasDiagrams, bindings: []binding{{"2", actShowDiagrams}}}
+	showInterface = entry{name: "3", help: "show the interface changes", needs: hasInterface, bindings: []binding{{"3", actShowInterface}}}
+	showPackages  = entry{name: "4", help: "show the packages", needs: hasPackages, bindings: []binding{{"4", actShowPackages}}}
+
 	// everywhere are the keys that hold in each panel. A panel that has its own entry with one of the names keeps that.
 	everywhere = unhinted(join([]entry{files, filterFiles, search, finishKey,
-		{name: "r", help: "refresh the review", bindings: []binding{{"r", actRefresh}}},
+		refreshKey,
 		{name: "h", help: "hide, show whitespace changes", bindings: []binding{{"h", actWhitespace}}},
-		{name: "m", help: "show the moved comments", needs: hasMoved, bindings: []binding{{"m", actShowMoved}}},
-		{name: "1", help: "show the files", needs: hasViews, bindings: []binding{{"1", actShowFiles}}},
-		{name: "2", help: "show the diagrams", needs: hasDiagrams, bindings: []binding{{"2", actShowDiagrams}}},
-		{name: "3", help: "show the interface changes", needs: hasInterface, bindings: []binding{{"3", actShowInterface}}},
-		{name: "4", help: "show the packages", needs: hasPackages, bindings: []binding{{"4", actShowPackages}}},
+		showMoved,
+		showFiles, showDiagrams, showInterface, showPackages,
 		{name: "d D", help: "show the diagrams", needs: hasDiagrams, bindings: []binding{{"d", actShowDiagrams}, {"D", actShowDiagrams}}},
-		{name: keyEsc, help: "close the notice, back", bindings: []binding{{keyEsc, actBack}}},
+		closeNotice,
 		quit, quitAlso,
 	}, moving))
 	// ofDiff are the keys of the diff that also work while the list has the focus.
@@ -302,7 +311,7 @@ var (
 			scope, closeKey, quitAlso,
 		}, moving),
 		modeNamesOnLine: join([]entry{
-			{name: keyEnter, help: "show the definition", hint: "show", needs: hasNames, bindings: []binding{{keyEnter, actOpenName}}},
+			{name: keyEnter, help: "show the definition", hint: hintShow, needs: hasNames, bindings: []binding{{keyEnter, actOpenName}}},
 			{name: keysUpDown, help: helpMove, hint: helpMove, needs: hasNames, bindings: choosing.bindings}, closeKey, quitAlso,
 		}, moving),
 		modeCode: join([]entry{
@@ -347,7 +356,7 @@ var (
 			neighbours, toPackages, backToFile, finishKey, quit,
 		}, everywhere),
 		modeNeighbours: join([]entry{
-			{name: keyEnter, help: "show the package", hint: "show", bindings: []binding{{keyEnter, actOpenNeighbour}}},
+			{name: keyEnter, help: "show the package", hint: hintShow, bindings: []binding{{keyEnter, actOpenNeighbour}}},
 			choosing,
 			{name: keyTab, help: hintSides, hint: hintSides, bindings: []binding{{keyTab, actOtherNeighbours}}},
 			closeKey, quitAlso,
@@ -382,31 +391,16 @@ var (
 			{name: keyTab, help: "next button", hint: "next", bindings: []binding{{keyTab, actNextControl}}},
 			sendKey, backToReview, quitAlso,
 		},
-		modeDeleteAllQuestion: {
-			{name: "y", help: "delete the comments", hint: hintDelete, bindings: []binding{{"y", actDeleteAll}}},
-			{name: "n", help: "keep the comments", hint: hintKeep, bindings: []binding{{"n", actClose}, {keyEsc, actClose}}},
-		},
-		modeDiscardQuestion: {
-			{name: "y", help: "discard the review", hint: "discard", bindings: []binding{{"y", actDiscard}}},
-			{name: "n", help: "keep the review", hint: hintKeep, bindings: []binding{{"n", actClose}, {keyEsc, actClose}}},
-		},
+		modeDeleteAllQuestion: question(hintDelete, actDeleteAll, hintKeep),
+		modeDiscardQuestion:   question("discard", actDiscard, hintKeep),
 		modeNotDelivered: {
 			{name: "c", help: "copy the review", hint: "copy review", bindings: []binding{{"c", actCopyLast}}},
 			stopKey,
 		},
-		modeLastWords: {stopKey},
-		modeDropQuestion: {
-			{name: "y", help: "drop the text", hint: "drop", bindings: []binding{{"y", actDropText}}},
-			{name: "n", help: "go on writing", hint: "go on writing", bindings: []binding{{"n", actClose}, {keyEsc, actClose}}},
-		},
-		modeDeleteQuestion: {
-			{name: "y", help: "delete the comment", hint: hintDelete, bindings: []binding{{"y", actDelete}}},
-			{name: "n", help: "keep the comment", hint: hintKeep, bindings: []binding{{"n", actClose}, {keyEsc, actClose}}},
-		},
-		modeQuitQuestion: {
-			{name: "y", help: helpQuit, hint: helpQuit, bindings: []binding{{"y", actQuit}}},
-			{name: "n", help: "go on reviewing", hint: "go on reviewing", bindings: []binding{{"n", actClose}, {keyEsc, actClose}}},
-		},
+		modeLastWords:      {stopKey},
+		modeDropQuestion:   question("drop", actDropText, "go on writing"),
+		modeDeleteQuestion: question(hintDelete, actDelete, hintKeep),
+		modeQuitQuestion:   question(helpQuit, actQuit, "go on reviewing"),
 		modeKeysWindow: join([]entry{
 			{name: keyEsc, help: helpClose, hint: helpClose, bindings: []binding{{keyEsc, actClose}, {"?", actClose}, {"q", actClose}}},
 			choosing, quitAlso,
@@ -418,6 +412,14 @@ var (
 		},
 	}
 )
+
+// question returns the keys of a question. Their help is the same for each, so the keys window lists them once.
+func question(yes string, does action, no string) []entry {
+	return []entry{
+		{name: "y", help: "yes", hint: yes, bindings: []binding{{"y", does}}},
+		{name: "n esc", help: "no", hint: no, bindings: []binding{{"n", actClose}, {keyEsc, actClose}}},
+	}
+}
 
 // inDiff returns the keys of the diff: those of the row at the cursor, then those that differ by side and layout.
 func inDiff(first []entry, tab, layout entry) []entry {
@@ -495,7 +497,7 @@ func hints(m mode, has content, width int) string {
 	const gap = "  "
 	last := ""
 	if !m.alone() {
-		last = gap + keysEntry.name + " " + keysEntry.hint
+		last = gap + keysEntry.label()
 	}
 	var row strings.Builder
 	used := len(last)
@@ -503,7 +505,7 @@ func hints(m mode, has content, width int) string {
 		if e.hint == "" || e.name == keysEntry.name {
 			continue
 		}
-		text := e.name + " " + e.hint
+		text := e.label()
 		if row.Len() > 0 {
 			text = gap + text
 		}
@@ -563,7 +565,7 @@ func sections(shown mode, has content) []section {
 	add("Changed symbols", modeSymbols)
 	add("Definitions", modeNamesOnLine, modeCode)
 	add("Finish", modeFinishSummary, modeFinishComments, modeFinishButtons)
-	out = append(out, section{"Questions", []entry{{name: "y", help: "yes"}, {name: "n esc", help: "no"}}})
+	add("Questions", modeQuitQuestion, modeDropQuestion, modeDeleteQuestion, modeDeleteAllQuestion, modeDiscardQuestion)
 	add("Running reviews", modeChooser)
 	return out
 }

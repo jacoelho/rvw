@@ -45,9 +45,12 @@ type editor struct {
 	stale   bool // the comment is not at version; the draft that is loading has the current one
 }
 
+var (
+	noTarget = "This file's path cannot be named in a comment. Write about it in the summary (" + finishKey.name + ")."
+	noLine   = "No line of code here to comment on. " + commentFile.name + " comments on the file."
+)
+
 const (
-	noTarget = "This file's path cannot be named in a comment. Write about it in the summary (ctrl+s)."
-	noLine   = "No line of code here to comment on. C comments on the file."
 	fileLeft = "this file is no longer part of the change."
 	tooBusy  = "Not done: rvw is still saving the changes before it."
 )

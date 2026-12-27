@@ -263,9 +263,9 @@ func (m *root) roundText(file int) string {
 	case r.State == reviewapi.RoundSame:
 		return "reviewed with whitespace hidden"
 	case m.shown == file && m.file.Scope == reviewapi.ScopeSince:
-		return "since previous view, a: all"
+		return "since previous view, " + scope.name + ": all"
 	case m.scope == reviewapi.ScopeAll:
-		return "all changes, a: since previous view"
+		return "all changes, " + scope.name + ": since previous view"
 	}
 	return "changed since previous view, all shown"
 }
@@ -305,13 +305,13 @@ func (m *root) notice() (notice, bool) {
 	switch moved := len(m.session.Moved); {
 	case !m.loaded:
 	case m.outdated:
-		return notice{text: "The changes under review have changed since this snapshot was taken.", keys: "r refresh"}, true
+		return notice{text: "The changes under review have changed since this snapshot was taken.", keys: refreshKey.label()}, true
 	case moved > 0 && !m.movedClosed:
-		return notice{&m.movedClosed, "The refresh moved " + plural(moved, "comment") + ": the lines they were on changed or left the change.", "m show  esc close"}, true
+		return notice{&m.movedClosed, "The refresh moved " + plural(moved, "comment") + ": the lines they were on changed or left the change.", showMoved.label() + "  " + closeNotice.label()}, true
 	case renames != "" && !m.renamesClosed:
-		return notice{&m.renamesClosed, renames, "esc close"}, true
+		return notice{&m.renamesClosed, renames, closeNotice.label()}, true
 	case m.round != "" && !m.roundClosed:
-		return notice{&m.roundClosed, m.round, "esc close"}, true
+		return notice{&m.roundClosed, m.round, closeNotice.label()}, true
 	}
 	return notice{}, false
 }
