@@ -154,22 +154,28 @@ a `line` or `range` comment:
 
 ```json
 {"target": "line", "path": "internal/retry/retry.go", "side": "new", "line": 18,
- "body": "Question: should a failed payment be retried? I retry it up to 3 times. The alternative is to fail at once and let the caller decide."}
+ "body": "Question: should a failed payment be retried? I retry it up to 3 times. The alternative is to fail at once and let the caller decide. If the provider took the payment but its reply was lost, the customer pays twice. A refund repairs it. I found no check for duplicates, so I assume nobody notices until the customer complains."}
 ```
 
-- Begin the body with `Question:`. State the choice you made and the alternative you did not take.
-- Ask at most five, those whose other answer would change the most code. Do not ask what the task, the code or a test
+- Begin the body with `Question:`. State the choice you made and the alternative you did not take. Then say what follows if the
+  choice is wrong: who it affects, whether it can be undone, and whether anyone would notice. State as fact only what you
+  checked, and mark the rest as an assumption.
+- Ask at most five: those where a wrong choice does the most damage, even when one line holds the choice. Damage is greater
+  when it reaches users or their data, cannot be undone, or stays unnoticed. Do not ask what the task, the code or a test
   already answers. With no open decision, ask nothing.
+- When you added something the task did not ask for, such as a feature, a setting or a dependency, use one of the five for all of
+  it: a `review` comment that lists each addition and asks whether to keep it. An addition that can do serious damage gets its own
+  question at its code instead.
 - Tell the human that they answer by editing the comment, which makes them its author. The edited text may still hold your
   question; act on the answer in it.
 - A question that is still an `agent` comment, or is missing from the result, is **unanswered**. Keep the choice you stated,
   list the question as unanswered in your report, and never say that the human approved it.
-- A restored draft ignores the seed's comments, so new questions do not show there. Ask those in your report.
+- A restored draft ignores the seed's comments, so new questions and findings do not show there. Give those in your report.
 
 When the change touches a public contract, persisted data, security or concurrency, or is too large to read in one sitting, let another
-agent write the questions, if you can start one. Give it the task and the diff, not your reasoning, and ask for the decisions the diff
-makes that the task does not settle. The author of a decision often does not see that it was one. Check each question
-against the code before you seed it.
+agent write the questions, if you can start one. Give it the task, the diff and the rules above, not your reasoning, and ask for
+the decisions the diff makes that the task does not settle. The author of a decision often does not see that it was one. Check
+each question against the code before you seed it.
 
 ## Order the review in steps
 
@@ -188,12 +194,21 @@ change, with a title and an optional one-line note per step. A seed may hold ste
 - When many files got the same edit, such as a rename, put them in one step of their own after the definition, even when that
   places them before other callers. Compare the added and removed lines of those files with a command first, and leave out
   each file that differs. In the note, state the edit and how you compared it. Do not tell the human to skip those files.
+- Put the files that one command generates from other files, such as an API client, in a step of their own, right after the
+  step that holds their input. Before the review, run the command in a copy of the reviewed version and compare; for `rvw last` and
+  `rvw branch` without `--uncommitted`, that version leaves out uncommitted edits. In the note, give the command and the result.
+  Leave a file that differs out of this step.
+- The human can miss a note, so also seed a comment when you could not run the command, or when a file differs or should have changed. Put
+  it on that file, or on `review` when the file is not in the change.
+- Keep snapshots and golden files with the tests that use them, because regenerating them repeats a bug in the code. Do not tell
+  the human to skip generated files.
 - `files` are changed files' display paths: a renamed file by its new path, a deleted one by its
   old path. Name each file at most once; files you leave out show under "Other changes".
 - Titles and notes are plain text, at most 500 bytes, without control characters; at most 500
   steps.
-- Vendored, generated, whitespace-only and reviewed-unchanged files stay in rvw's own groups even
-  when a step names them.
+- Vendored, whitespace-only and reviewed-unchanged files, and Go files marked `// Code generated ... DO NOT EDIT.`, stay in rvw's
+  own groups even when a step names them. A step left with no file is not shown, so name the command for generated Go files in
+  the note of the step that holds their input, or in a `review` comment when their input did not change.
 - A path that names no changed file rejects the seed, unless a draft is restored; then it is
   dropped and stderr names it.
 
