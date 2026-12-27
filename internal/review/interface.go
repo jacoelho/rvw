@@ -18,12 +18,6 @@ type seedInterface struct {
 	impact   iface.Impact
 }
 
-// interfaceEntry is one interface change of the document: a well-formed one or why it is not.
-type interfaceEntry struct {
-	problem string
-	change  seedInterface
-}
-
 type seedSpanJSON struct {
 	Path  *string `json:"path"`
 	Start int     `json:"start"`
@@ -47,13 +41,11 @@ func parseSeedInterface(raw jsontext.Value) (seedInterface, error) {
 	if err := iface.CheckName(*w.Name); err != nil {
 		return seedInterface{}, invalid("%v", err)
 	}
-	c := seedInterface{name: *w.Name}
-	if w.Note != nil {
-		if err := checkStepText("note", *w.Note); err != nil {
-			return seedInterface{}, err
-		}
-		c.note = *w.Note
+	note, err := optionalNote(w.Note)
+	if err != nil {
+		return seedInterface{}, err
 	}
+	c := seedInterface{name: *w.Name, note: note}
 	if w.Impact != nil {
 		i, err := iface.ParseImpact(*w.Impact)
 		if err != nil {
@@ -106,19 +98,19 @@ func spanTarget(path string, side Side, start, end int) (Target, error) {
 }
 
 // interfaceProblems reports what is wrong with the seed's interface changes whatever the snapshot.
-func interfaceProblems(entries []interfaceEntry) []string {
+func interfaceProblems(entries []entry[seedInterface]) []string {
 	var problems []string
 	names := map[string]int{}
 	for k, e := range entries {
-		if e.problem != "" {
-			problems = append(problems, fmt.Sprintf("interface change %d: %s", k+1, e.problem))
+		if e.problems != nil {
+			problems = append(problems, e.numbered("interface change", k)...)
 			continue
 		}
-		if first, dup := names[e.change.name]; dup {
-			problems = append(problems, fmt.Sprintf("interface change %d: name %q is interface change %d's", k+1, e.change.name, first+1))
+		if first, dup := names[e.value.name]; dup {
+			problems = append(problems, fmt.Sprintf("interface change %d: name %q is interface change %d's", k+1, e.value.name, first+1))
 			continue
 		}
-		names[e.change.name] = k
+		names[e.value.name] = k
 	}
 	if len(entries) > iface.MaxEntries {
 		problems = append(problems, fmt.Sprintf("seed has %d interface changes; the limit is %d", len(entries), iface.MaxEntries))
@@ -129,19 +121,19 @@ func interfaceProblems(entries []interfaceEntry) []string {
 // resolveInterface places each well-formed interface change's ranges in the snapshot v checks and
 // applies the changed-line rule (REQ-CMT-018). It returns the changes that place, and for each that
 // does not, its name and a problem naming its position. Any error is a failure to read the snapshot.
-func resolveInterface(ctx context.Context, entries []interfaceEntry, v *validator) ([]iface.Entry, []string, []string, error) {
+func resolveInterface(ctx context.Context, entries []entry[seedInterface], v *validator) ([]iface.Entry, []string, []string, error) {
 	var out []iface.Entry
 	var problems, dropped []string
 	for k, e := range entries {
-		if e.problem != "" {
+		if e.problems != nil {
 			continue
 		}
-		c := iface.Entry{Name: e.change.name, Note: e.change.note, Impact: e.change.impact}
+		c := iface.Entry{Name: e.value.name, Note: e.value.note, Impact: e.value.impact}
 		var err error
 		for _, s := range []struct {
 			t  *Target
 			to **iface.Range
-		}{{e.change.old, &c.Old}, {e.change.new, &c.New}} {
+		}{{e.value.old, &c.Old}, {e.value.new, &c.New}} {
 			if s.t != nil && err == nil {
 				*s.to, err = v.interfaceRange(ctx, *s.t)
 			}

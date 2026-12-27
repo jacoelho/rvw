@@ -58,30 +58,16 @@ type DiagramEdge struct {
 	To     int
 }
 
-// seedDiagram is a diagram as the seed names it, before the snapshot resolves its node paths.
+// seedDiagram is a diagram as the seed names it: its nodes have no Files until the snapshot
+// resolves paths, which holds each node's paths.
 type seedDiagram struct {
-	title string
-	note  string
-	nodes []seedNode
-	edges []DiagramEdge
+	diagram Diagram
+	paths   [][]string
 }
 
-type seedNode struct {
-	id     string
-	label  string
-	note   string
-	change DiagramChange
-	paths  []string
-}
-
-// diagramEntry is one diagram of the document: a well-formed diagram, or what is wrong with it,
-// each problem naming its node or edge.
-type diagramEntry struct {
-	problems []string
-	diagram  seedDiagram
-}
-
-func parseSeedDiagram(raw jsontext.Value) diagramEntry {
+// parseSeedDiagram returns the diagram, or what is wrong with it, each problem naming its node or
+// edge.
+func parseSeedDiagram(raw jsontext.Value) (seedDiagram, []string) {
 	var w struct {
 		Title *string          `json:"title"`
 		Note  *string          `json:"note"`
@@ -89,10 +75,11 @@ func parseSeedDiagram(raw jsontext.Value) diagramEntry {
 		Edges []jsontext.Value `json:"edges"`
 	}
 	if err := decodeStrict(raw, &w); err != nil {
-		return diagramEntry{problems: []string{err.Error()}}
+		return seedDiagram{}, []string{err.Error()}
 	}
 	var problems []string
-	d := seedDiagram{}
+	var d Diagram
+	var paths [][]string
 	switch {
 	case w.Title == nil:
 		problems = append(problems, "missing title")
@@ -102,14 +89,13 @@ func parseSeedDiagram(raw jsontext.Value) diagramEntry {
 		if err := checkStepText("title", *w.Title); err != nil {
 			problems = append(problems, err.Error())
 		}
-		d.title = *w.Title
+		d.Title = *w.Title
 	}
-	if w.Note != nil {
-		if err := checkStepText("note", *w.Note); err != nil {
-			problems = append(problems, err.Error())
-		}
-		d.note = *w.Note
+	note, err := optionalNote(w.Note)
+	if err != nil {
+		problems = append(problems, err.Error())
 	}
+	d.Note = note
 	if len(w.Nodes) == 0 {
 		problems = append(problems, "no nodes")
 	}
@@ -122,10 +108,10 @@ func parseSeedDiagram(raw jsontext.Value) diagramEntry {
 	ids := map[string]int{}
 	broken := map[string]bool{} // ids of nodes with a problem, so their edges add none of their own
 	for k, raw := range w.Nodes {
-		n, err := parseSeedNode(raw)
+		n, files, err := parseSeedNode(raw)
 		if err == nil {
-			if first, dup := ids[n.id]; dup {
-				err = invalid("id %q is node %d's", n.id, first+1)
+			if first, dup := ids[n.ID]; dup {
+				err = invalid("id %q is node %d's", n.ID, first+1)
 			}
 		}
 		if err != nil {
@@ -138,8 +124,9 @@ func parseSeedDiagram(raw jsontext.Value) diagramEntry {
 			}
 			continue
 		}
-		ids[n.id] = k
-		d.nodes = append(d.nodes, n)
+		ids[n.ID] = k
+		d.Nodes = append(d.Nodes, n)
+		paths = append(paths, files)
 	}
 	joined := map[[2]int]int{}
 	for k, raw := range w.Edges {
@@ -157,15 +144,13 @@ func parseSeedDiagram(raw jsontext.Value) diagramEntry {
 			continue
 		}
 		joined[[2]int{e.From, e.To}] = k
-		d.edges = append(d.edges, e)
+		d.Edges = append(d.Edges, e)
 	}
-	if problems != nil {
-		return diagramEntry{problems: problems}
-	}
-	return diagramEntry{diagram: d}
+	return seedDiagram{diagram: d, paths: paths}, problems
 }
 
-func parseSeedNode(raw jsontext.Value) (seedNode, error) {
+// parseSeedNode returns the node without its Files, and the paths that name them.
+func parseSeedNode(raw jsontext.Value) (DiagramNode, []string, error) {
 	var w struct {
 		ID     *string  `json:"id"`
 		Label  *string  `json:"label"`
@@ -174,42 +159,39 @@ func parseSeedNode(raw jsontext.Value) (seedNode, error) {
 		Files  []string `json:"files"`
 	}
 	if err := decodeStrict(raw, &w); err != nil {
-		return seedNode{}, err
+		return DiagramNode{}, nil, err
 	}
 	if w.ID == nil {
-		return seedNode{}, invalid("missing id")
+		return DiagramNode{}, nil, invalid("missing id")
 	}
 	if err := checkNodeID(*w.ID); err != nil {
-		return seedNode{}, err
+		return DiagramNode{}, nil, err
 	}
 	if w.Label == nil {
-		return seedNode{}, invalid("missing label")
+		return DiagramNode{}, nil, invalid("missing label")
 	}
 	if err := checkDiagramLabel(*w.Label); err != nil {
-		return seedNode{}, err
+		return DiagramNode{}, nil, err
 	}
 	change, err := parseChange(w.Change, ChangeAdded, ChangeRemoved, ChangeModified)
 	if err != nil {
-		return seedNode{}, err
+		return DiagramNode{}, nil, err
 	}
-	n := seedNode{id: *w.ID, label: *w.Label, change: change, paths: w.Files}
-	if w.Note != nil {
-		if err := checkStepText("note", *w.Note); err != nil {
-			return seedNode{}, err
-		}
-		n.note = *w.Note
+	note, err := optionalNote(w.Note)
+	if err != nil {
+		return DiagramNode{}, nil, err
 	}
 	if len(w.Files) > MaxNodeFiles {
-		return seedNode{}, invalid("%d files; the limit is %d", len(w.Files), MaxNodeFiles)
+		return DiagramNode{}, nil, invalid("%d files; the limit is %d", len(w.Files), MaxNodeFiles)
 	}
 	seen := map[string]bool{}
 	for _, p := range w.Files {
 		if seen[p] {
-			return seedNode{}, invalid("%q is named twice", p)
+			return DiagramNode{}, nil, invalid("%q is named twice", p)
 		}
 		seen[p] = true
 	}
-	return n, nil
+	return DiagramNode{ID: *w.ID, Label: *w.Label, Note: note, Change: change}, w.Files, nil
 }
 
 // errBrokenNode is an edge naming a node whose own problem is already reported.
@@ -301,12 +283,10 @@ func checkDiagramLabel(s string) error {
 }
 
 // diagramProblems reports what is wrong with the seed's diagrams whatever the snapshot.
-func diagramProblems(diagrams []diagramEntry) []string {
+func diagramProblems(diagrams []entry[seedDiagram]) []string {
 	var problems []string
 	for k, e := range diagrams {
-		for _, p := range e.problems {
-			problems = append(problems, fmt.Sprintf("diagram %d: %s", k+1, p))
-		}
+		problems = append(problems, e.numbered("diagram", k)...)
 	}
 	if len(diagrams) > MaxDiagrams {
 		problems = append(problems, fmt.Sprintf("seed has %d diagrams; the limit is %d", len(diagrams), MaxDiagrams))
@@ -316,7 +296,7 @@ func diagramProblems(diagrams []diagramEntry) []string {
 
 // resolveDiagrams names each well-formed diagram's node files in v as resolveSteps names a step's
 // (REQ-CMT-017), reporting every path that names no file a file comment can take.
-func resolveDiagrams(diagrams []diagramEntry, v *view) ([]Diagram, []string) {
+func resolveDiagrams(diagrams []entry[seedDiagram], v *view) ([]Diagram, []string) {
 	var problems []string
 	out := mapDiagrams(diagrams, func(k, n int, p string) (int, bool) {
 		i, err := v.stepFile(p)
@@ -331,7 +311,7 @@ func resolveDiagrams(diagrams []diagramEntry, v *view) ([]Diagram, []string) {
 
 // placeSeedDiagrams places each well-formed diagram's node paths in v as placeSeedSteps places a
 // step's, returning the diagrams and the paths that placed nowhere.
-func placeSeedDiagrams(diagrams []diagramEntry, v *view) ([]Diagram, []string) {
+func placeSeedDiagrams(diagrams []entry[seedDiagram], v *view) ([]Diagram, []string) {
 	var dropped []string
 	out := mapDiagrams(diagrams, func(_, _ int, p string) (int, bool) {
 		i, ok := v.paths.place(p, p, p)
@@ -343,26 +323,33 @@ func placeSeedDiagrams(diagrams []diagramEntry, v *view) ([]Diagram, []string) {
 	return out, dropped
 }
 
-func mapDiagrams(diagrams []diagramEntry, file func(diagram, node int, path string) (int, bool)) []Diagram {
+func mapDiagrams(diagrams []entry[seedDiagram], file func(diagram, node int, path string) (int, bool)) []Diagram {
 	var out []Diagram
 	for k, e := range diagrams {
 		if e.problems != nil {
 			continue
 		}
-		d := e.diagram
-		nodes := make([]DiagramNode, len(d.nodes))
-		for n, sn := range d.nodes {
+		out = append(out, e.value.diagram.withNodeFiles(func(n int, _ DiagramNode) []int {
 			var files []int
-			for _, p := range sn.paths {
+			for _, p := range e.value.paths[n] {
 				if i, ok := file(k, n, p); ok {
 					files = appendNew(files, i)
 				}
 			}
-			nodes[n] = DiagramNode{ID: sn.id, Label: sn.label, Note: sn.note, Change: sn.change, Files: files}
-		}
-		out = append(out, Diagram{Title: d.title, Note: d.note, Nodes: nodes, Edges: d.edges})
+			return files
+		}))
 	}
 	return out
+}
+
+// withNodeFiles returns a copy of d whose n-th node has the files that files returns for it.
+func (d Diagram) withNodeFiles(files func(n int, node DiagramNode) []int) Diagram {
+	nodes := slices.Clone(d.Nodes)
+	for n := range nodes {
+		nodes[n].Files = files(n, nodes[n])
+	}
+	d.Nodes = nodes
+	return d
 }
 
 // carryDiagrams places from's diagram node files in to (REQ-SES-017), keeping every diagram, node
@@ -370,8 +357,7 @@ func mapDiagrams(diagrams []diagramEntry, file func(diagram, node int, path stri
 func carryDiagrams(from, to *view) []Diagram {
 	out := make([]Diagram, len(from.diagrams))
 	for k, d := range from.diagrams {
-		nodes := make([]DiagramNode, len(d.Nodes))
-		for n, node := range d.Nodes {
+		out[k] = d.withNodeFiles(func(_ int, node DiagramNode) []int {
 			var files []int
 			for _, i := range node.Files {
 				f := from.snap.File(i)
@@ -379,11 +365,8 @@ func carryDiagrams(from, to *view) []Diagram {
 					files = appendNew(files, j)
 				}
 			}
-			node.Files = files
-			nodes[n] = node
-		}
-		d.Nodes = nodes
-		out[k] = d
+			return files
+		})
 	}
 	return out
 }

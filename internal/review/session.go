@@ -404,12 +404,12 @@ func (s *Session) seeded(ctx context.Context, seed Seed) (state, error) {
 	v := validator{snap: s.cur.snap, paths: s.cur.paths}
 	var problems []string
 	next := emptyState()
-	for k, e := range seed.entries {
-		if e.problem != "" {
-			problems = append(problems, fmt.Sprintf("comment %d: %s", k+1, e.problem))
+	for k, e := range seed.comments {
+		if e.problems != nil {
+			problems = append(problems, e.numbered("comment", k)...)
 			continue
 		}
-		c := e.comment
+		c := e.value
 		file, err := v.check(ctx, c.Target)
 		if err != nil {
 			if _, ok := errors.AsType[*InvalidError](err); !ok {
