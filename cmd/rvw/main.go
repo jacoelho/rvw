@@ -568,17 +568,3 @@ func deliver(stdout io.Writer, r review.Result, f format) error {
 	}
 	return nil
 }
-
-func errWithOutput(err error, out []byte) error {
-	if len(out) == 0 {
-		return err
-	}
-	return fmt.Errorf("%w: %s", err, trimNL(out))
-}
-
-func trimNL(b []byte) string {
-	for len(b) > 0 && (b[len(b)-1] == '\n' || b[len(b)-1] == '\r') {
-		b = b[:len(b)-1]
-	}
-	return string(b)
-}
