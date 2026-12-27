@@ -62,7 +62,7 @@ func TestFrameFillsTheTerminalAtEverySize(t *testing.T) {
 	for width := minWidth; width <= 140; width++ {
 		for _, height := range []int{minHeight, 24} {
 			m := started(t, width, height, "a.go", "a/long/path/to/"+strings.Repeat(wide, 20)+".go")
-			m.Update(fileLoaded{request: m.fileRead.number, diff: diffOf(strings.Repeat(wide, 60))})
+			loadShown(m, diffOf(strings.Repeat(wide, 60)))
 			for _, keys := range []string{"", "?", "\x1b", "q", "nCa", "\x1b", "n\x1by"} {
 				press(m, []rune(keys)...)
 				lines := strings.Split(ansi.Strip(m.frame()), "\n")
@@ -82,10 +82,10 @@ func TestFrameFillsTheTerminalAtEverySize(t *testing.T) {
 func TestLateReplyOfAnotherFileChangesNothing(t *testing.T) {
 	t.Parallel()
 	m := started(t, 120, 24, "a.go", "b.go")
-	first := m.fileRead.number
+	first := replyTo(&m.fileRead, m.showFile, diffOf("first"), nil)
 	press(m, 'j')
-	m.Update(fileLoaded{request: m.fileRead.number, diff: diffOf("second")})
-	m.Update(fileLoaded{request: first, diff: diffOf("first")})
+	loadShown(m, diffOf("second"))
+	m.Update(first)
 	if screen := m.frame(); !strings.Contains(screen, "second") || strings.Contains(screen, "first") {
 		t.Errorf("after the late reply the screen is\n%s", screen)
 	}
@@ -94,12 +94,12 @@ func TestLateReplyOfAnotherFileChangesNothing(t *testing.T) {
 func TestSlowFileShowsLoading(t *testing.T) {
 	t.Parallel()
 	m := started(t, 120, 24, "a.go", "b.go")
-	m.Update(fileLoaded{request: m.fileRead.number, diff: diffOf("first")})
-	press(m, 'j')
+	loadShown(m, diffOf("first"))
+	_, load := m.Update(tea.KeyPressMsg{Code: 'j', Text: "j"})
 	if screen := m.frame(); !strings.Contains(screen, "first") {
 		t.Errorf("the previous file went before the next one was slow:\n%s", screen)
 	}
-	m.Update(loadingShown{request: m.fileRead.number})
+	runSlow(m, load)
 	if screen := m.frame(); !strings.Contains(screen, "Loading…") || strings.Contains(screen, "first") {
 		t.Errorf("a slow file shows\n%s", screen)
 	}

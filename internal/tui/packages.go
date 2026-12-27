@@ -36,45 +36,31 @@ const derivingPackages = "rvw is reading the imports…"
 
 func newPackagesView() packagesView { return packagesView{missing: derivingPackages, drawn: none} }
 
-type packagesLoaded struct {
-	err     error
-	graph   reviewapi.PackageGraph
-	request int
-}
-
 // loadPackages requests the graph when its view shows for the first time.
 func (m *root) loadPackages() tea.Cmd {
 	if !m.loaded || m.view != viewPackages || m.packages.asked {
 		return nil
 	}
 	m.packages.asked = true
-	ctx, request := m.packagesRead.begin(m.reads)
-	g := m.generation
-	return func() tea.Msg {
-		graph, err := g.Packages(ctx)
-		return packagesLoaded{err: err, graph: graph, request: request}
-	}
+	return ask(m, &m.packagesRead, m.generation.Packages, m.showPackages)
 }
 
-func (m *root) packagesLoaded(msg packagesLoaded) tea.Cmd {
-	if !m.packagesRead.ends(msg.request) {
-		return nil
-	}
+func (m *root) showPackages(graph reviewapi.PackageGraph, err error) tea.Cmd {
 	v := &m.packages
-	v.again = msg.err != nil || msg.graph.State == reviewapi.PackagesRunning
+	v.again = err != nil || graph.State == reviewapi.PackagesRunning
 	switch {
-	case msg.err != nil:
-		v.missing = "The packages could not be loaded: " + msg.err.Error()
-		return m.readFailed(msg.err)
-	case msg.graph.State == reviewapi.PackagesRunning:
+	case err != nil:
+		v.missing = "The packages could not be loaded: " + err.Error()
+		return m.readFailed(err)
+	case graph.State == reviewapi.PackagesRunning:
 		v.missing = derivingPackages
-	case msg.graph.State == reviewapi.PackagesFailed:
-		v.missing = "rvw could not read the imports: " + msg.graph.Error
-	case len(msg.graph.Start) == 0:
+	case graph.State == reviewapi.PackagesFailed:
+		v.missing = "rvw could not read the imports: " + graph.Error
+	case len(graph.Start) == 0:
 		v.missing = "No package changed."
 	default:
-		v.graph = importgraph.New(msg.graph)
-		for _, p := range msg.graph.Start {
+		v.graph = importgraph.New(graph)
+		for _, p := range graph.Start {
 			v.listed = append(v.listed, packageRow{pkg: p})
 			for _, n := range v.graph.Neighbours(p, importgraph.Imports) {
 				if n.Change != "" {

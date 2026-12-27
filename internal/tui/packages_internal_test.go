@@ -11,6 +11,7 @@ import (
 	"github.com/charmbracelet/x/ansi"
 
 	"github.com/jacoelho/rvw/internal/reviewapi"
+	"github.com/jacoelho/rvw/internal/tui/diagramview"
 )
 
 // hubGraph has a hub with eight importers, of which the last by path has an added import, and a package with
@@ -45,7 +46,7 @@ func showingPackages(t *testing.T, width, height int) *root {
 	t.Helper()
 	m := startedWithPackages(t, width, height)
 	press(m, '4')
-	m.Update(packagesLoaded{graph: hubGraph(), request: m.packagesRead.number})
+	m.Update(replyTo(&m.packagesRead, m.showPackages, hubGraph(), nil))
 	return m
 }
 
@@ -136,7 +137,10 @@ func TestEnterOnAPackageWithoutFilesDoesNothing(t *testing.T) {
 
 func TestPackagesViewSaysWhyThereIsNoGraph(t *testing.T) {
 	t.Parallel()
-	for want, msg := range map[string]packagesLoaded{
+	for want, c := range map[string]struct {
+		err   error
+		graph reviewapi.PackageGraph
+	}{
 		"rvw is reading":            {graph: reviewapi.PackageGraph{State: reviewapi.PackagesRunning}},
 		"many ":                     {graph: reviewapi.PackageGraph{State: reviewapi.PackagesFailed, Error: "too many packages"}},
 		"The packages could not be": {err: errors.New("no route")},
@@ -145,8 +149,7 @@ func TestPackagesViewSaysWhyThereIsNoGraph(t *testing.T) {
 			m := startedWithPackages(t, width, 20)
 			press(m, '4')
 			wantText(t, m, "rvw is reading")
-			msg.request = m.packagesRead.number
-			m.Update(msg)
+			m.Update(replyTo(&m.packagesRead, m.showPackages, c.graph, c.err))
 			press(m, tea.KeyTab, tea.KeyDown, tea.KeyRight, 'i', tea.KeyEnter)
 			m.Update(tea.MouseWheelMsg{X: width - 1, Y: 6, Button: tea.MouseWheelDown})
 			m.Update(tea.MouseClickMsg{X: width - 1, Y: 6, Button: tea.MouseLeft})
@@ -159,8 +162,7 @@ func TestPackagesAreReadAgainOnceTheyAreDerived(t *testing.T) {
 	t.Parallel()
 	m := startedWithPackages(t, 120, 20)
 	press(m, '4')
-	first := m.packagesRead.number
-	m.Update(packagesLoaded{graph: reviewapi.PackageGraph{State: reviewapi.PackagesRunning}, request: first})
+	m.Update(replyTo(&m.packagesRead, m.showPackages, reviewapi.PackageGraph{State: reviewapi.PackagesRunning}, nil))
 	status := reviewapi.Status{Generation: m.generation.ID(), CountsDone: true, GeneratedDone: true, Packages: reviewapi.PackagesRunning}
 	m.Update(statusLoaded{status: status})
 	if m.packagesRead.waiting {
@@ -171,7 +173,7 @@ func TestPackagesAreReadAgainOnceTheyAreDerived(t *testing.T) {
 	if !m.packagesRead.waiting {
 		t.Fatal("the graph is not requested after it was derived")
 	}
-	m.Update(packagesLoaded{graph: hubGraph(), request: m.packagesRead.number})
+	m.Update(replyTo(&m.packagesRead, m.showPackages, hubGraph(), nil))
 	m.Update(statusLoaded{status: status})
 	if m.packagesRead.waiting {
 		t.Error("a complete graph is requested again")
@@ -182,11 +184,11 @@ func TestRefreshReadsThePackagesOfTheNewSnapshot(t *testing.T) {
 	t.Parallel()
 	m := showingPackages(t, 140, 50)
 	press(m, 'i')
-	late := m.packagesRead.number
+	late := replyTo(&m.packagesRead, m.showPackages, hubGraph(), nil)
 	msg := review(2, "a.go")
 	msg.session.Packages = true
 	m.Update(msg)
-	m.Update(packagesLoaded{graph: hubGraph(), request: late})
+	m.Update(late)
 	if m.dialog != dialogNone || !m.packagesRead.waiting {
 		t.Errorf("after the refresh dialog %d is open, and the graph is requested: %t", m.dialog, m.packagesRead.waiting)
 	}
@@ -273,7 +275,7 @@ func TestEveryLongListSaysWhichPartItShows(t *testing.T) {
 			for _, name := range names {
 				found.Entries = append(found.Entries, reviewapi.Symbol{Name: name, New: &reviewapi.SymbolSite{Line: 1, First: 1}})
 			}
-			m.Update(symbolsLoaded{request: m.symbolsRead.number, symbols: found})
+			m.Update(replyTo(&m.symbolsRead, m.showSymbols, found, nil))
 			return m
 		}},
 		"Names on the line  9": {first: "1 to 6", last: "4 to 9", open: func(t *testing.T) *root {
@@ -283,7 +285,7 @@ func TestEveryLongListSaysWhichPartItShows(t *testing.T) {
 			for _, name := range names {
 				found.Names = append(found.Names, reviewapi.Definition{Name: name})
 			}
-			m.Update(definitionsLoaded{request: m.definitionsRead.number, found: found})
+			m.Update(replyTo(&m.definitionsRead, m.showDefinitions, found, nil))
 			return m
 		}},
 	} {
@@ -297,19 +299,27 @@ func TestEveryLongListSaysWhichPartItShows(t *testing.T) {
 	}
 }
 
+func placeIn(d *diagramview.Drawing) func(diagramview.Chart, error) tea.Cmd {
+	return func(chart diagramview.Chart, err error) tea.Cmd {
+		d.Place(chart, err)
+		return nil
+	}
+}
+
 func TestPackageBeforeStaysDrawnUntilTheNextIsLaidOut(t *testing.T) {
 	t.Parallel()
 	m := showingPackages(t, 140, 50)
 	wantText(t, m, "│ user5 ├")
-	press(m, tea.KeyDown, tea.KeyDown)
+	press(m, tea.KeyDown)
+	late := replyTo(&m.drawingReads[viewPackages], placeIn(&m.packages.drawing), diagramview.Chart{}, nil)
+	_, layOut := m.Update(tea.KeyPressMsg{Code: tea.KeyDown})
 	if got := ansi.Strip(m.frame()); !strings.Contains(got, "│ user5 ├") {
 		t.Errorf("the drawing of hub is gone before the one of user7 is laid out:\n%s", got)
 	}
-	m.Update(drawingLate{of: viewPackages, request: m.drawingReads[viewPackages].number})
+	runSlow(m, layOut)
 	if got := ansi.Strip(m.frame()); !strings.Contains(got, "Drawing…") || strings.Contains(got, "│ user5 ├") {
 		t.Errorf("a late layout is not announced:\n%s", got)
 	}
-	late := drawingArranged{of: viewPackages, request: m.drawingReads[viewPackages].number - 1}
 	m.Update(late)
 	if got := ansi.Strip(m.frame()); !strings.Contains(got, "Drawing…") {
 		t.Errorf("a replaced layout is shown:\n%s", got)
@@ -320,7 +330,7 @@ func TestPackageBeforeStaysDrawnUntilTheNextIsLaidOut(t *testing.T) {
 func TestDrawingSaysWhyItFailed(t *testing.T) {
 	t.Parallel()
 	m := showingPackages(t, 140, 50)
-	m.Update(drawingArranged{err: errors.New("no room"), of: viewPackages, request: m.drawingReads[viewPackages].number})
+	m.Update(replyTo(&m.drawingReads[viewPackages], placeIn(&m.packages.drawing), diagramview.Chart{}, errors.New("no room")))
 	wantText(t, m, "The diagram could not be drawn: no room")
 }
 
@@ -333,7 +343,7 @@ func TestNarrowDrawingShowsTheChangedImport(t *testing.T) {
 	}, Imports: []reviewapi.PackageImport{{From: 0, To: 1, Change: reviewapi.PackageAdded}, {From: 2, To: 0}}}
 	m := startedWithPackages(t, 60, 20)
 	press(m, '4')
-	m.Update(packagesLoaded{graph: g, request: m.packagesRead.number})
+	m.Update(replyTo(&m.packagesRead, m.showPackages, g, nil))
 	press(m, tea.KeyTab)
 	wantText(t, m, "~ selected", "│ wanted │")
 }

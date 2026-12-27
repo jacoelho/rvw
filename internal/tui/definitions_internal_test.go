@@ -33,12 +33,12 @@ func asked(t *testing.T, names ...reviewapi.Definition) *root {
 	loadShown(m, gapDiff())
 	press(m, tea.KeyTab, 'g')
 	has(t, m, "while the server works", "Asking the language server")
-	m.Update(definitionsLoaded{request: m.definitionsRead.number, found: reviewapi.Definitions{Names: names}})
+	m.Update(replyTo(&m.definitionsRead, m.showDefinitions, reviewapi.Definitions{Names: names}, nil))
 	return m
 }
 
 func answerCode(m *root, lines int) {
-	m.Update(codeLoaded{request: m.definitionsRead.number, lines: numbered(lines)})
+	m.Update(replyTo(&m.definitionsRead, m.showCode, reviewapi.ContextLines{Lines: numbered(lines)}, nil))
 }
 
 func TestOneNameShowsItsCodeAtOnce(t *testing.T) {
@@ -85,7 +85,7 @@ func TestClosedDefinitionsIgnoreALateReply(t *testing.T) {
 	m := started(t, 120, 24, "a.go")
 	loadShown(m, gapDiff())
 	press(m, tea.KeyTab, 'g')
-	late := definitionsLoaded{request: m.definitionsRead.number, found: reviewapi.Definitions{Names: []reviewapi.Definition{shape()}}}
+	late := replyTo(&m.definitionsRead, m.showDefinitions, reviewapi.Definitions{Names: []reviewapi.Definition{shape()}}, nil)
 	press(m, tea.KeyEscape)
 	m.Update(late)
 	if m.dialog != dialogNone || m.definitionsRead.waiting {
@@ -98,7 +98,7 @@ func TestDefinitionsSayWhyThereAreNone(t *testing.T) {
 	m := started(t, 120, 24, "a.go")
 	loadShown(m, gapDiff())
 	press(m, tea.KeyTab, 'g')
-	m.Update(definitionsLoaded{request: m.definitionsRead.number, found: reviewapi.Definitions{Unavailable: "They need gopls."}})
+	m.Update(replyTo(&m.definitionsRead, m.showDefinitions, reviewapi.Definitions{Unavailable: "They need gopls."}, nil))
 	has(t, m, "without a server", "They need gopls.")
 	press(m, tea.KeyEnter, tea.KeyEscape, tea.KeyEnd, 'g')
 	has(t, m, "on no line of code", "Put the cursor on a line of code")
@@ -135,7 +135,7 @@ func TestQuitQuestionStaysOverLateDefinitions(t *testing.T) {
 	m := started(t, 120, 24, "a.go")
 	loadShown(m, gapDiff())
 	press(m, tea.KeyTab, 'g')
-	late := definitionsLoaded{request: m.definitionsRead.number, found: reviewapi.Definitions{Names: []reviewapi.Definition{shape()}}}
+	late := replyTo(&m.definitionsRead, m.showDefinitions, reviewapi.Definitions{Names: []reviewapi.Definition{shape()}}, nil)
 	m.Update(tea.KeyPressMsg{Code: 'c', Mod: tea.ModCtrl})
 	m.Update(late)
 	if m.dialog != dialogQuit {
@@ -184,7 +184,7 @@ func TestImplementationsOfAPartlyLoadedProjectMayBeIncomplete(t *testing.T) {
 		m := started(t, 120, 24, "a.go")
 		loadShown(m, gapDiff())
 		press(m, tea.KeyTab, 'g')
-		m.Update(definitionsLoaded{request: m.definitionsRead.number, found: reviewapi.Definitions{Names: []reviewapi.Definition{tc.name}, Problem: "no Cargo.lock"}})
+		m.Update(replyTo(&m.definitionsRead, m.showDefinitions, reviewapi.Definitions{Names: []reviewapi.Definition{tc.name}, Problem: "no Cargo.lock"}, nil))
 		answerCode(m, 100)
 		press(m, tea.KeyTab)
 		has(t, m, "the implementations", tc.want)
@@ -197,6 +197,6 @@ func TestNoDefinitionInAPartlyLoadedProjectGivesTheProblem(t *testing.T) {
 	loadShown(m, gapDiff())
 	press(m, tea.KeyTab, 'g')
 	name := reviewapi.Definition{Name: "Shape", About: "type Shape"}
-	m.Update(definitionsLoaded{request: m.definitionsRead.number, found: reviewapi.Definitions{Names: []reviewapi.Definition{name}, Problem: "no Cargo.lock"}})
+	m.Update(replyTo(&m.definitionsRead, m.showDefinitions, reviewapi.Definitions{Names: []reviewapi.Definition{name}, Problem: "no Cargo.lock"}, nil))
 	has(t, m, "the definition", "No definition in the reviewed files", "no Cargo.lock", "type Shape")
 }

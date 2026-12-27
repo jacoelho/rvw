@@ -402,7 +402,8 @@ Designed for at least 1,000 changed files of 10,000 lines each and up to 4,096 c
   component package, its entry in the import allowlists of `.golangci.yml`, a mode with its keys in the table, and its
   place in `frame.go`.
 - **Reads.** Each kind of read (file, arrangement, context, search, quotes, report) has one slot. A new request cancels
-  the one before it, and a late reply is dropped. The client asks the server to check for a newer change only after the
+  the one before it, and a late reply is dropped. `ask` in `effects.go` alone does both: a read gives it the request and
+  what shows the reply. The client asks the server to check for a newer change only after the
   line counts are complete, because that check delays them.
 - **Writes.** Changes of the draft, and reads of it, run one at a time and in order, from a queue of at most 64. So a
   reply never shows an older draft than the reply before it. After the human quits, the queue has 2 s to finish. `Run` then

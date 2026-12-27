@@ -35,12 +35,22 @@ type read struct {
 	waiting bool
 }
 
-// begin cancels the request before it.
-func (r *read) begin(reads context.Context) (context.Context, int) {
+// ask sends a request in the place of the one before it. In Update, show gets the reply, unless that is late.
+func ask[T any](m *root, r *read, load func(context.Context) (T, error), show func(T, error) tea.Cmd) tea.Cmd {
 	r.stop()
-	ctx, cancel := context.WithCancel(reads)
+	ctx, cancel := context.WithCancel(m.reads)
 	r.cancel, r.waiting = cancel, true
-	return ctx, r.number
+	number := r.number
+	return func() tea.Msg {
+		reply, err := load(ctx)
+		return replied{to: r, number: number, show: func() tea.Cmd { return show(reply, err) }}
+	}
+}
+
+// whenSlow calls show in Update when the reply to the last request takes longer than loadingDelay.
+func (r *read) whenSlow(show func()) tea.Cmd {
+	number := r.number
+	return tea.Tick(loadingDelay, func(time.Time) tea.Msg { return slow{to: r, number: number, show: show} })
 }
 
 // stop cancels the request, whose reply is late from now on.
@@ -52,91 +62,31 @@ func (r *read) stop() {
 	r.number++
 }
 
-// awaits reports whether the reply with a number is still to come.
-func (r *read) awaits(number int) bool { return r.waiting && number == r.number }
-
-// ends takes the reply with a number. It returns false when that is late.
-func (r *read) ends(number int) bool {
-	if number != r.number {
-		return false
-	}
-	if r.cancel != nil {
-		r.cancel()
-	}
-	r.cancel, r.waiting = nil, false
-	return true
-}
-
-// The messages of finished requests. Those about a snapshot carry its generation, and those of a read its
-// number.
 type (
+	// replied is the reply to a read with a number.
+	replied struct {
+		to     *read
+		show   func() tea.Cmd
+		number int
+	}
+	// slow says that the read with a number has taken longer than loadingDelay.
+	slow struct {
+		to     *read
+		show   func()
+		number int
+	}
 	reviewLoaded struct {
 		err         error
 		order       reviewapi.Order // of the arrangement
 		arrangement reviewapi.Arrangement
 		session     reviewapi.Session
 	}
-	arrangementLoaded struct {
-		err         error
-		filter      string
-		arrangement reviewapi.Arrangement
-		request     int
-	}
-	fileLoaded struct {
-		err     error
-		diff    reviewapi.FileDiff
-		request int
-	}
-	contextLoaded struct {
-		err     error
-		lines   []reviewapi.Line
-		to      diffview.Lines // where the cursor goes, or no line
-		request int
-	}
-	symbolsLoaded struct {
-		err     error
-		symbols reviewapi.Symbols
-		request int
-	}
-	definitionsLoaded struct {
-		err     error
-		found   reviewapi.Definitions
-		request int
-	}
-	codeLoaded struct {
-		err     error
-		lines   []reviewapi.Line
-		request int
-	}
-	filesFound struct {
-		err     error
-		files   []reviewapi.RankedFile
-		request int
-	}
-	matchesFound struct {
-		err     error
-		found   reviewapi.SearchResult
-		request int
-	}
-	pageLoaded struct {
-		err     error
-		query   ifaceview.Query
-		page    reviewapi.ReportPage
-		request int
-	}
-	quoteLoaded struct {
-		err     error
-		quote   reviewapi.InterfaceQuote
-		of      ifaceview.QuoteOf
-		request int
-	}
 	statusLoaded struct {
 		err    error
 		status reviewapi.Status
 	}
-	loadingShown struct{ request int }
-	statusDue    struct{}
-	holdEnded    struct{ err error }
+	statusDue struct{}
+	holdEnded struct{ err error }
 )
 
 func (m *root) hold() tea.Cmd {
@@ -162,12 +112,10 @@ func (m *root) loadReview() tea.Cmd {
 
 // loadRows requests the rows of the list in the chosen order, with the files that the filter leaves.
 func (m *root) loadRows() tea.Cmd {
-	ctx, request := m.rowsRead.begin(m.reads)
 	g, order, filter := m.generation, m.order, m.filter
-	return func() tea.Msg {
-		a, err := g.Arrangement(ctx, order, filter)
-		return arrangementLoaded{err: err, arrangement: a, filter: filter, request: request}
-	}
+	return ask(m, &m.rowsRead,
+		func(ctx context.Context) (reviewapi.Arrangement, error) { return g.Arrangement(ctx, order, filter) },
+		func(a reviewapi.Arrangement, err error) tea.Cmd { return m.showRows(filter, a, err) })
 }
 
 func (m *root) loadStatus() tea.Cmd {
@@ -181,63 +129,51 @@ func (m *root) loadStatus() tea.Cmd {
 // loadFile requests a file, which puts the cursor on its first line unless seek is set after it.
 func (m *root) loadFile(file int) tea.Cmd {
 	m.contextRead.stop()
-	ctx, request := m.fileRead.begin(m.reads)
 	m.wanted, m.seek = file, seek{}
 	g, q := m.generation, reviewclient.FileQuery{File: file, Scope: m.scopeOf(file), MarkWhitespace: m.session.HideWhitespace}
-	return tea.Batch(
-		func() tea.Msg {
-			d, err := g.File(ctx, q)
-			return fileLoaded{err: err, diff: d, request: request}
-		},
-		tea.Tick(loadingDelay, func(time.Time) tea.Msg { return loadingShown{request} }),
-	)
+	load := ask(m, &m.fileRead, func(ctx context.Context) (reviewapi.FileDiff, error) { return g.File(ctx, q) }, m.showFile)
+	return tea.Batch(load, m.fileRead.whenSlow(func() { m.showNoFile(loadingText) }))
 }
 
 // loadContext requests lines that the shown diff leaves out, and then goes to a line, if to is one.
 func (m *root) loadContext(from, until int, to diffview.Lines) tea.Cmd {
-	ctx, request := m.contextRead.begin(m.reads)
 	g, file, scope := m.generation, m.shown, m.file.Scope
-	return func() tea.Msg {
-		c, err := g.Context(ctx, file, scope, from, until)
-		return contextLoaded{err: err, lines: c.Lines, to: to, request: request}
-	}
+	return ask(m, &m.contextRead,
+		func(ctx context.Context) (reviewapi.ContextLines, error) {
+			return g.Context(ctx, file, scope, from, until)
+		},
+		func(c reviewapi.ContextLines, err error) tea.Cmd { return m.showContext(to, c.Lines, err) })
 }
 
 // loadSymbols requests the changed declarations of the shown file.
 func (m *root) loadSymbols() tea.Cmd {
 	m.symbols.list = reviewapi.Symbols{}
-	ctx, request := m.symbolsRead.begin(m.reads)
 	g, file, scope := m.generation, m.shown, m.file.Scope
-	return func() tea.Msg {
-		s, err := g.Symbols(ctx, file, scope)
-		return symbolsLoaded{err: err, symbols: s, request: request}
-	}
+	return ask(m, &m.symbolsRead,
+		func(ctx context.Context) (reviewapi.Symbols, error) { return g.Symbols(ctx, file, scope) }, m.showSymbols)
 }
 
 // find requests what the search window asks for.
 func (m *root) find() tea.Cmd {
-	ask, text := m.search.Request()
-	if ask == palette.AskNothing {
+	wants, text := m.search.Request()
+	g, order := m.generation, m.order
+	switch wants {
+	case palette.AskNothing:
 		m.searchRead.stop()
 		return nil
+	case palette.AskFiles:
+		return ask(m, &m.searchRead,
+			func(ctx context.Context) (reviewapi.Files, error) { return g.Files(ctx, text, order) }, m.showFiles)
+	case palette.AskContent:
 	}
-	ctx, request := m.searchRead.begin(m.reads)
-	g, order := m.generation, m.order
-	if ask == palette.AskFiles {
-		return func() tea.Msg {
-			found, err := g.Files(ctx, text, order)
-			return filesFound{err: err, files: found.Files, request: request}
-		}
-	}
-	return func() tea.Msg {
+	return ask(m, &m.searchRead, func(ctx context.Context) (reviewapi.SearchResult, error) {
 		select {
 		case <-ctx.Done():
-			return matchesFound{err: ctx.Err(), request: request}
+			return reviewapi.SearchResult{}, ctx.Err()
 		case <-time.After(typingDelay):
 		}
-		found, err := g.Search(ctx, text)
-		return matchesFound{err: err, found: found, request: request}
-	}
+		return g.Search(ctx, text)
+	}, m.showMatches)
 }
 
 // loadChanges requests what the interface view needs and has not asked for: a page of the report, and the code
@@ -250,27 +186,23 @@ func (m *root) loadChanges() tea.Cmd {
 	var page, quote tea.Cmd
 	if q := m.changes.Query(); !m.pageAsked || q != m.pageOf {
 		m.pageAsked, m.pageOf = true, q
-		ctx, request := m.pageRead.begin(m.reads)
-		page = func() tea.Msg {
-			rq := reviewclient.ReportQuery{Filter: q.Filter, Package: q.Package, Offset: q.Offset, Limit: ifaceview.PageRows}
-			if q.Filter == reviewapi.FilterMatches {
-				rq.Row = &q.Row
-			}
-			p, err := g.Report(ctx, rq)
-			return pageLoaded{err: err, page: p, query: q, request: request}
+		rq := reviewclient.ReportQuery{Filter: q.Filter, Package: q.Package, Offset: q.Offset, Limit: ifaceview.PageRows}
+		if q.Filter == reviewapi.FilterMatches {
+			rq.Row = &q.Row
 		}
+		page = ask(m, &m.pageRead,
+			func(ctx context.Context) (reviewapi.ReportPage, error) { return g.Report(ctx, rq) },
+			func(p reviewapi.ReportPage, err error) tea.Cmd { return m.showPage(q, p, err) })
 	}
 	if of, ok := m.changes.Quote(); ok && m.view == viewInterface && (!m.quoteAsked || of != m.quoteOf) {
 		m.quoteAsked, m.quoteOf = true, of
-		ctx, request := m.quoteRead.begin(m.reads)
-		quote = func() tea.Msg {
-			load := g.DerivedQuote
-			if of.Agent {
-				load = g.InterfaceQuote
-			}
-			q, err := load(ctx, of.Index)
-			return quoteLoaded{err: err, quote: q, of: of, request: request}
+		load := g.DerivedQuote
+		if of.Agent {
+			load = g.InterfaceQuote
 		}
+		quote = ask(m, &m.quoteRead,
+			func(ctx context.Context) (reviewapi.InterfaceQuote, error) { return load(ctx, of.Index) },
+			func(quote reviewapi.InterfaceQuote, err error) tea.Cmd { return m.showQuote(of, quote, err) })
 	}
 	return tea.Batch(page, quote)
 }

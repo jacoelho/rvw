@@ -1,6 +1,7 @@
 package tui
 
 import (
+	"context"
 	"fmt"
 	"slices"
 	"strings"
@@ -79,34 +80,19 @@ func (m *root) openDefinitions() tea.Cmd {
 		return nil
 	}
 	m.dialog, m.definitions = dialogNamesOnLine, definitionsAt{side: at.Side}
-	ctx, request := m.definitionsRead.begin(m.reads)
 	g, file := m.generation, m.shown
-	return func() tea.Msg {
-		found, err := g.Definitions(ctx, file, apiSide(at.Side), at.End)
-		return definitionsLoaded{err: err, found: found, request: request}
-	}
+	return ask(m, &m.definitionsRead, func(ctx context.Context) (reviewapi.Definitions, error) {
+		return g.Definitions(ctx, file, apiSide(at.Side), at.End)
+	}, m.showDefinitions)
 }
 
-func (m *root) readInDefinitions(msg tea.Msg) tea.Cmd {
-	switch msg := msg.(type) {
-	case definitionsLoaded:
-		return m.definitionsLoaded(msg)
-	case codeLoaded:
-		return m.codeLoaded(msg)
+func (m *root) showDefinitions(found reviewapi.Definitions, err error) tea.Cmd {
+	if err != nil {
+		m.definitions.found.Unavailable = "The definitions could not be read: " + err.Error()
+		return m.readFailed(err)
 	}
-	return nil
-}
-
-func (m *root) definitionsLoaded(msg definitionsLoaded) tea.Cmd {
-	if !m.definitionsRead.ends(msg.request) {
-		return nil
-	}
-	if msg.err != nil {
-		m.definitions.found.Unavailable = "The definitions could not be read: " + msg.err.Error()
-		return m.readFailed(msg.err)
-	}
-	m.definitions.found = msg.found
-	if len(msg.found.Names) == 1 {
+	m.definitions.found = found
+	if len(found.Names) == 1 {
 		return m.openName()
 	}
 	return nil
@@ -159,23 +145,17 @@ func (m *root) showPlace() tea.Cmd {
 		return nil
 	}
 	d.path, d.code, d.failed = place.Path, nil, ""
-	ctx, request := m.definitionsRead.begin(m.reads)
 	g, side := m.generation, apiSide(d.side)
-	return func() tea.Msg {
-		code, err := g.Code(ctx, side, place.Path)
-		return codeLoaded{err: err, lines: code.Lines, request: request}
-	}
+	return ask(m, &m.definitionsRead,
+		func(ctx context.Context) (reviewapi.ContextLines, error) { return g.Code(ctx, side, place.Path) }, m.showCode)
 }
 
-func (m *root) codeLoaded(msg codeLoaded) tea.Cmd {
-	if !m.definitionsRead.ends(msg.request) {
-		return nil
+func (m *root) showCode(code reviewapi.ContextLines, err error) tea.Cmd {
+	if err != nil {
+		m.definitions.failed = "This file could not be read: " + err.Error()
+		return m.readFailed(err)
 	}
-	if msg.err != nil {
-		m.definitions.failed = "This file could not be read: " + msg.err.Error()
-		return m.readFailed(msg.err)
-	}
-	m.definitions.code = msg.lines
+	m.definitions.code = code.Lines
 	m.centre()
 	return nil
 }

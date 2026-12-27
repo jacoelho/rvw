@@ -1,9 +1,9 @@
 package tui
 
 import (
+	"context"
 	"fmt"
 	"slices"
-	"time"
 
 	tea "charm.land/bubbletea/v2"
 
@@ -31,10 +31,8 @@ type chartPanels struct {
 }
 
 // charts returns the panels of the shown view, or nil when the view has no drawing.
-func (m *root) charts() *chartPanels { return m.chartsOf(m.view) }
-
-func (m *root) chartsOf(v view) *chartPanels {
-	switch v {
+func (m *root) charts() *chartPanels {
+	switch m.view {
 	case viewDiagrams:
 		return &m.diagrams.chartPanels
 	case viewPackages:
@@ -43,19 +41,6 @@ func (m *root) chartsOf(v view) *chartPanels {
 	}
 	return nil
 }
-
-type (
-	drawingArranged struct {
-		err     error
-		chart   diagramview.Chart
-		of      view
-		request int
-	}
-	drawingLate struct {
-		of      view
-		request int
-	}
-)
 
 // arrangeDrawing lays out the drawing of the shown view when it lacks a layout for its size. It runs beside the
 // program, because a large diagram takes seconds.
@@ -68,26 +53,14 @@ func (m *root) arrangeDrawing() tea.Cmd {
 	if !ok {
 		return nil
 	}
-	of := m.view
-	ctx, request := m.drawingReads[of].begin(m.reads)
-	return tea.Batch(func() tea.Msg {
-		chart, err := diagramview.Arrange(ctx, plan)
-		return drawingArranged{err: err, chart: chart, of: of, request: request}
-	}, tea.Tick(loadingDelay, func(time.Time) tea.Msg { return drawingLate{of: of, request: request} }))
-}
-
-// followDrawing takes the messages of arrangeDrawing.
-func (m *root) followDrawing(msg tea.Msg) {
-	switch msg := msg.(type) {
-	case drawingArranged:
-		if m.drawingReads[msg.of].ends(msg.request) {
-			m.chartsOf(msg.of).drawing.Place(msg.chart, msg.err)
-		}
-	case drawingLate:
-		if m.drawingReads[msg.of].awaits(msg.request) {
-			m.chartsOf(msg.of).drawing.Late()
-		}
-	}
+	arranging := &m.drawingReads[m.view]
+	arrange := ask(m, arranging,
+		func(ctx context.Context) (diagramview.Chart, error) { return diagramview.Arrange(ctx, plan) },
+		func(chart diagramview.Chart, err error) tea.Cmd {
+			charts.drawing.Place(chart, err)
+			return nil
+		})
+	return tea.Batch(arrange, arranging.whenSlow(charts.drawing.Late))
 }
 
 // diagramsView is the state of the diagrams in the root.

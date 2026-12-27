@@ -28,8 +28,20 @@ func lacks(t *testing.T, m *root, step, unwanted string) {
 	}
 }
 
+// replyTo returns the message of a reply to the last request of a read.
+func replyTo[T any](r *read, show func(T, error) tea.Cmd, v T, err error) replied {
+	return replied{to: r, number: r.number, show: func() tea.Cmd { return show(v, err) }}
+}
+
+// runSlow gives the message that follows when the read that cmd starts takes long.
+func runSlow(m *root, cmd tea.Cmd) {
+	if cmds, ok := cmd().(tea.BatchMsg); ok {
+		m.Update(cmds[1]())
+	}
+}
+
 func loadShown(m *root, diff reviewapi.FileDiff) {
-	m.Update(fileLoaded{request: m.fileRead.number, diff: diff})
+	m.Update(replyTo(&m.fileRead, m.showFile, diff, nil))
 }
 
 func TestViewedChangesOnlyAfterTheServerSaved(t *testing.T) {
