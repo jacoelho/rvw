@@ -1,6 +1,7 @@
 package ifaceview
 
 import (
+	"fmt"
 	"strings"
 
 	"github.com/jacoelho/rvw/internal/reviewapi"
@@ -17,13 +18,23 @@ func (m *Model) Title() string {
 	case reviewapi.FilterExcluded:
 		title = "Excluded"
 	case reviewapi.FilterMatches:
-		title = "The agent's changes"
-	case reviewapi.FilterAll, reviewapi.FilterBreaking, reviewapi.FilterAgent:
+		title = "Agent's changes"
+	case reviewapi.FilterAgent:
+		title = m.agentTitle()
+	case reviewapi.FilterAll:
+		if m.loaded && len(m.seed) > 0 && m.seedOrder() {
+			title = m.agentTitle()
+		}
+	case reviewapi.FilterBreaking:
 	}
 	if m.query.Package != "" {
 		title += "  " + m.query.Package
 	}
 	return title
+}
+
+func (m *Model) agentTitle() string {
+	return fmt.Sprintf("Agent's changes, %d breaking", len(m.agentBreaks))
 }
 
 // Total returns the number of rows in the list that is shown, and false while it is not known.

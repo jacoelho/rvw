@@ -121,7 +121,7 @@ func (m *Model) narrowed() reviewapi.ReportFilter {
 
 func (m *Model) layAgents(r *reviewapi.ReportRow, c *reviewapi.InterfaceChange) {
 	if c.Note != "" {
-		m.wrap(roleText, c.Note)
+		m.wrap(roleText, "Agent · "+c.Note)
 	}
 	switch {
 	case r.Different:

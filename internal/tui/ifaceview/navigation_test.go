@@ -48,3 +48,11 @@ func TestPublishAcrossAgentPages(t *testing.T) {
 		wants(t, m.Heading(), "Last")
 	}
 }
+
+func TestUnassessedAgentNote(t *testing.T) {
+	var m ifaceview.Model
+	m.Reset([]reviewapi.InterfaceChange{{Name: "Entry", Note: "Callers may need changes"}})
+	m.Show(m.Query(), reviewapi.ReportPage{State: reviewapi.DerivationNone, Total: 1, All: 1, Rows: []reviewapi.ReportRow{{Kind: reviewapi.RowAgent}}})
+	wants(t, m.Title(), "Agent's changes, 0 breaking")
+	wants(t, both(&m), "Agent · Callers may need changes")
+}
