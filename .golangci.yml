@@ -170,6 +170,7 @@ linters:
             - github.com/jacoelho/rvw/internal/review$
             - github.com/jacoelho/rvw/internal/reviewapi$
             - github.com/jacoelho/rvw/internal/round$
+            - github.com/jacoelho/rvw/internal/round/comparison$
             - github.com/jacoelho/rvw/internal/source$
             - github.com/jacoelho/rvw/internal/symbols$
             - github.com/jacoelho/rvw/internal/worddiff$
@@ -183,6 +184,7 @@ linters:
           allow:
             - $gostd
             - github.com/jacoelho/rvw/internal/highlight$
+            - github.com/jacoelho/rvw/internal/round/comparison$
             - github.com/jacoelho/rvw/internal/worddiff$
 
         arrangement-production:
@@ -232,6 +234,7 @@ linters:
             - github.com/charmbracelet/x/ansi$
             - github.com/jacoelho/rvw/internal/reviewapi$
             - github.com/jacoelho/rvw/internal/reviewclient$
+            - github.com/jacoelho/rvw/internal/round/comparison$
             - github.com/jacoelho/rvw/internal/tui/cells$
             - github.com/jacoelho/rvw/internal/tui/composer$
             - github.com/jacoelho/rvw/internal/tui/finish$
@@ -395,6 +398,14 @@ linters:
             - github.com/jacoelho/rvw/internal/tui/rows$
             - github.com/jacoelho/rvw/internal/tui/theme$
 
+        round-comparison-production:
+          list-mode: strict
+          files:
+            - "**/internal/round/comparison/*.go"
+            - "!**/*_test.go"
+          allow:
+            - $gostd
+
         round-production:
           list-mode: strict
           files:
@@ -403,6 +414,7 @@ linters:
           allow:
             - $gostd
             - github.com/jacoelho/rvw/internal/review$
+            - github.com/jacoelho/rvw/internal/round/comparison$
             - github.com/jacoelho/rvw/internal/source$
 
         review-production:

@@ -106,7 +106,7 @@ func (s *Server) arrangementFiles(g *generation) []arrangement.File {
 		st, reviewed := g.prior.State(i)
 		files[i] = arrangement.File{
 			Path: display(f.Path()), OldPath: display(f.OldPath), VendoredDir: display(g.snap.VendoredDir(i)),
-			ReviewedUnchanged: round.Unchanged(st, reviewed.Whitespace, hide),
+			ReviewedUnchanged: st.Unchanged(reviewed.Whitespace, hide),
 			Commented:         g.commented[i],
 		}
 	}

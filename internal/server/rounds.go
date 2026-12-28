@@ -17,32 +17,10 @@ import (
 // comments and their placements, the interdiff and the whitespace-only marks. round owns
 // every decision; this file translates.
 
-func stateName(st round.State) (reviewapi.RoundState, error) {
-	switch st {
-	case round.StateSame:
-		return reviewapi.RoundSame, nil
-	case round.StateChanged:
-		return reviewapi.RoundChanged, nil
-	case round.StateBaseChanged:
-		return reviewapi.RoundBaseChanged, nil
-	case round.StateChangedAndBase:
-		return reviewapi.RoundChangedAndBase, nil
-	case round.StateUnreviewed:
-	}
-	return "", fmt.Errorf("unknown round state %d", st)
-}
-
 // toRoundJSON returns file i's round state, the zero value when it is unreviewed.
-func toRoundJSON(p *round.Prior, i int) (reviewapi.Round, error) {
+func toRoundJSON(p *round.Prior, i int) reviewapi.Round {
 	st, r := p.State(i)
-	if st == round.StateUnreviewed {
-		return reviewapi.Round{}, nil
-	}
-	name, err := stateName(st)
-	if err != nil {
-		return reviewapi.Round{}, err
-	}
-	return reviewapi.Round{State: name, ReviewedWs: r.Whitespace, ReviewedAt: r.At}, nil
+	return reviewapi.Round{State: st, ReviewedWs: r.Whitespace, ReviewedAt: r.At}
 }
 
 // earlierStatusName returns an earlier comment's status on the wire; "" while it is pending, until

@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/jacoelho/rvw/internal/review"
+	"github.com/jacoelho/rvw/internal/round/comparison"
 	"github.com/jacoelho/rvw/internal/source"
 )
 
@@ -47,27 +48,6 @@ func earlierIDOf(at time.Time, id string) string {
 	return hex.EncodeToString(sum[:8])
 }
 
-// State is a changed file's relation to its previously viewed version (Definitions: round state), before
-// the Hide whitespace setting decides between reviewed unchanged and reviewed with whitespace
-// hidden for StateSame.
-type State int
-
-const (
-	// StateUnreviewed is a file with no previously viewed version.
-	StateUnreviewed State = iota
-	// StateSame is a file whose version equals the previously viewed version.
-	StateSame
-	// StateChanged is a file whose new side differs and whose old side is equal.
-	StateChanged
-	// StateBaseChanged is a file whose new side is equal and whose old side differs.
-	StateBaseChanged
-	// StateChangedAndBase is a file both of whose sides differ.
-	StateChangedAndBase
-)
-
-// Changed reports whether the new side differs from the previously viewed version's.
-func (s State) Changed() bool { return s == StateChanged || s == StateChangedAndBase }
-
 // Status is an earlier comment's status (Definitions: earlier comment status).
 type Status int
 
@@ -99,7 +79,7 @@ type Viewed struct {
 type Prior struct {
 	snap    *source.Snapshot
 	viewed  []*Viewed // by file index; nil when unreviewed
-	states  []State
+	states  []comparison.State
 	earlier []PriorComment
 	ledger  Ledger
 }
@@ -117,7 +97,7 @@ type PriorComment struct {
 // version of an outdated mark is more recent than the ledger's, so it takes its place.
 func NewPrior(snap *source.Snapshot, l Ledger, outdated []review.OutdatedMark) *Prior {
 	n := snap.FileCount()
-	p := &Prior{snap: snap, viewed: make([]*Viewed, n), states: make([]State, n), ledger: l}
+	p := &Prior{snap: snap, viewed: make([]*Viewed, n), states: make([]comparison.State, n), ledger: l}
 	for _, m := range outdated {
 		p.viewed[m.File] = &Viewed{Version: m.Version, Whitespace: m.Whitespace}
 	}
@@ -161,16 +141,16 @@ func (p *Prior) On(snap *source.Snapshot) *Prior {
 	return &q
 }
 
-func stateOf(cur, rev source.FileVersion) State {
+func stateOf(cur, rev source.FileVersion) comparison.State {
 	switch newSame, oldSame := cur.New == rev.New, cur.Old == rev.Old; {
 	case newSame && oldSame:
-		return StateSame
+		return comparison.Same
 	case newSame:
-		return StateBaseChanged
+		return comparison.BaseChanged
 	case oldSame:
-		return StateChanged
+		return comparison.Changed
 	default:
-		return StateChangedAndBase
+		return comparison.ChangedAndBase
 	}
 }
 
@@ -194,19 +174,11 @@ func (p *Prior) LastAt() time.Time { return p.ledger.LastAt() }
 func (p *Prior) HideWhitespace() bool { return p.ledger.HideWhitespace() }
 
 // State returns file i's round state and, unless unreviewed, its previously viewed version.
-func (p *Prior) State(i int) (State, Viewed) {
+func (p *Prior) State(i int) (comparison.State, Viewed) {
 	if p.viewed[i] == nil {
-		return StateUnreviewed, Viewed{}
+		return comparison.Unreviewed, Viewed{}
 	}
 	return p.states[i], *p.viewed[i]
-}
-
-// Unchanged reports whether a file in state st, reviewed with whitespace hidden when reviewedWs,
-// is reviewed unchanged under the Hide whitespace setting hide (Definitions: reviewed unchanged):
-// a version reviewed with whitespace hidden may differ in whitespace, so it counts only while
-// whitespace stays hidden.
-func Unchanged(st State, reviewedWs, hide bool) bool {
-	return st == StateSame && (!reviewedWs || hide)
 }
 
 // PresetMarks returns the viewed marks a new draft starts with (REQ-RND-009): each file reviewed
@@ -215,7 +187,7 @@ func Unchanged(st State, reviewedWs, hide bool) bool {
 func (p *Prior) PresetMarks() []review.Mark {
 	var marks []review.Mark
 	for i, r := range p.viewed {
-		if r != nil && Unchanged(p.states[i], r.Whitespace, p.ledger.HideWhitespace()) {
+		if r != nil && p.states[i].Unchanged(r.Whitespace, p.ledger.HideWhitespace()) {
 			marks = append(marks, review.Mark{File: i, Whitespace: r.Whitespace})
 		}
 	}
