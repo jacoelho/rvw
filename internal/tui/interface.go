@@ -12,6 +12,15 @@ import (
 
 func (m *root) actInInterface(a action) tea.Cmd {
 	switch a {
+	case actReport:
+		m.dialog, m.keysTop = dialogReport, 0
+	case actUnchecked, actExcluded:
+		m.dialog, m.changesFocus = dialogNone, panelList
+		if a == actExcluded {
+			m.changes.ShowExcluded()
+		} else {
+			m.changes.ShowUnchecked()
+		}
 	case actShowInterface:
 		m.view = viewInterface
 	case actNextChanges:
@@ -48,11 +57,9 @@ func (m *root) openChange(to ifaceview.Target) tea.Cmd {
 
 func (m *root) showPage(q ifaceview.Query, page reviewapi.ReportPage, err error) tea.Cmd {
 	if err != nil {
-		m.pageFailed = true
 		m.changes.Fail(err.Error())
 		return m.readFailed(err)
 	}
-	m.pageFailed, m.derivation = false, page.State
 	m.changes.Show(q, page)
 	return nil
 }

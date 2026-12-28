@@ -25,11 +25,10 @@ func TestInterfaceChanges(t *testing.T) {
 	]}`})
 	f.serveHandler()
 	type rangeDTO struct {
-		File    int    `json:"file"`
-		Path    string `json:"path"`
-		Start   int    `json:"start"`
-		End     int    `json:"end"`
-		Changed []bool `json:"changed"`
+		File  int    `json:"file"`
+		Path  string `json:"path"`
+		Start int    `json:"start"`
+		End   int    `json:"end"`
 	}
 	type ifaceDTO struct {
 		Name   string    `json:"name"`
@@ -46,11 +45,11 @@ func TestInterfaceChanges(t *testing.T) {
 	f.mustStatus(resp, http.StatusOK, "session")
 	decode(t, resp.body, &sess)
 	want := []ifaceDTO{
-		{Name: "Six", Status: "added", Impact: "additive", New: &rangeDTO{Path: "a.txt", Start: 6, End: 6, Changed: []bool{true}}},
+		{Name: "Six", Status: "added", Impact: "additive", New: &rangeDTO{Path: "a.txt", Start: 6, End: 6}},
 		{
 			Name: "Three", Status: "modified", Impact: "breaking", Note: "renamed",
-			Old: &rangeDTO{Path: "a.txt", Start: 2, End: 3, Changed: []bool{false, true}},
-			New: &rangeDTO{Path: "a.txt", Start: 3, End: 3, Changed: []bool{true}},
+			Old: &rangeDTO{Path: "a.txt", Start: 2, End: 3},
+			New: &rangeDTO{Path: "a.txt", Start: 3, End: 3},
 		},
 	}
 	if !reflect.DeepEqual(sess.Interface, want) {
@@ -81,5 +80,58 @@ func TestInterfaceChanges(t *testing.T) {
 	}
 	for _, q := range []string{"", "?i=2", "?i=-1", "?i=x"} {
 		f.mustStatus(f.do(http.MethodGet, "/api/interface/quotes"+q, ""), http.StatusBadRequest, "interface quotes"+q)
+	}
+}
+
+// TestQuoteRows checks that a repeated line can share a row only with its patch counterpart.
+func TestQuoteRows(t *testing.T) {
+	t.Parallel()
+	r := gittest.NewRepo(t)
+	r.Write("a.txt", "first\nsame\nold one\nmiddle\nsame\nold two\nend\n")
+	r.Write("b.txt", "first\nsame\nold other\n")
+	r.Write("c.txt", "old A\nold B\n")
+	r.Commit("base")
+	r.Write("a.txt", "added\nfirst\nsame\nnew one\nmiddle\nsame\nnew two\nend\n")
+	r.Write("b.txt", "first\nsame\nnew other\n")
+	r.Write("c.txt", "new A\nnew B\n")
+	r.Commit("head")
+	f := newFixture(t, r, fixtureOptions{seed: `{"interface":[
+		{"name":"shift","old":{"path":"a.txt","start":2,"end":4},"new":{"path":"a.txt","start":3,"end":5}},
+		{"name":"repeat","old":{"path":"a.txt","start":2,"end":3},"new":{"path":"a.txt","start":6,"end":7}},
+		{"name":"other","old":{"path":"a.txt","start":2,"end":3},"new":{"path":"b.txt","start":2,"end":3}},
+		{"name":"partial","old":{"path":"c.txt","start":2,"end":2},"new":{"path":"c.txt","start":1,"end":2}},
+		{"name":"leading new","old":{"path":"a.txt","start":3,"end":3},"new":{"path":"a.txt","start":2,"end":4}},
+		{"name":"leading old","old":{"path":"a.txt","start":1,"end":4},"new":{"path":"a.txt","start":3,"end":4}},
+		{"name":"added","new":{"path":"a.txt","start":1,"end":1}},
+		{"name":"removed","old":{"path":"a.txt","start":3,"end":3}}
+	]}`})
+	f.serveHandler()
+	resp := f.do(http.MethodGet, "/api/interface/quotes?i=0&i=1&i=2&i=3&i=4&i=5&i=6&i=7", "")
+	f.mustStatus(resp, http.StatusOK, "quote rows")
+	type row struct {
+		Old     int      `json:"old"`
+		New     int      `json:"new"`
+		Changed bool     `json:"changed"`
+		Words   [][2]int `json:"words"`
+	}
+	var got []struct {
+		Rows []row `json:"rows"`
+	}
+	decode(t, resp.body, &got)
+	removed := row{Old: 3, Changed: true, Words: [][2]int{{0, 3}}}
+	added := row{New: 4, Changed: true, Words: [][2]int{{0, 3}}}
+	for i, want := range [][]row{
+		{{Old: 2, New: 3}, removed, added, {Old: 4, New: 5}},
+		{{Old: 2}, {Old: 3, Changed: true}, {New: 6}, {New: 7, Changed: true}},
+		{{Old: 2}, {Old: 3, Changed: true}, {New: 2}, {New: 3, Changed: true}},
+		{{Old: 2, Changed: true, Words: [][2]int{{0, 3}}}, {New: 1, Changed: true}, {New: 2, Changed: true, Words: [][2]int{{0, 3}}}},
+		{{New: 2}, {New: 3}, removed, added},
+		{{Old: 1}, {Old: 2, New: 3}, removed, added, {Old: 4}},
+		{{New: 1, Changed: true}},
+		{{Old: 3, Changed: true}},
+	} {
+		if !reflect.DeepEqual(got[i].Rows, want) {
+			t.Errorf("quote %d rows = %+v, want %+v", i, got[i].Rows, want)
+		}
 	}
 }

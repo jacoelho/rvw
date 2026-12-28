@@ -58,7 +58,8 @@ func (m *root) resize() {
 		_, y := e.text.Cursor()
 		m.diff.SetInset(&diffview.Inset{Replaces: e.id, At: e.at, Rows: e.text.Rows(), Focus: y})
 	}
-	m.keysTop = max(0, min(m.keysTop, len(m.scrolledLines())-m.dialogHeight()))
+	_, text := m.scrolledText()
+	m.keysTop = max(0, min(m.keysTop, len(text)-m.dialogHeight()))
 }
 
 // body is the lines of a panel's content.
@@ -181,11 +182,8 @@ func (m *root) frame() string {
 		return m.neighboursBox(screen)
 	case dialogEnded:
 		return m.ask(screen, m.endedTitle(), strings.TrimSpace(m.lastWords.text+"\n\n"+m.lastWords.copied))
-	case dialogKeys, dialogMoved:
-		title, all := "Keys", m.scrolledLines()
-		if m.dialog == dialogMoved {
-			title = "Moved comments"
-		}
+	case dialogKeys, dialogMoved, dialogReport:
+		title, all := m.scrolledText()
 		last := min(len(all), m.keysTop+m.dialogHeight())
 		if last-m.keysTop < len(all) {
 			title += fmt.Sprintf("  %d-%d of %d", m.keysTop+1, last, len(all))
@@ -331,24 +329,15 @@ func plural(n int, noun string) string {
 }
 
 func (m *root) panels() string {
-	list, content := m.listPanel, m.diffPanel
-	switch m.view {
-	case viewDiagrams:
-		list, content = m.nodesPanel, m.drawingPanel
-	case viewInterface:
-		list, content = m.changesPanel, m.detailsPanel
-	case viewPackages:
-		list, content = m.packagesPanel, m.packagePanel
-	case viewFiles:
-	}
+	p := m.activePanels()
 	if m.width < twoPanels {
-		if m.focused() == panelDiff {
-			return content(m.width)
+		if *p.focus == panelDiff {
+			return p.right(m, m.width)
 		}
-		return list(m.width)
+		return p.left(m, m.width)
 	}
-	left := strings.Split(list(m.listCells()), "\n")
-	right := strings.Split(content(m.diffWidth()), "\n")
+	left := strings.Split(p.left(m, m.listCells()), "\n")
+	right := strings.Split(p.right(m, m.diffWidth()), "\n")
 	for i := range left {
 		border := m.theme.Quiet.Render(" │")
 		if i == 1 {
@@ -506,15 +495,20 @@ func (m *root) keysLines() []string {
 	return lines
 }
 
-// scrolledLines is the text of the window that keysTop scrolls.
-func (m *root) scrolledLines() []string {
+// scrolledText is the title and the text of the window that keysTop scrolls.
+func (m *root) scrolledText() (title string, lines []string) {
 	switch m.dialog {
+	case dialogReport:
+		for _, text := range m.changes.Coverage() {
+			lines = append(lines, m.theme.Meter.Wrap(text, min(searchWidth, m.width-4))...)
+		}
+		return "Interface report", lines
 	case dialogKeys:
-		return m.keysLines()
+		return "Keys", m.keysLines()
 	case dialogMoved:
-		return m.movedLines()
+		return "Moved comments", m.movedLines()
 	default:
-		return nil
+		return "", nil
 	}
 }
 

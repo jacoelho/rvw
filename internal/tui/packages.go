@@ -1,6 +1,7 @@
 package tui
 
 import (
+	"cmp"
 	"fmt"
 	"slices"
 	"strings"
@@ -8,6 +9,7 @@ import (
 	tea "charm.land/bubbletea/v2"
 
 	"github.com/jacoelho/rvw/internal/reviewapi"
+	"github.com/jacoelho/rvw/internal/tui/cells"
 	"github.com/jacoelho/rvw/internal/tui/diagramview"
 	"github.com/jacoelho/rvw/internal/tui/importgraph"
 	"github.com/jacoelho/rvw/internal/tui/rows"
@@ -18,12 +20,20 @@ type packagesView struct { //nolint:govet // fieldalignment: grouped by what the
 	chartPanels                    // the focus is panelList without a graph
 	graph       *importgraph.Graph // nil until rvw has derived it
 	missing     string             // why there is no graph
-	listed      []packageRow       // the rows of nodes
-	drawn       int                // the row in drawing, or none
-	at          int                // the row at the cursor of dialogNeighbours
-	side        importgraph.Side   // that it lists
-	asked       bool               // the graph is requested, or shown
-	again       bool               // the last reply is not the final one
+	measured    neighbourLayout
+	longest     int
+	listed      []packageRow     // the rows of nodes
+	drawn       int              // the row in drawing, or none
+	at          int              // the row at the cursor of dialogNeighbours
+	side        importgraph.Side // that it lists
+	asked       bool             // the graph is requested, or shown
+	again       bool             // the last reply is not the final one
+}
+
+type neighbourLayout struct {
+	pkg, width int
+	side       importgraph.Side
+	meter      cells.Meter
 }
 
 // packageRow is a row of the list: a package, or below it an import that it gained or lost.
@@ -112,6 +122,18 @@ func (m *root) resizePackages() {
 	if v.graph == nil {
 		return
 	}
+	layout := neighbourLayout{v.selected(), m.width - 8, v.side, m.theme.Meter}
+	if m.dialog == dialogNeighbours && layout != v.measured {
+		v.measured, v.longest = layout, 0
+		for _, n := range v.neighbours() {
+			text := layout.text(v.graph.Package(n.Package), n.Change)
+			v.longest = max(v.longest, layout.meter.Width(text))
+			if v.longest >= layout.width {
+				v.longest = layout.width
+				break
+			}
+		}
+	}
 	if at := v.nodes.At(); at != v.drawn {
 		v.drawn = at
 		diagram, drawnAt := v.graph.Diagram(v.selected())
@@ -199,19 +221,12 @@ func (m *root) neighboursBox(screen string) string {
 	if len(list) == 0 {
 		return m.overlay(screen, m.boxTitle(title+name, ""), []string{"None."})
 	}
-	most := m.width - 4
-	texts, longest := make([]string, len(list)), 0
-	for i, n := range list {
-		texts[i] = m.neighbourText(n, most-4)
-		longest = max(longest, m.theme.Meter.Width(texts[i]))
-	}
-	longest = min(longest, most-4)
-	lines, position := listRows(v.at, m.dialogHeight(), len(list), func(i int) string {
-		change := list[i].Change
-		if change == "" {
-			change = v.graph.Package(list[i].Package).Change
-		}
-		return diagramview.Mark(m.theme, string(change)) + m.theme.Meter.Fit(texts[i], longest)
+	most, longest := m.width-4, v.longest
+	lines, position := m.listRows(v.at, len(list), func(i int) string {
+		n := list[i]
+		p := v.graph.Package(n.Package)
+		mark := diagramview.Mark(m.theme, string(cmp.Or(n.Change, p.Change)))
+		return mark + m.theme.Meter.Fit(v.measured.text(p, n.Change), longest)
 	})
 	title += m.theme.Meter.CutStart(name, max(1, most-2-m.theme.Meter.Width(title+position))) + position
 	width := min(most, max(m.theme.Meter.Width(title)+2, longest+4))
@@ -221,19 +236,15 @@ func (m *root) neighboursBox(screen string) string {
 	return m.box(screen, title, lines, width)
 }
 
-// neighbourText names a package, and says in words what changed: the import, the package or both.
-func (m *root) neighbourText(n importgraph.Neighbour, width int) string {
-	p := m.packages.graph.Package(n.Package)
-	var changes []string
-	if n.Change != "" {
-		changes = append(changes, "import "+string(n.Change))
+func (l neighbourLayout) text(p reviewapi.GoPackage, change reviewapi.PackageChange) string {
+	var about string
+	switch {
+	case change != "" && p.Change != "":
+		about = "  import " + string(change) + ", package " + string(p.Change)
+	case change != "":
+		about = "  import " + string(change)
+	case p.Change != "":
+		about = "  package " + string(p.Change)
 	}
-	if p.Change != "" {
-		changes = append(changes, "package "+string(p.Change))
-	}
-	about := ""
-	if len(changes) > 0 {
-		about = "  " + strings.Join(changes, ", ")
-	}
-	return m.theme.Meter.CutStart(importgraph.Name(p), max(minPath, width-m.theme.Meter.Width(about))) + about
+	return l.meter.CutStart(importgraph.Name(p), max(minPath, l.width-l.meter.Width(about))) + about
 }

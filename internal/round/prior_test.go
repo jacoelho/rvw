@@ -14,6 +14,7 @@ import (
 	"github.com/jacoelho/rvw/internal/gittest"
 	"github.com/jacoelho/rvw/internal/review"
 	"github.com/jacoelho/rvw/internal/round"
+	"github.com/jacoelho/rvw/internal/round/comparison"
 	"github.com/jacoelho/rvw/internal/source"
 	"github.com/jacoelho/rvw/internal/source/sourcetest"
 )
@@ -380,9 +381,9 @@ func TestRoundStatesAndPresetMarks(t *testing.T) {
 	for _, n := range names[:5] {
 		marks = append(marks, review.Mark{File: sourcetest.FileIndex(t, first, n), Whitespace: n != "same.txt"})
 	}
-	wantState := map[string]round.State{
-		"same.txt": round.StateSame, "samews.txt": round.StateSame, "changed.txt": round.StateChanged,
-		"base.txt": round.StateBaseChanged, "both.txt": round.StateChangedAndBase, "unreviewed.txt": round.StateUnreviewed,
+	wantState := map[string]comparison.State{
+		"same.txt": comparison.Same, "samews.txt": comparison.Same, "changed.txt": comparison.Changed,
+		"base.txt": comparison.BaseChanged, "both.txt": comparison.ChangedAndBase, "unreviewed.txt": comparison.Unreviewed,
 	}
 	for _, hide := range []bool{false, true} {
 		t.Run("hide whitespace "+strconv.FormatBool(hide), func(t *testing.T) {
@@ -394,7 +395,7 @@ func TestRoundStatesAndPresetMarks(t *testing.T) {
 				if st != want {
 					t.Errorf("%s: state %v, want %v", n, st, want)
 				}
-				if want != round.StateUnreviewed && (!rev.At.Equal(at) || rev.Whitespace != (n != "same.txt")) {
+				if want != comparison.Unreviewed && (!rev.At.Equal(at) || rev.Whitespace != (n != "same.txt")) {
 					t.Errorf("%s: reviewed at %v whitespace %v, want %v %v", n, rev.At, rev.Whitespace, at, n != "same.txt")
 				}
 			}
@@ -421,7 +422,7 @@ func TestEmptyPrior(t *testing.T) {
 	r.Commit("base")
 	r.Write("a.txt", "b\n")
 	p := round.NewPrior(uncommitted(t, sourcetest.Open(t, r.Dir)), round.Ledger{}, nil)
-	if st, _ := p.State(0); st != round.StateUnreviewed || len(p.PresetMarks()) != 0 || len(p.Earlier()) != 0 || !p.LastAt().IsZero() {
+	if st, _ := p.State(0); st != comparison.Unreviewed || len(p.PresetMarks()) != 0 || len(p.Earlier()) != 0 || !p.LastAt().IsZero() {
 		t.Errorf("state %v marks %v earlier %v last at %v", st, p.PresetMarks(), p.Earlier(), p.LastAt())
 	}
 }

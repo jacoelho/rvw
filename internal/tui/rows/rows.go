@@ -50,6 +50,18 @@ func (w *Window) Height() int { return w.height }
 // Rows returns the first shown row and the row after the last.
 func (w *Window) Rows() (from, to int) { return w.top, min(w.count, w.top+w.height) }
 
+// AppendVisible appends the visible rows, drawing the cursor with mark and the rest with its zero value.
+func (w *Window) AppendVisible[Mark any](out []string, cursor int, mark Mark, draw func(int, Mark) string) []string {
+	for i, to := w.Rows(); i < to; i++ {
+		var at Mark
+		if i == cursor {
+			at = mark
+		}
+		out = append(out, draw(i, at))
+	}
+	return out
+}
+
 // At returns the row on a line of the window, and false when there is none.
 func (w *Window) At(line int) (int, bool) {
 	return w.top + line, 0 <= line && line < w.height && w.top+line < w.count

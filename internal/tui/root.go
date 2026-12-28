@@ -33,6 +33,7 @@ const (
 	dialogNone dialog = iota
 	dialogQuit
 	dialogKeys
+	dialogReport
 	dialogDrop
 	dialogDelete
 	dialogDeleteAll
@@ -128,10 +129,8 @@ type root struct { //nolint:govet // fieldalignment: grouped by what the fields 
 
 	changes      ifaceview.Model
 	changesFocus panel
-	derivation   reviewapi.DerivationState // that of the page shown
-	pageOf       ifaceview.Query           // the last request, if pageAsked
+	pageOf       ifaceview.Query // the last request, if pageAsked
 	pageAsked    bool
-	pageFailed   bool
 	quoteOf      ifaceview.QuoteOf // the last request, if quoteAsked
 	quoteAsked   bool
 
@@ -291,7 +290,7 @@ func (m *root) showReview(msg reviewLoaded) tea.Cmd {
 	}
 	m.packages = newPackagesView()
 	m.changes.Reset(msg.session.Interface)
-	m.derivation, m.pageAsked, m.pageFailed, m.quoteAsked = "", false, false, false
+	m.pageAsked, m.quoteAsked = false, false
 	m.facts = filetree.Facts{Files: msg.session.Files, Counts: make(map[int]reviewapi.FileCount)}
 	m.setViewed(msg.session.Viewed)
 	m.setComments(msg.session.Comments)
@@ -340,7 +339,7 @@ func (m *root) keepDialog() tea.Cmd {
 		m.search = palette.New(m.session.Files, m.wanted, m.session.Search)
 		m.search.Update(tea.PasteMsg{Content: text})
 		return m.find()
-	case dialogFiles, dialogNeighbours, dialogMoved:
+	case dialogFiles, dialogNeighbours, dialogMoved, dialogReport:
 		m.dialog = dialogNone
 	default:
 	}
@@ -406,8 +405,7 @@ func (m *root) applyStatus(msg statusLoaded) tea.Cmd {
 		m.whitespace, m.whitespaceDone = s.Whitespace, true
 		m.setRounds()
 	}
-	running := reviewapi.DerivationRunning
-	if m.pageFailed || m.derivation == running && s.Derivation != running {
+	if !m.pageRead.waiting && m.changes.NeedsRefresh(s.Derivation) {
 		m.pageAsked = false
 	}
 	if m.packages.again && s.Packages != reviewapi.PackagesRunning {
@@ -416,7 +414,8 @@ func (m *root) applyStatus(msg statusLoaded) tea.Cmd {
 	switch {
 	case !s.CountsDone || !s.GeneratedDone:
 		wait = min(wait, pendingInterval)
-	case s.Derivation == running || s.Packages == reviewapi.PackagesRunning:
+	case s.Derivation == reviewapi.DerivationRunning || s.Packages == reviewapi.PackagesRunning ||
+		m.pageRead.waiting || m.packagesRead.waiting: // its reply can predate the end of the analysis
 		wait = min(wait, derivingInterval)
 	}
 	next := []tea.Cmd{m.statusAfter(wait)}
@@ -462,6 +461,8 @@ func (m *root) mode() mode {
 	switch m.dialog {
 	case dialogQuit:
 		return modeQuitQuestion
+	case dialogReport:
+		return modeReport
 	case dialogKeys:
 		return modeKeysWindow
 	case dialogDrop:
@@ -506,31 +507,27 @@ func (m *root) panelMode() mode {
 	if m.filtering != nil {
 		return modeFilter
 	}
+	inContent := m.focused() == panelDiff
 	if m.view == viewInterface {
-		if m.changesFocus == panelDiff {
+		if inContent {
 			return modeDetails
 		}
 		return modeChanges
 	}
-	if m.view == viewPackages {
-		switch {
-		case m.packages.focus == panelDiff:
-			return modePackageDrawing
-		case len(m.packages.nodes.Node().Files) == 0:
-			return modePackageWithoutFiles
+	if charts := m.charts(); charts != nil {
+		list, empty, drawing := modeNode, modeNodeWithoutFiles, modeDrawing
+		if m.view == viewPackages {
+			list, empty, drawing = modePackage, modePackageWithoutFiles, modePackageDrawing
 		}
-		return modePackage
-	}
-	if m.view == viewDiagrams {
-		switch {
-		case m.diagrams.focus == panelDiff:
-			return modeDrawing
-		case len(m.diagrams.nodes.Node().Files) == 0:
-			return modeNodeWithoutFiles
+		if inContent {
+			return drawing
 		}
-		return modeNode
+		if len(charts.nodes.Node().Files) == 0 {
+			return empty
+		}
+		return list
 	}
-	if m.focus == panelDiff {
+	if inContent {
 		return m.diffMode()
 	}
 	if _, ok := m.tree.File(); !ok {
@@ -630,7 +627,7 @@ func (m *root) act(a action) tea.Cmd {
 		return m.actInDiagrams(a)
 	case actShowPackages, actOpenPackage, actNeighbours, actOtherNeighbours, actOpenNeighbour:
 		return m.actInPackages(a)
-	case actShowInterface, actNextChanges, actNextBreaking, actPreviousBreaking, actOpenChange, actOpenPart:
+	case actReport, actUnchecked, actExcluded, actShowInterface, actNextChanges, actNextBreaking, actPreviousBreaking, actOpenChange, actOpenPart:
 		return m.actInInterface(a)
 	case actFinish, actCloseFinish, actSend, actNextControl, actPressButton, actAgentOnly, actCommentReview, actAskDeleteAll,
 		actDeleteAll, actDiscard, actCopyLast:
@@ -701,11 +698,15 @@ func (m *root) sideways(a action) {
 		m.codeSideways(step)
 		return
 	}
+	m.pan(step)
+}
+
+func (m *root) pan(step int) {
 	if charts := m.charts(); charts != nil {
 		charts.drawing.Sideways(step)
-		return
+	} else if m.view == viewFiles {
+		m.diff.Sideways(step)
 	}
-	m.diff.Sideways(step)
 }
 
 func (m *root) nextFile(step int) tea.Cmd {
@@ -714,25 +715,46 @@ func (m *root) nextFile(step int) tea.Cmd {
 	return m.follow()
 }
 
-// focused returns the panel of the shown view that has the keys.
-func (m *root) focused() panel {
-	if charts := m.charts(); charts != nil {
-		return charts.focus
-	}
-	if m.view == viewInterface {
-		return m.changesFocus
-	}
-	return m.focus
+type scrollRegion interface {
+	region
+	Scroll(n int)
 }
+
+type panelPair struct {
+	focus         *panel
+	list, content scrollRegion
+	left, right   func(*root, int) string
+}
+
+func (m *root) activePanels() panelPair {
+	switch m.view {
+	case viewDiagrams:
+		return panelPair{&m.diagrams.focus, &m.diagrams.nodes, &m.diagrams.drawing, (*root).nodesPanel, (*root).drawingPanel}
+	case viewPackages:
+		return panelPair{&m.packages.focus, &m.packages.nodes, &m.packages.drawing, (*root).packagesPanel, (*root).packagePanel}
+	case viewInterface:
+		return panelPair{&m.changesFocus, &m.changes, m.changes.Details(), (*root).changesPanel, (*root).detailsPanel}
+	case viewFiles:
+		return panelPair{&m.focus, &m.tree, &m.diff, (*root).listPanel, (*root).diffPanel}
+	}
+	panic("unknown view")
+}
+
+func (p panelPair) at(side panel) scrollRegion { //nolint:ireturn // the two panels take the same movement and scrolling commands
+	if side == panelList {
+		return p.list
+	}
+	return p.content
+}
+
+func (m *root) focused() panel { return *m.activePanels().focus }
 
 // nextPanel goes round the list, the old side when the diff is side by side, and the diff's new side.
 func (m *root) nextPanel() {
-	charts := m.charts()
 	switch {
-	case charts != nil:
-		charts.focus = panelDiff - charts.focus
-	case m.view == viewInterface:
-		m.changesFocus = panelDiff - m.changesFocus
+	case m.view != viewFiles:
+		focus := m.activePanels().focus
+		*focus = panelDiff - *focus
 	case m.focus == panelList:
 		m.focus = panelDiff
 		m.diff.SetSide(diffview.New)
@@ -748,7 +770,7 @@ func (m *root) nextPanel() {
 
 func (m *root) move(n int) tea.Cmd {
 	switch m.dialog {
-	case dialogKeys, dialogMoved:
+	case dialogKeys, dialogMoved, dialogReport:
 		m.keysTop += n
 	case dialogSearch:
 		m.search.Move(n)
@@ -786,28 +808,18 @@ type region interface {
 }
 
 func (m *root) region() region { //nolint:ireturn // the movement keys need nothing else of the panels
-	inDiff, charts := m.focused() == panelDiff, m.charts()
-	switch {
-	case m.finish != nil:
+	if m.finish != nil {
 		return &m.finish.view
-	case charts != nil && inDiff:
-		return &charts.drawing
-	case charts != nil:
-		return &charts.nodes
-	case m.view == viewInterface && inDiff:
-		return m.changes.Details()
-	case m.view == viewInterface:
-		return &m.changes
-	case inDiff:
-		return &m.diff
 	}
-	return &m.tree
+	p := m.activePanels()
+	return p.at(*p.focus)
 }
 
 func (m *root) jump(a action) tea.Cmd {
 	if m.dialog != dialogNone {
+		_, height := m.listArea()
 		const all = 1 << 20
-		return m.move(map[action]int{actPageUp: -m.dialogHeight(), actPageDown: m.dialogHeight(), actHome: -all, actEnd: all}[a])
+		return m.move(map[action]int{actPageUp: -height, actPageDown: height, actHome: -all, actEnd: all}[a])
 	}
 	r := m.region()
 	switch a {

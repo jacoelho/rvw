@@ -8,6 +8,7 @@ import (
 	"github.com/jacoelho/rvw/internal/reviewapi"
 	"github.com/jacoelho/rvw/internal/tui/rows"
 	"github.com/jacoelho/rvw/internal/tui/theme"
+	"github.com/jacoelho/rvw/internal/worddiff"
 )
 
 // role is how a line of the details is drawn.
@@ -63,7 +64,7 @@ func (m *Model) lay() {
 		m.layRow(r)
 		m.space()
 	}
-	m.layReport()
+	m.layNavigation()
 }
 
 func (m *Model) layRow(r *reviewapi.ReportRow) {
@@ -89,10 +90,10 @@ func (m *Model) layRow(r *reviewapi.ReportRow) {
 	}
 	m.place("Before", before, reviewapi.Old)
 	m.place("After ", after, reviewapi.New)
-	m.layCode(r, before, after, m.quote.Old, m.quote.New)
+	m.layCode(r, before, after, m.quote.Old, m.quote.New, m.quote.Rows)
 	m.place("Cause · Before", r.OldCause, reviewapi.Old)
 	m.place("Cause · After ", r.NewCause, reviewapi.New)
-	m.layCode(r, r.OldCause, r.NewCause, m.quote.OldCause, m.quote.NewCause)
+	m.layCode(r, r.OldCause, r.NewCause, m.quote.OldCause, m.quote.NewCause, m.quote.CauseRows)
 	if r.Kind != reviewapi.RowDerived {
 		return
 	}
@@ -120,7 +121,7 @@ func (m *Model) narrowed() reviewapi.ReportFilter {
 
 func (m *Model) layAgents(r *reviewapi.ReportRow, c *reviewapi.InterfaceChange) {
 	if c.Note != "" {
-		m.wrap(roleText, c.Note)
+		m.wrap(roleText, "Agent · "+c.Note)
 	}
 	switch {
 	case r.Different:
@@ -133,8 +134,16 @@ func (m *Model) layAgents(r *reviewapi.ReportRow, c *reviewapi.InterfaceChange) 
 	}
 }
 
+// codeLine is a line of a declaration. An unchanged one has the numbers of the sides that show it.
+type codeLine struct {
+	text     string
+	words    []worddiff.Range
+	old, new int
+	change   theme.Change
+}
+
 // layCode adds the lines of a row before and after the change as a diff.
-func (m *Model) layCode(r *reviewapi.ReportRow, before, after *reviewapi.InterfaceRange, oldQuote, newQuote *reviewapi.Quote) {
+func (m *Model) layCode(r *reviewapi.ReportRow, before, after *reviewapi.InterfaceRange, oldQuote, newQuote *reviewapi.Quote, lines []reviewapi.QuoteRow) {
 	switch {
 	case !changedFile(before) && !changedFile(after):
 		return
@@ -146,17 +155,29 @@ func (m *Model) layCode(r *reviewapi.ReportRow, before, after *reviewapi.Interfa
 		return
 	}
 	m.space()
-	lines := merge(codeOf(before, oldQuote, reviewapi.Old), codeOf(after, newQuote, reviewapi.New))
 	room := m.width - m.codeLeft()
-	for i := range lines {
-		m.lines = append(m.lines, line{role: roleCode, code: &lines[i], part: -1})
-		for from := room; room > 0 && from < m.meter.LineWidth(lines[i].text); from += room {
-			m.lines = append(m.lines, line{role: roleCode, code: &lines[i], from: from, part: -1})
+	for _, row := range lines {
+		code := &codeLine{old: row.Old, new: row.New, words: row.Words}
+		if row.New != 0 {
+			code.text = newQuote.Code[row.New-after.Start]
+			if row.Changed {
+				code.change = theme.Added
+			}
+		} else {
+			code.text = oldQuote.Code[row.Old-before.Start]
+			if row.Changed {
+				code.change = theme.Deleted
+			}
+		}
+		width := m.meter.LineWidth(code.text)
+		m.lines = append(m.lines, line{role: roleCode, code: code, part: -1})
+		for from := room; room > 0 && from < width; from += room {
+			m.lines = append(m.lines, line{role: roleCode, code: code, from: from, part: -1})
 		}
 	}
 	m.layNote("Before", oldQuote)
 	m.layNote("After", newQuote)
-	if !slices.ContainsFunc(lines, func(l codeLine) bool { return l.change != theme.Unchanged }) {
+	if !slices.ContainsFunc(lines, func(l reviewapi.QuoteRow) bool { return l.Changed }) {
 		m.add(roleQuiet, "No change on these lines.")
 	}
 	m.space()
@@ -190,8 +211,7 @@ func (m *Model) place(name string, at *reviewapi.InterfaceRange, side reviewapi.
 	m.open(text, part{target: &Target{File: *at.File, Line: at.Start, Old: side == reviewapi.Old}})
 }
 
-// layReport says what the report covers.
-func (m *Model) layReport() {
+func (m *Model) layNavigation() {
 	p := &m.page
 	switch {
 	case m.failed != "":
@@ -205,36 +225,49 @@ func (m *Model) layReport() {
 		m.open("→ All changes", part{query: Query{Filter: reviewapi.FilterAll}})
 	}
 	if p.Unchecked > 0 && m.query.Filter != reviewapi.FilterUnchecked {
-		m.open(plural(p.Unchecked, "package")+" not checked", part{query: Query{Filter: reviewapi.FilterUnchecked}})
+		m.open("→ "+notChecked(p.Unchecked), part{query: Query{Filter: reviewapi.FilterUnchecked}})
 	}
-	if p.Excluded > 0 && m.query.Filter != reviewapi.FilterExcluded {
-		m.open("→ "+count(p.Excluded, "directory", "directories")+" excluded", part{query: Query{Filter: reviewapi.FilterExcluded}})
-	}
-	m.space()
-	for _, text := range m.coverage() {
+	unsettled := p.State == reviewapi.DerivationRunning || p.State == reviewapi.DerivationFailed
+	if text := noResult(p); text != "" && (unsettled || p.Total == 0) {
 		m.wrap(roleQuiet, text)
 	}
 }
 
-func (m *Model) coverage() []string {
+// noResult says why no package was compared, and is empty when some were.
+func noResult(p *reviewapi.ReportPage) string {
+	switch p.State {
+	case reviewapi.DerivationRunning:
+		return "Checking changed Go libraries…"
+	case reviewapi.DerivationFailed:
+		return "Analysis failed. " + p.Error
+	case reviewapi.DerivationUnavailable:
+		return "Unavailable. No packages compared."
+	case reviewapi.DerivationExcluded:
+		return "No applicable libraries. All candidates excluded."
+	case reviewapi.DerivationNone:
+		return "No changed Go libraries to compare."
+	case reviewapi.DerivationComplete, reviewapi.DerivationPartial:
+	}
+	return ""
+}
+
+// Coverage describes the whole report, independently of the active page and filter.
+func (m *Model) Coverage() []string {
 	p := &m.page
 	var out []string
-	add := func(n int, text string) {
-		if n > 0 {
+	add := func(applies bool, text string) {
+		if applies {
 			out = append(out, text)
 		}
 	}
+	add(m.failed != "", "Could not read the report. "+m.failed)
 	switch p.State {
+	case "":
+		add(m.failed == "", "Waiting for the report…")
 	case reviewapi.DerivationRunning:
-		out = append(out, "Checking changed Go libraries…")
-	case reviewapi.DerivationFailed:
-		out = append(out, "Analysis failed. "+p.Error)
-	case reviewapi.DerivationUnavailable:
-		out = append(out, "Unavailable. No packages compared.")
-	case reviewapi.DerivationExcluded:
-		out = append(out, "No applicable libraries. All candidates excluded.")
-	case reviewapi.DerivationNone:
-		out = append(out, "No changed Go libraries to compare.")
+		add(m.failed == "", noResult(p))
+	case reviewapi.DerivationFailed, reviewapi.DerivationUnavailable, reviewapi.DerivationExcluded, reviewapi.DerivationNone:
+		out = append(out, noResult(p))
 	case reviewapi.DerivationComplete, reviewapi.DerivationPartial:
 		state := "Complete"
 		if p.State == reviewapi.DerivationPartial {
@@ -242,22 +275,16 @@ func (m *Model) coverage() []string {
 		}
 		out = append(out, state+" within scope · "+plural(p.Compared, "package")+" compared")
 		out = append(out, fmt.Sprintf("%s, %d breaking, %d compatible by apidiff", plural(p.Symbols, "symbol"), p.BreakingSymbols, p.Symbols-p.BreakingSymbols))
-		add(p.Diagnostics, fmt.Sprintf("%s, %d breaking", plural(p.Diagnostics, "package diagnostic"), p.Breaking-p.BreakingSymbols))
+		add(p.Diagnostics > 0, fmt.Sprintf("%s, %d breaking", plural(p.Diagnostics, "package diagnostic"), p.Breaking-p.BreakingSymbols))
 	}
-	add(len(m.seed), fmt.Sprintf("The agent lists %s, %d breaking.", plural(len(m.seed), "change"), m.agentsBreaking()))
-	add(len(p.Scope), p.Scope)
+	add(p.Unchecked > 0, notChecked(p.Unchecked))
+	add(p.Excluded > 0, count(p.Excluded, "directory", "directories")+" excluded")
+	add(len(m.seed) > 0, fmt.Sprintf("Agent · %s, %d breaking, %d unspecified", plural(len(m.seed), "change"), len(m.agentBreaks), m.unspecified))
+	add(p.Scope != "", p.Scope)
 	return out
 }
 
-func (m *Model) agentsBreaking() int {
-	n := 0
-	for i := range m.seed {
-		if m.seed[i].Impact == reviewapi.ImpactBreaking {
-			n++
-		}
-	}
-	return n
-}
+func notChecked(n int) string { return plural(n, "package") + " not checked" }
 
 func plural(n int, noun string) string { return count(n, noun, noun+"s") }
 

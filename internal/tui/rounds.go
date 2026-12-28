@@ -14,6 +14,7 @@ import (
 
 	"github.com/jacoelho/rvw/internal/reviewapi"
 	"github.com/jacoelho/rvw/internal/reviewclient"
+	"github.com/jacoelho/rvw/internal/round/comparison"
 	"github.com/jacoelho/rvw/internal/tui/diffview"
 	"github.com/jacoelho/rvw/internal/tui/filetree"
 	"github.com/jacoelho/rvw/internal/tui/finish"
@@ -144,24 +145,14 @@ func (m *root) reloadFile() tea.Cmd {
 	return cmd
 }
 
-// changedSince reports whether the agent changed a file after the human viewed it, in this review or an earlier one.
-func changedSince(r reviewapi.Round) bool {
-	return r.State == reviewapi.RoundChanged || r.State == reviewapi.RoundChangedAndBase
-}
-
-// unchanged reports whether a file is as the human reviewed it, with all that was hidden then hidden now.
-func (m *root) unchanged(r reviewapi.Round) bool {
-	return r.State == reviewapi.RoundSame && (!r.ReviewedWs || m.session.HideWhitespace)
-}
-
 func (m *root) setRounds() {
 	m.facts.Tags, m.round, m.sinceOffered = make(map[int]string), "", false
 	changed, unseen, added, same, whitespace := 0, 0, 0, 0, 0
 	for i, f := range m.session.Files {
 		switch {
-		case f.Round.State == "":
+		case f.Round.State == comparison.Unreviewed:
 			added++
-		case changedSince(f.Round):
+		case f.Round.State.Changed():
 			m.sinceOffered = true
 			switch {
 			case !f.Round.ReviewedAt.IsZero():
@@ -170,9 +161,9 @@ func (m *root) setRounds() {
 				unseen++
 			}
 			m.facts.Tags[i] = "Δ"
-		case f.Round.State == reviewapi.RoundBaseChanged:
+		case f.Round.State == comparison.BaseChanged:
 			m.facts.Tags[i] = "base"
-		case m.unchanged(f.Round):
+		case f.Round.State.Unchanged(f.Round.ReviewedWs, m.session.HideWhitespace):
 			same++
 		default:
 			m.facts.Tags[i] = "ws"
@@ -215,7 +206,7 @@ func (m *root) setRounds() {
 
 // scopeOf returns the changes to show of a file: those since its previous view where it has any.
 func (m *root) scopeOf(file int) reviewapi.FileScope {
-	if m.sinceOffered && m.scope == reviewapi.ScopeSince && changedSince(m.session.Files[file].Round) {
+	if m.sinceOffered && m.scope == reviewapi.ScopeSince && m.session.Files[file].Round.State.Changed() {
 		return reviewapi.ScopeSince
 	}
 	return reviewapi.ScopeAll
@@ -233,15 +224,15 @@ func (m *root) toggleScope() tea.Cmd {
 func (m *root) roundText(file int) string {
 	r := m.session.Files[file].Round
 	switch {
-	case r.State == "" && m.session.LastReviewAt.IsZero():
+	case r.State == comparison.Unreviewed && m.session.LastReviewAt.IsZero():
 		return ""
-	case r.State == "":
+	case r.State == comparison.Unreviewed:
 		return "new since review"
-	case r.State == reviewapi.RoundBaseChanged:
+	case r.State == comparison.BaseChanged:
 		return "base changed"
-	case m.unchanged(r):
+	case r.State.Unchanged(r.ReviewedWs, m.session.HideWhitespace):
 		return "reviewed, unchanged"
-	case r.State == reviewapi.RoundSame:
+	case r.State == comparison.Same:
 		return "reviewed with whitespace hidden"
 	case m.shown == file && m.file.Scope == reviewapi.ScopeSince:
 		return "since previous view, " + scope.name + ": all"

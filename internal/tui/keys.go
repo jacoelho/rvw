@@ -91,6 +91,9 @@ const (
 	actRight
 	actShowInterface
 	actNextChanges
+	actReport
+	actUnchecked
+	actExcluded
 	actNextBreaking
 	actPreviousBreaking
 	actOpenChange
@@ -136,6 +139,8 @@ const (
 	hasNames        // whose definitions the window can show
 	hasOtherPlaces  // of the shown name
 	hasPlaceInDiff
+	hasUnchecked // packages that rvw could not compare
+	hasExcluded  // directories left out of the comparison
 )
 
 type binding struct {
@@ -197,6 +202,7 @@ const (
 	modeNamesOnLine
 	modeCode
 	modeMoved
+	modeReport
 	modeChanges // the list of interface changes
 	modeDetails // of one
 )
@@ -249,6 +255,7 @@ var (
 	filterFiles     = entry{name: "/", help: "filter the files", hint: "filter", bindings: []binding{{"/", actFilter}}}
 	search          = entry{name: "ctrl+k", help: "search files and their text", hint: "search", bindings: []binding{{"ctrl+k", actSearch}}}
 	order           = entry{name: "t", help: "agent order, tree order", hint: "order", bindings: []binding{{"t", actOrder}}}
+	reportKey       = entry{name: "i", help: "interface report and analysis scope", hint: "report", bindings: []binding{{"i", actReport}}}
 	filterFacts     = entry{name: "f", help: "all, breaking or the agent's", hint: "filter", bindings: []binding{{"f", actNextChanges}}}
 	breaking        = entry{name: "b B", help: "next, previous breaking", hint: "breaking", bindings: []binding{{"b", actNextBreaking}, {"B", actPreviousBreaking}}}
 	choosing        = entry{name: keysUpDown, help: helpMove, hint: helpMove, bindings: []binding{{keyUp, actUp}, {keyDown, actDown}}}
@@ -320,16 +327,22 @@ var (
 			{name: keyEnter, help: "open a changed file in the diff", hint: "open in diff", needs: hasPlaceInDiff, bindings: []binding{{keyEnter, actOpenPlace}}},
 			closeKey, diffSideways, quitAlso,
 		}, moving),
+		modeReport: join([]entry{
+			{name: keyEsc, help: helpClose, hint: helpClose, bindings: []binding{{keyEsc, actClose}, {"i", actClose}, {"q", actClose}}},
+			{name: "u", help: "unchecked packages", hint: "unchecked", needs: hasUnchecked, bindings: []binding{{"u", actUnchecked}}},
+			{name: "x", help: "excluded directories", hint: "excluded", needs: hasExcluded, bindings: []binding{{"x", actExcluded}}},
+			quitAlso,
+		}, moving),
 		modeMoved: join([]entry{closeKey, choosing, quitAlso}, moving),
 		modeChanges: join([]entry{
 			{name: keyEnter, help: "open the change", hint: hintOpen, bindings: []binding{{keyEnter, actOpenChange}}},
 			{name: keyTab, help: helpPanel, hint: "details", bindings: []binding{{keyTab, actNextPanel}}},
-			filterFacts, breaking, backToFile, finishKey, quit,
+			reportKey, filterFacts, breaking, backToFile, finishKey, quit,
 		}, everywhere),
 		modeDetails: join([]entry{
 			{name: keyEnter, help: "open the part", hint: hintOpen, bindings: []binding{{keyEnter, actOpenPart}}},
 			{name: keyTab, help: helpPanel, hint: "changes", bindings: []binding{{keyTab, actNextPanel}}},
-			filterFacts, breaking, backToFile, finishKey, quit,
+			reportKey, filterFacts, breaking, backToFile, finishKey, quit,
 		}, everywhere),
 		modeSelecting: {
 			{name: "c", help: "comment on the lines", hint: "comment", bindings: []binding{{"c", actComment}}},
@@ -458,7 +471,7 @@ func (m mode) alone() bool {
 	switch m {
 	case modeEditor, modeQuitQuestion, modeDropQuestion, modeDeleteQuestion, modeKeysWindow, modeChooser,
 		modeFinishSummary, modeDeleteAllQuestion, modeDiscardQuestion, modeNotDelivered, modeLastWords, modeFiles, modeNeighbours,
-		modeFilter, modeSearch, modeSymbols, modeNamesOnLine, modeCode, modeMoved:
+		modeFilter, modeSearch, modeSymbols, modeNamesOnLine, modeCode, modeMoved, modeReport:
 		return true
 	case modeList, modeListGroup, modeDiff, modeOldSide, modeNewSide, modeCard, modeOldCard, modeSelecting, modeFinishComments, modeFinishButtons,
 		modeNode, modeNodeWithoutFiles, modeDrawing, modePackage, modePackageWithoutFiles, modePackageDrawing, modeEarlier, modeOldEarlier, modeGap, modeOldGap, modeChanges, modeDetails:
@@ -556,6 +569,7 @@ func sections(shown mode, has content) []section {
 	}
 	if has&hasInterface != 0 {
 		add("Interface changes", modeChanges, modeDetails)
+		add("Interface report", modeReport)
 	}
 	if has&hasPackages != 0 {
 		add("Packages", modePackage, modePackageDrawing)

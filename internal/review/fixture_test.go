@@ -115,8 +115,13 @@ func openStore(t *testing.T, dir, key string) *review.Store {
 // start opens a store in dir for the fixture's last snapshot and starts a session.
 func (fx *fixture) start(t *testing.T, dir string, seed review.Seed) (*review.Session, *review.Store) {
 	t.Helper()
-	st := openStore(t, dir, review.DraftKey(fx.last))
-	s, o, err := review.Start(t.Context(), st, fx.last, review.Fresh{Seed: seed})
+	return startFresh(t, dir, fx.last, review.Fresh{Seed: seed})
+}
+
+func startFresh(t *testing.T, dir string, snap *source.Snapshot, fresh review.Fresh) (*review.Session, *review.Store) {
+	t.Helper()
+	st := openStore(t, dir, review.DraftKey(snap))
+	s, o, err := review.Start(t.Context(), st, snap, fresh)
 	if err != nil {
 		t.Fatalf("start: %v", err)
 	}

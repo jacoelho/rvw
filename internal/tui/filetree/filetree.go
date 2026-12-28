@@ -260,13 +260,9 @@ func (m *Model) Click(line int) bool {
 // View draws the list in width cells and the height of the last Resize, with its cursor drawn as cursor.
 func (m *Model) View(t theme.Theme, f Facts, width int, cursor theme.Cursor) string {
 	lines := make([]string, 0, m.window.Height())
-	for i, to := m.window.Rows(); i < to; i++ {
-		mark := theme.CursorNone
-		if i == m.cursor {
-			mark = cursor
-		}
-		lines = append(lines, m.line(t, f, m.shown[i], width, mark))
-	}
+	lines = m.window.AppendVisible(lines, m.cursor, cursor, func(i int, mark theme.Cursor) string {
+		return m.line(t, f, m.shown[i], width, mark)
+	})
 	return strings.Join(rows.Fill(lines, width, m.window.Height()), "\n")
 }
 

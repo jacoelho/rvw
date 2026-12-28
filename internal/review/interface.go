@@ -172,16 +172,27 @@ func (v *validator) changedAt(ctx context.Context, i int, t Target) (*iface.Rang
 	}
 	start, end := t.Lines()
 	lines := source.LineRange{Start: start, End: end}
-	return &iface.Range{Path: t.path, Lines: lines, Marks: &iface.Marks{File: i, Changed: changedLines(facts, t.side, lines)}}, nil
+	return &iface.Range{Path: t.path, Lines: lines, Marks: rangeMarks(facts, i, t.side, lines)}, nil
 }
 
-// changedLines marks each of lines on side that the change removes or adds.
-func changedLines(facts source.FileFacts, side Side, lines source.LineRange) []bool {
-	changed := make([]bool, lines.End-lines.Start+1)
-	for k := range changed {
-		changed[k] = facts.ChangedLines(side, source.LineRange{Start: lines.Start + k, End: lines.Start + k}) == 1
+func rangeMarks(facts source.FileFacts, file int, side Side, lines source.LineRange) *iface.Marks {
+	marks := &iface.Marks{File: file, Changed: make([]bool, lines.End-lines.Start+1), ContextBefore: lines.Start - 1}
+	for _, run := range facts.Runs(side) {
+		if run.Start > lines.End {
+			break
+		}
+		marks.ContextBefore -= max(0, min(run.End, lines.Start-1)-run.Start+1)
+		if run.End < lines.Start {
+			continue
+		}
+		if run.Start < lines.Start {
+			marks.RunOffset = lines.Start - run.Start
+		}
+		for i := max(lines.Start, run.Start); i <= min(lines.End, run.End); i++ {
+			marks.Changed[i-lines.Start] = true
+		}
 	}
-	return changed
+	return marks
 }
 
 // Placer places derived interface changes in a snapshot's changed files (iface.Placer). It
@@ -210,7 +221,7 @@ func (p *Placer) Marks(ctx context.Context, side Side, path string, lines source
 	if err != nil {
 		return nil, err
 	}
-	return &iface.Marks{File: i, Changed: changedLines(facts, side, QuoteRange(lines.Start, lines.End))}, nil
+	return rangeMarks(facts, i, side, QuoteRange(lines.Start, lines.End)), nil
 }
 
 // rangeTarget is the target of r's lines on side.

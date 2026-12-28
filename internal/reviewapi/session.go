@@ -1,6 +1,10 @@
 package reviewapi
 
-import "time"
+import (
+	"time"
+
+	"github.com/jacoelho/rvw/internal/round/comparison"
+)
 
 // Session is the reply of GET /api/session: the review a client shows.
 type Session struct { //nolint:govet // fieldalignment: field order is the JSON member order.
@@ -87,23 +91,12 @@ const (
 
 // Round is a reviewed file's round state; the zero value, omitted, is an unreviewed file's.
 type Round struct { //nolint:govet // fieldalignment: field order is the JSON member order.
-	State      RoundState `json:"state"`
-	ReviewedWs bool       `json:"reviewed_ws"`
+	State      comparison.State `json:"state"`
+	ReviewedWs bool             `json:"reviewed_ws"`
 	// ReviewedAt is when the version the state compares with was delivered; absent when it was
 	// viewed only in the review in progress.
 	ReviewedAt time.Time `json:"reviewed_at,omitzero"`
 }
-
-// RoundState says what changed in a file since it was reviewed.
-type RoundState string
-
-// The round states.
-const (
-	RoundSame           RoundState = "same"
-	RoundChanged        RoundState = "changed"
-	RoundBaseChanged    RoundState = "base"
-	RoundChangedAndBase RoundState = "changed_base"
-)
 
 // Step is a review step. Files are file indexes in the step's order.
 type Step struct {

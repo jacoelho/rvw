@@ -36,7 +36,9 @@ type Target struct {
 
 // Model is the view. The zero value has no changes.
 type Model struct { //nolint:govet // fieldalignment: grouped by what the fields are about; there is one
-	seed []reviewapi.InterfaceChange // the agent's changes, which rows name by index
+	seed        []reviewapi.InterfaceChange // the agent's changes, which rows name by index
+	agentBreaks []int
+	unspecified int
 
 	query  Query
 	page   reviewapi.ReportPage
@@ -65,6 +67,20 @@ type Model struct { //nolint:govet // fieldalignment: grouped by what the fields
 func (m *Model) Reset(seed []reviewapi.InterfaceChange) {
 	list := m.list
 	*m = Model{seed: seed, list: list, query: Query{Filter: reviewapi.FilterAll}}
+	for i, c := range seed {
+		switch c.Impact {
+		case reviewapi.ImpactBreaking:
+			m.agentBreaks = append(m.agentBreaks, i)
+		case "":
+			m.unspecified++
+		case reviewapi.ImpactAdditive, reviewapi.ImpactCompatible:
+		}
+	}
+}
+
+// NeedsRefresh reports whether a status poll can replace a failed or provisional page.
+func (m *Model) NeedsRefresh(state reviewapi.DerivationState) bool {
+	return m.failed != "" || m.page.State == reviewapi.DerivationRunning && state != reviewapi.DerivationRunning
 }
 
 // Query returns the page that the view needs. Once Show has it, Query names the same page.
@@ -96,7 +112,7 @@ func (m *Model) Show(q Query, page reviewapi.ReportPage) {
 	was, had := m.row()
 	ended := m.loaded && m.page.State == reviewapi.DerivationRunning && page.State != reviewapi.DerivationRunning
 	m.page, m.loaded, m.failed = page, true, ""
-	if ended && had && m.moved && was.Kind == reviewapi.RowAgent && page.Compared > 0 {
+	if ended && q.Filter == reviewapi.FilterAll && had && m.moved && was.Kind == reviewapi.RowAgent && page.Compared > 0 {
 		index := was.Index
 		m.showList(Query{Filter: reviewapi.FilterAgent, Offset: max(0, index-PageRows/2)})
 		m.at = index
@@ -163,6 +179,9 @@ func (m *Model) goTo(at int) {
 	if _, ok := m.row(); ok || !m.loaded {
 		return
 	}
+	if m.page.State == reviewapi.DerivationRunning && m.seedOrder() {
+		m.query.Filter = reviewapi.FilterAgent
+	}
 	m.query.Offset = at
 	if !forward {
 		m.query.Offset = max(0, at-PageRows+1)
@@ -199,9 +218,19 @@ func (m *Model) Click(line int) bool {
 
 // showList shows the first rows of another list.
 func (m *Model) showList(q Query) {
-	m.query, m.loaded = q, false
+	m.loaded = m.loaded && q == m.query
+	m.query = q
 	m.at, m.part, m.top = q.Offset, 0, 0
 }
+
+// NotCompared returns how many packages could not be compared and how many directories were left out.
+func (m *Model) NotCompared() (unchecked, excluded int) { return m.page.Unchecked, m.page.Excluded }
+
+// ShowUnchecked lists packages that could not be compared.
+func (m *Model) ShowUnchecked() { m.showList(Query{Filter: reviewapi.FilterUnchecked}) }
+
+// ShowExcluded lists directories excluded from the comparison.
+func (m *Model) ShowExcluded() { m.showList(Query{Filter: reviewapi.FilterExcluded}) }
 
 // NextFilter shows all changes, the breaking ones or the agent's, in turn.
 func (m *Model) NextFilter() {
@@ -233,15 +262,25 @@ func (m *Model) NextBreaking(step int) bool {
 	return true
 }
 
+func (m *Model) seedOrder() bool {
+	return m.query.Filter == reviewapi.FilterAgent ||
+		m.query.Filter == reviewapi.FilterAll && m.query.Package == "" && m.page.Symbols+m.page.Diagnostics == 0
+}
+
 // nextBreakingOfAgent goes by the agent's own marks, which are all there is without a comparison.
 func (m *Model) nextBreakingOfAgent(step int) bool {
-	for i := m.at - m.page.Offset + step; 0 <= i && i < len(m.page.Rows); i += step {
-		if breaking(&m.page.Rows[i], m.agents(&m.page.Rows[i])) {
-			m.goTo(m.page.Offset + i)
-			return true
-		}
+	if !m.seedOrder() {
+		return false
 	}
-	return false
+	i, _ := slices.BinarySearch(m.agentBreaks, m.at+max(step, 0))
+	if step < 0 {
+		i--
+	}
+	if i < 0 || i >= len(m.agentBreaks) {
+		return false
+	}
+	m.goTo(m.agentBreaks[i])
+	return true
 }
 
 func breaking(r *reviewapi.ReportRow, c *reviewapi.InterfaceChange) bool {

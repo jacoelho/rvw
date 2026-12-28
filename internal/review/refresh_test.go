@@ -68,11 +68,7 @@ func TestRefreshCarriesTheDraftOver(t *testing.T) {
 	r := newRefreshRepo(t)
 	dir := t.TempDir()
 	snap := r.snapshot(t)
-	st := openStore(t, dir, review.DraftKey(snap))
-	s, _, err := review.Start(t.Context(), st, snap, review.Fresh{})
-	if err != nil {
-		t.Fatal(err)
-	}
+	s, st := startFresh(t, dir, snap, review.Fresh{})
 	mustCreate(t, s, "shifted", line("a.txt", review.New, 15), "on a 15")
 	mustCreate(t, s, "edited", span("a.txt", review.New, 4, 6), "on a 4-6")
 	mustCreate(t, s, "old-side", line("a.txt", review.Old, 15), "old a 15")
@@ -194,11 +190,7 @@ func TestRefreshToTheSameTrees(t *testing.T) {
 	r := newRefreshRepo(t)
 	dir := t.TempDir()
 	snap := r.snapshot(t)
-	st := openStore(t, dir, review.DraftKey(snap))
-	s, _, err := review.Start(t.Context(), st, snap, review.Fresh{})
-	if err != nil {
-		t.Fatal(err)
-	}
+	s, st := startFresh(t, dir, snap, review.Fresh{})
 	mustCreate(t, s, "c", line("a.txt", review.New, 5), "body")
 	before := s.Draft()
 
@@ -240,11 +232,7 @@ func TestRefreshRefusals(t *testing.T) {
 	r := newRefreshRepo(t)
 	dir := t.TempDir()
 	snap := r.snapshot(t)
-	st := openStore(t, dir, review.DraftKey(snap))
-	s, _, err := review.Start(t.Context(), st, snap, review.Fresh{})
-	if err != nil {
-		t.Fatal(err)
-	}
+	s, st := startFresh(t, dir, snap, review.Fresh{})
 	mustCreate(t, s, "c", line("a.txt", review.New, 5), "body")
 	before := s.Draft()
 	write(r.git, "kept.txt", numbered("kept", 5))
@@ -305,11 +293,7 @@ func TestRefreshClosesTheOpenedStoreOnFailure(t *testing.T) {
 	r := newRefreshRepo(t)
 	dir := t.TempDir()
 	snap := r.snapshot(t)
-	st := openStore(t, dir, review.DraftKey(snap))
-	s, _, err := review.Start(t.Context(), st, snap, review.Fresh{})
-	if err != nil {
-		t.Fatal(err)
-	}
+	s, st := startFresh(t, dir, snap, review.Fresh{})
 	mustCreate(t, s, "c", line("a.txt", review.New, 15), "body")
 	write(r.git, "kept.txt", numbered("kept", 5))
 	next := r.snapshot(t)
@@ -317,7 +301,7 @@ func TestRefreshClosesTheOpenedStoreOnFailure(t *testing.T) {
 
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
-	_, err = s.Refresh(ctx, next, func(k string) (*review.Store, error) { return review.OpenStore(dir, k) })
+	_, err := s.Refresh(ctx, next, func(k string) (*review.Store, error) { return review.OpenStore(dir, k) })
 	if !errors.Is(err, context.Canceled) {
 		t.Fatalf("Refresh: err = %v; want context.Canceled", err)
 	}
@@ -378,11 +362,7 @@ func TestRefreshToTheSameTreesWithAnotherListing(t *testing.T) {
 	}
 
 	drafts := t.TempDir()
-	st := openStore(t, drafts, review.DraftKey(first))
-	s, _, err := review.Start(t.Context(), st, first, review.Fresh{})
-	if err != nil {
-		t.Fatal(err)
-	}
+	s, st := startFresh(t, drafts, first, review.Fresh{})
 	mustCreate(t, s, "L", line("b.txt", review.New, 3), "on b 3")
 	mustCreate(t, s, "F", file("b.txt"), "on b")
 	mustCreate(t, s, "C", line("c.txt", review.New, 11), "on c 11")
@@ -460,11 +440,7 @@ func TestRefreshMovesAnExistingDraftAside(t *testing.T) {
 	dir := t.TempDir()
 	write(r.git, "kept.txt", numbered("kept", 5))
 	later := r.snapshot(t)
-	earlier := openStore(t, dir, review.DraftKey(later))
-	s0, _, err := review.Start(t.Context(), earlier, later, review.Fresh{})
-	if err != nil {
-		t.Fatal(err)
-	}
+	s0, _ := startFresh(t, dir, later, review.Fresh{})
 	mustCreate(t, s0, "earlier", reviewTarget, "from an earlier session")
 	if err := s0.Close(); err != nil {
 		t.Fatal(err)
@@ -472,11 +448,7 @@ func TestRefreshMovesAnExistingDraftAside(t *testing.T) {
 
 	write(r.git, "kept.txt", append(numbered("kept", 5), "kept extra"))
 	snap := r.snapshot(t)
-	st := openStore(t, dir, review.DraftKey(snap))
-	s, _, err := review.Start(t.Context(), st, snap, review.Fresh{})
-	if err != nil {
-		t.Fatal(err)
-	}
+	s, _ := startFresh(t, dir, snap, review.Fresh{})
 	mustCreate(t, s, "now", reviewTarget, "this session")
 	write(r.git, "kept.txt", numbered("kept", 5))
 	next := r.snapshot(t)
@@ -502,10 +474,7 @@ func TestRefreshKeepsTheVersionLastViewed(t *testing.T) {
 	r := newRefreshRepo(t)
 	dir := t.TempDir()
 	first := r.snapshot(t)
-	s, _, err := review.Start(t.Context(), openStore(t, dir, review.DraftKey(first)), first, review.Fresh{HideWhitespace: true})
-	if err != nil {
-		t.Fatal(err)
-	}
+	s, _ := startFresh(t, dir, first, review.Fresh{HideWhitespace: true})
 	if err := s.MarkViewed([]int{sourcetest.FileIndex(t, first, "a.txt"), sourcetest.FileIndex(t, first, "gone.txt"), sourcetest.FileIndex(t, first, "kept.txt")}); err != nil {
 		t.Fatal(err)
 	}

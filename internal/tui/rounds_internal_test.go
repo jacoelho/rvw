@@ -9,6 +9,7 @@ import (
 	tea "charm.land/bubbletea/v2"
 
 	"github.com/jacoelho/rvw/internal/reviewapi"
+	"github.com/jacoelho/rvw/internal/round/comparison"
 	"github.com/jacoelho/rvw/internal/tui/diffview"
 )
 
@@ -81,9 +82,9 @@ func TestViewedReplyDoesNotMoveAHumanWhoWentOn(t *testing.T) {
 func roundReview() reviewLoaded {
 	msg := review(1, "a.go", "b.go", "c.go", "d.go")
 	msg.session.LastReviewAt = time.Now()
-	msg.session.Files[0].Round = reviewapi.Round{State: reviewapi.RoundChanged, ReviewedAt: msg.session.LastReviewAt}
-	msg.session.Files[1].Round.State = reviewapi.RoundSame
-	msg.session.Files[2].Round = reviewapi.Round{State: reviewapi.RoundSame, ReviewedWs: true}
+	msg.session.Files[0].Round = reviewapi.Round{State: comparison.Changed, ReviewedAt: msg.session.LastReviewAt}
+	msg.session.Files[1].Round.State = comparison.Same
+	msg.session.Files[2].Round = reviewapi.Round{State: comparison.Same, ReviewedWs: true}
 	return msg
 }
 
@@ -112,7 +113,7 @@ func TestLastRoundIsSummedUpAndMarked(t *testing.T) {
 
 func TestFilesChangedSinceTheyWereViewedInThisReview(t *testing.T) {
 	t.Parallel()
-	changed := reviewapi.Round{State: reviewapi.RoundChanged}
+	changed := reviewapi.Round{State: comparison.Changed}
 	msg := review(1, "a.go", "b.go")
 	msg.session.Files[0].Round = changed
 	m := started(t, 140, 24, "a.go")
@@ -149,7 +150,7 @@ func TestFilesChangedSinceTheyWereViewedInThisReview(t *testing.T) {
 	has(t, m, "after an earlier review", "1 changed since, 1 changed since you viewed it in this review, 1 new")
 
 	msg = review(1, "a.go", "b.go")
-	msg.session.Files[0].Round.State = reviewapi.RoundBaseChanged
+	msg.session.Files[0].Round.State = comparison.BaseChanged
 	m = started(t, 140, 24, "a.go")
 	m.Update(msg)
 	loadShown(m, diffOf("x"))
@@ -158,7 +159,7 @@ func TestFilesChangedSinceTheyWereViewedInThisReview(t *testing.T) {
 
 func TestAClosedRoundNoticeComesBackAfterARefresh(t *testing.T) {
 	t.Parallel()
-	changed := reviewapi.Round{State: reviewapi.RoundChanged}
+	changed := reviewapi.Round{State: comparison.Changed}
 	msg := review(1, "a.go", "b.go")
 	msg.session.Files[0].Round = changed
 	m := started(t, 140, 24, "a.go")
@@ -173,7 +174,7 @@ func TestAClosedRoundNoticeComesBackAfterARefresh(t *testing.T) {
 func TestCountsSayWhenNoLineChangedSinceThePreviousView(t *testing.T) {
 	t.Parallel()
 	msg := review(1, "a.go")
-	msg.session.Files[0].Round.State = reviewapi.RoundChanged
+	msg.session.Files[0].Round.State = comparison.Changed
 	m := started(t, 140, 24, "a.go")
 	m.Update(msg)
 	loadShown(m, reviewapi.FileDiff{Kind: reviewapi.KindModeOnly, Scope: reviewapi.ScopeSince})

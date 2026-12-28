@@ -15,6 +15,8 @@ agent ──runs──▶ cmd/rvw ─── lifecycle, signals, stdout
                   ├─ internal/source    git facts: snapshot, file list, patches, contents, gaps, content search
                   ├─ internal/review    the draft: comments, summary, viewed marks, lock, result
                   ├─ internal/iface     interface changes, comparison limits and report
+                  ├─ internal/round     the review ledger and earlier rounds
+                  │     └─ internal/round/comparison  what a round state means, shared with the terminal UI
                   ├─ internal/language/go/interfaces  derives Go interface changes
                   └─ internal/server    loopback HTTP: auth, translation, bounded file work, derivation
                         ├─ internal/language   a path's language
@@ -72,7 +74,8 @@ Each fact has one owner. Other modules ask the owner; none recomputes its rules.
 | `internal/tui/palette`, `internal/tui/lineedit` | The search window: what its text asks for, its results and its cursor; a one-line text field | Keys other than those that edit text, requests |
 | `internal/tui/cells`, `internal/tui/rows`, `internal/tui/theme` | How many cells text takes, cutting and overlaying lines; a cursor and a window over rows; the styles and markers of each role, for a dark and a light terminal and for one without colour | What is drawn |
 | `internal/visible` | Which characters are hidden and how each is written | Styles |
-| `internal/round` | The review ledger, its store and lock, retention refs it names, round states, pre-set viewed marks, earlier comments and their statuses (see Review rounds) | Git commands, the draft, HTTP |
+| `internal/round` | The review ledger, its store and lock, retention refs it names, each file's round state, pre-set viewed marks, earlier comments and their statuses (see Review rounds) | Git commands, the draft, HTTP, what a round state means |
+| `internal/round/comparison` | The round states and which of them count as changed or as reviewed unchanged (see Review rounds) | Which state a file has, drawing |
 | `cmd/rvw` | Arguments, defaulting an omitted base ref to origin/HEAD's target, `rvw validate` (resolve, `review.ValidateSeed`, a note when a draft file exists; no lock, draft, ledger or server), the session's start and end, signals, choosing where the review opens, the stdout write, reading the ledger at start and recording a delivered round | Everything above |
 
 Consequences that keep ownership single:
@@ -87,6 +90,10 @@ Consequences that keep ownership single:
   for display and is never sent back.
 - Comment validation and context expansion use the same gap rule from `source`, so a line the UI can show is exactly a
   line a comment can target.
+- When placing interface ranges, `review` records the number of preceding unchanged lines and the offset in a changed run.
+  For a requested quote, `server` uses those coordinates and file identity to prepare `rows` and `cause_rows` with
+  source line numbers and byte ranges for changed words. The rows reference the returned side quotes, including when
+  a read stops at EOF. The terminal wraps and colours the rows. See [Q-82](decisions.md#q-82--interface-evidence-and-navigation).
 - Earlier comments, interface changes and the result share `review.Quote.Note` for the omission note.
 
 ## Boundaries and validation
@@ -346,10 +353,11 @@ Designed for at least 1,000 changed files of 10,000 lines each and up to 4,096 c
 
 [Q-49](decisions.md#q-49--review-rounds) records the decision.
 
+- **Classification.** `internal/round/comparison.State` owns the wire values and the changed and reviewed-unchanged predicates. The ledger, file arrangement and terminal apply those same predicates. The terminal can apply the current whitespace setting immediately.
 - **Ownership.** `internal/round` owns the review ledger: its JSON format (`format.go`, decoupled from the draft's and
   the wire's), the per-worktree file and its lock (`store.go`), merge, bounds and expiry (`ledger.go`), which
   retention refs the ledger names, and what a session derives from it (`prior.go`): each file's round state, the
-  viewed marks a new draft starts with, the reviewed-unchanged rule (`round.Unchanged`), whether a file has an interdiff and why not (`Prior.Since`,
+  viewed marks a new draft starts with, the comparison of the old and new sides, whether a file has an interdiff and why not (`Prior.Since`,
   `round.Fallback`), and the earlier comments with their statuses and Still applies targets (`Prior.StillApplies`).
   `internal/source` owns the Git commands and which pairs of blobs compare as text (`readTextSides`: kinds and
   REQ-PERF-002 limits), shared by `Interdiff` and `ChangesFrom` (`-U0` hunk ranges from any blob to a file's side),
@@ -402,7 +410,14 @@ Designed for at least 1,000 changed files of 10,000 lines each and up to 4,096 c
   table (`keys.go`), which also gives the bottom row and the keys window, and calls the component's method. The root
   alone changes review state, and only after the server saved it. To add a view: a
   component package, its entry in the import allowlists of `.golangci.yml`, a mode with its keys in the table, and its
-  place in `frame.go`.
+  panel pair in `root.activePanels`. The keyboard uses the focused region and the wheel uses the one under the pointer.
+  `rows.Window` draws the visible range. Selection dialogs use the same available height for drawing and paging.
+- **Packages.** `importgraph` orders neighbours and counts changes when it receives a graph. The neighbours dialog
+  measures its width per package, direction, terminal width and cell measurement method. Redraws format visible rows.
+- **Interface.** `ifaceview` indexes explicit breaking assessments on session reset. These indices apply to lists in
+  seed order. The report window shows the analysis scope and totals independently of the selected declaration.
+  A status poll can replace a failed or provisional page once its request has settled. A different query or generation
+  supersedes a pending request.
 - **Reads.** Each kind of read (file, arrangement, context, search, quotes, report) has one slot. A new request cancels
   the one before it, and a late reply is dropped. `ask` in `effects.go` alone does both: a read gives it the request and
   what shows the reply. The client asks the server to check for a newer change only after the
