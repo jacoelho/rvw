@@ -242,8 +242,32 @@ func TestDeliveryFailureKeepsDraft(t *testing.T) {
 	}
 }
 
-// postFinishAsync posts a finish and returns a channel that receives its reply.
-func postFinishAsync(f *fixture) <-chan response {
+type gatedDelivery struct {
+	*fixture
+	entered <-chan struct{}
+	release func()
+}
+
+func newGatedDelivery(t *testing.T, opts fixtureOptions) *gatedDelivery {
+	t.Helper()
+	entered, release := make(chan struct{}), make(chan struct{})
+	deliverErr := opts.deliverErr
+	opts.deliverHook = func() error {
+		close(entered)
+		<-release
+		return deliverErr
+	}
+	return &gatedDelivery{
+		fixture: newFixture(t, smallRepo(t), opts),
+		entered: entered,
+		release: sync.OnceFunc(func() { close(release) }),
+	}
+}
+
+func (f *gatedDelivery) finish(summary string) <-chan response {
+	f.t.Helper()
+	f.t.Cleanup(f.release)
+	f.mustStatus(f.do(http.MethodPut, "/api/summary", fmt.Sprintf(`{"summary":%q}`, summary)), http.StatusNoContent, "summary")
 	replied := make(chan response, 1)
 	go func() {
 		r, err := f.send(http.MethodPost, "/api/finish", "")
@@ -252,6 +276,7 @@ func postFinishAsync(f *fixture) <-chan response {
 		}
 		replied <- r
 	}()
+	recv(f.t, f.entered, "the delivery")
 	return replied
 }
 
@@ -259,25 +284,18 @@ func postFinishAsync(f *fixture) <-chan response {
 // then fails is a delivery failure, with the draft kept.
 func TestSignalDuringAFailingDelivery(t *testing.T) {
 	t.Parallel()
-	entered, release := make(chan struct{}), make(chan struct{})
-	f := newFixture(t, smallRepo(t), fixtureOptions{deliverHook: func() error {
-		close(entered)
-		<-release
-		return errors.New("stdout closed")
-	}})
+	f := newGatedDelivery(t, fixtureOptions{deliverErr: errors.New("stdout closed")})
 	done, stop := f.serveRun()
-	f.mustStatus(f.do(http.MethodPut, "/api/summary", `{"summary":"kept"}`), http.StatusNoContent, "summary")
-	replied := postFinishAsync(f)
-	<-entered
+	replied := f.finish("kept")
 	stop()
-	close(release)
+	f.release()
 	if res := waitRun(t, done); res.outcome != server.DeliveryFailed {
 		t.Errorf("Run = %v, %v; want DeliveryFailed", res.outcome, res.err)
 	}
-	if r := <-replied; r.status != http.StatusOK {
+	if r := recv(t, replied, "the finish reply"); r.status != http.StatusOK {
 		t.Errorf("finish replied %d %s; want 200 reporting the failure", r.status, r.body)
 	}
-	if !draftExists(t, f) {
+	if !draftExists(t, f.fixture) {
 		t.Error("the draft was deleted after a failed delivery")
 	}
 }
@@ -302,20 +320,13 @@ func TestSignalAfterCancel(t *testing.T) {
 // still agree that the review was not delivered, and a later run resumes the draft.
 func TestSignalDuringAStuckDelivery(t *testing.T) {
 	t.Parallel()
-	entered, release := make(chan struct{}), make(chan struct{})
-	f := newFixture(t, smallRepo(t), fixtureOptions{finishWait: time.Millisecond, deliverHook: func() error {
-		close(entered)
-		<-release
-		return nil
-	}})
+	f := newGatedDelivery(t, fixtureOptions{finishWait: time.Millisecond})
 	done, stop := f.serveRun()
-	f.mustStatus(f.do(http.MethodPut, "/api/summary", `{"summary":"kept"}`), http.StatusNoContent, "summary")
-	replied := postFinishAsync(f)
-	<-entered
+	replied := f.finish("kept")
 	stop()
 	// Run stops listening only after it settled the outcome, so the wait has run out by then.
-	waitStoppedListening(t, f)
-	close(release)
+	waitStoppedListening(t, f.fixture)
+	f.release()
 
 	r := recv(t, replied, "the finish reply")
 	var fin finishDTO
@@ -328,7 +339,7 @@ func TestSignalDuringAStuckDelivery(t *testing.T) {
 	if res := waitRun(t, done); res.outcome != server.DeliveryFailed {
 		t.Errorf("Run = %v, %v; want DeliveryFailed", res.outcome, res.err)
 	}
-	if got := resumedSummary(t, f); got != "kept" {
+	if got := resumedSummary(t, f.fixture); got != "kept" {
 		t.Errorf("the next run resumed summary %q; want %q", got, "kept")
 	}
 }
@@ -337,18 +348,11 @@ func TestSignalDuringAStuckDelivery(t *testing.T) {
 // signal decides the outcome: Finished, with the draft deleted.
 func TestSignalDuringASucceedingDelivery(t *testing.T) {
 	t.Parallel()
-	entered, release := make(chan struct{}), make(chan struct{})
-	f := newFixture(t, smallRepo(t), fixtureOptions{finishWait: time.Hour, deliverHook: func() error {
-		close(entered)
-		<-release
-		return nil
-	}})
+	f := newGatedDelivery(t, fixtureOptions{finishWait: time.Hour})
 	done, stop := f.serveRun()
-	f.mustStatus(f.do(http.MethodPut, "/api/summary", `{"summary":"sent"}`), http.StatusNoContent, "summary")
-	replied := postFinishAsync(f)
-	<-entered
+	replied := f.finish("sent")
 	stop()
-	close(release)
+	f.release()
 	if res := waitRun(t, done); res.outcome != server.Finished {
 		t.Errorf("Run = %v, %v; want Finished", res.outcome, res.err)
 	}
@@ -360,7 +364,7 @@ func TestSignalDuringASucceedingDelivery(t *testing.T) {
 	if r.status != http.StatusOK || !fin.Delivered {
 		t.Errorf("finish replied %d %s; want 200, delivered", r.status, r.body)
 	}
-	if draftExists(t, f) {
+	if draftExists(t, f.fixture) {
 		t.Error("the draft survived a delivered result")
 	}
 }
@@ -408,20 +412,13 @@ func TestAbandonWhileIdle(t *testing.T) {
 // when the write then completes, the finish reply still says not delivered and the draft resumes.
 func TestAbandonDuringABlockedDelivery(t *testing.T) {
 	t.Parallel()
-	entered, release := make(chan struct{}), make(chan struct{})
-	f := newFixture(t, smallRepo(t), fixtureOptions{finishWait: time.Hour, deliverHook: func() error {
-		close(entered)
-		<-release
-		return nil
-	}})
+	f := newGatedDelivery(t, fixtureOptions{finishWait: time.Hour})
 	f.serveHandler()
-	f.mustStatus(f.do(http.MethodPut, "/api/summary", `{"summary":"kept"}`), http.StatusNoContent, "summary")
-	replied := postFinishAsync(f)
-	recv(t, entered, "the delivery")
+	replied := f.finish("kept")
 	if got := f.srv.Abandon(); got != server.DeliveryFailed {
 		t.Errorf("Abandon during a delivery = %v; want DeliveryFailed", got)
 	}
-	close(release)
+	f.release()
 	r := recv(t, replied, "the finish reply")
 	var fin finishDTO
 	if r.status == http.StatusOK {
@@ -430,7 +427,7 @@ func TestAbandonDuringABlockedDelivery(t *testing.T) {
 	if r.status != http.StatusOK || fin.Delivered || !strings.Contains(fin.Error, "abandoned") {
 		t.Errorf("finish replied %d %s; want 200, not delivered because delivery was abandoned", r.status, r.body)
 	}
-	if got := resumedSummary(t, f); got != "kept" {
+	if got := resumedSummary(t, f.fixture); got != "kept" {
 		t.Errorf("the next run resumed summary %q; want %q", got, "kept")
 	}
 }
@@ -655,16 +652,9 @@ func TestOnlyAHeldConnectionIsPresence(t *testing.T) {
 
 func TestLastClientClosedDuringAStuckDeliveryFailsAndKeepsTheDraft(t *testing.T) {
 	t.Parallel()
-	entered, release := make(chan struct{}), make(chan struct{})
-	f := newFixture(t, smallRepo(t), fixtureOptions{closeGrace: shortGrace, finishWait: time.Millisecond, deliverHook: func() error {
-		close(entered)
-		<-release
-		return nil
-	}})
+	f := newGatedDelivery(t, fixtureOptions{closeGrace: shortGrace, finishWait: time.Millisecond})
 	done, _ := f.serveRun()
-	f.mustStatus(f.do(http.MethodPut, "/api/summary", `{"summary":"kept"}`), http.StatusNoContent, "summary")
-	replied := postFinishAsync(f)
-	recv(t, entered, "the delivery")
+	replied := f.finish("kept")
 	f.openAndClose()
 	// Run stops listening only after it settled the outcome.
 	deadline := time.Now().Add(10 * time.Second)
@@ -677,40 +667,33 @@ func TestLastClientClosedDuringAStuckDeliveryFailsAndKeepsTheDraft(t *testing.T)
 		}
 		time.Sleep(5 * time.Millisecond)
 	}
-	close(release)
+	f.release()
 	recv(t, replied, "the finish reply")
 	if res := waitRun(t, done); res.outcome != server.DeliveryFailed {
 		t.Errorf("Run = %v, %v; want DeliveryFailed", res.outcome, res.err)
 	}
-	if got := resumedSummary(t, f); got != "kept" {
+	if got := resumedSummary(t, f.fixture); got != "kept" {
 		t.Errorf("the next run resumed summary %q; want %q", got, "kept")
 	}
 }
 
 func TestClientClosedDuringASucceedingDelivery(t *testing.T) {
 	t.Parallel()
-	entered, release := make(chan struct{}), make(chan struct{})
-	f := newFixture(t, smallRepo(t), fixtureOptions{closeGrace: shortGrace, finishWait: time.Hour, deliverHook: func() error {
-		close(entered)
-		<-release
-		return nil
-	}})
+	f := newGatedDelivery(t, fixtureOptions{closeGrace: shortGrace, finishWait: time.Hour})
 	done, _ := f.serveRun()
-	f.mustStatus(f.do(http.MethodPut, "/api/summary", `{"summary":"sent"}`), http.StatusNoContent, "summary")
-	replied := postFinishAsync(f)
-	recv(t, entered, "the delivery")
+	replied := f.finish("sent")
 	f.openAndClose()
 	// Nothing observable marks the grace's end while the delivery holds the session, so wait
 	// past it before releasing the delivery.
 	time.Sleep(3 * shortGrace)
-	close(release)
+	f.release()
 	if res := waitRun(t, done); res.outcome != server.Finished {
 		t.Errorf("Run = %v, %v; want Finished", res.outcome, res.err)
 	}
 	if r := recv(t, replied, "the finish reply"); r.status != http.StatusOK {
 		t.Errorf("finish replied %d %s; want 200", r.status, r.body)
 	}
-	if draftExists(t, f) {
+	if draftExists(t, f.fixture) {
 		t.Error("the draft survived a delivered result")
 	}
 }
