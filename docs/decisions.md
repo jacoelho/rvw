@@ -2283,3 +2283,15 @@ Rejected:
 
 - **Adapters written in this repository over `net/http`.** They repeat what the router does, and each handler decoded its own input.
 - **A larger web framework.** The API needs a router, decoding and error mapping, and nothing else.
+
+## Q-82 — Interface evidence and navigation
+
+The existing quote endpoints prepare declaration rows lazily from patch positions. Equal text can occur in unrelated
+files or at different points in one declaration. Matching the displayed text could merge distinct lines. Sending
+complete rendered diffs would duplicate quoted code and couple the API to terminal layout.
+
+The report window holds coverage and the analysis environment. Repeating them after every declaration made short
+changes harder to scan. The details keep a link to the packages that could not be compared, so a partial or unavailable
+analysis does not look complete. An omitted agent impact makes no assessment. The agent list can span several pages, so
+navigation in seed order uses the full seed already supplied with the session. Fetching successive pages just to
+find the next explicit breaking assessment would add requests and make navigation depend on page size.

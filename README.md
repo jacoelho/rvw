@@ -124,7 +124,9 @@ What the review shows:
   added, removed or modified have their own styles, with a legend.
 - **Interface changes.** The findings for the exported API of changed Go libraries, and the agent's own entries. The
   comparison is offline and uses the local Go toolchain and apidiff. Without Go or a dependency, libraries stay unchecked, and `rvw` says
-  so. An overlap between a finding and an agent's entry shows where the claim lands, not that it is correct.
+  so. Press `i` for the report, including analysis totals and how many agent entries leave impact unspecified.
+  In the report, `u` lists unchecked packages, `x` lists excluded directories and `Esc` returns to the selected change.
+  An overlap between a finding and an agent's entry shows where the claim lands, not that it is correct.
 - **Packages.** Which Go packages import which, with the change marked: `+` for an added package or import, `−` for a removed one,
   `~` for a package with changed files. `rvw` reads the imports from Git, so this works without Go. Imports made by test files are not
   shown.
