@@ -128,10 +128,8 @@ type root struct { //nolint:govet // fieldalignment: grouped by what the fields 
 
 	changes      ifaceview.Model
 	changesFocus panel
-	derivation   reviewapi.DerivationState // that of the page shown
-	pageOf       ifaceview.Query           // the last request, if pageAsked
+	pageOf       ifaceview.Query // the last request, if pageAsked
 	pageAsked    bool
-	pageFailed   bool
 	quoteOf      ifaceview.QuoteOf // the last request, if quoteAsked
 	quoteAsked   bool
 
@@ -291,7 +289,7 @@ func (m *root) showReview(msg reviewLoaded) tea.Cmd {
 	}
 	m.packages = newPackagesView()
 	m.changes.Reset(msg.session.Interface)
-	m.derivation, m.pageAsked, m.pageFailed, m.quoteAsked = "", false, false, false
+	m.pageAsked, m.quoteAsked = false, false
 	m.facts = filetree.Facts{Files: msg.session.Files, Counts: make(map[int]reviewapi.FileCount)}
 	m.setViewed(msg.session.Viewed)
 	m.setComments(msg.session.Comments)
@@ -406,8 +404,7 @@ func (m *root) applyStatus(msg statusLoaded) tea.Cmd {
 		m.whitespace, m.whitespaceDone = s.Whitespace, true
 		m.setRounds()
 	}
-	running := reviewapi.DerivationRunning
-	if m.pageFailed || m.derivation == running && s.Derivation != running {
+	if !m.pageRead.waiting && m.changes.NeedsRefresh(s.Derivation) {
 		m.pageAsked = false
 	}
 	if m.packages.again && s.Packages != reviewapi.PackagesRunning {
@@ -416,7 +413,7 @@ func (m *root) applyStatus(msg statusLoaded) tea.Cmd {
 	switch {
 	case !s.CountsDone || !s.GeneratedDone:
 		wait = min(wait, pendingInterval)
-	case s.Derivation == running || s.Packages == reviewapi.PackagesRunning:
+	case s.Derivation == reviewapi.DerivationRunning || s.Packages == reviewapi.PackagesRunning:
 		wait = min(wait, derivingInterval)
 	}
 	next := []tea.Cmd{m.statusAfter(wait)}

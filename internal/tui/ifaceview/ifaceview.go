@@ -67,6 +67,11 @@ func (m *Model) Reset(seed []reviewapi.InterfaceChange) {
 	*m = Model{seed: seed, list: list, query: Query{Filter: reviewapi.FilterAll}}
 }
 
+// NeedsRefresh reports whether a status poll can replace a failed or provisional page.
+func (m *Model) NeedsRefresh(state reviewapi.DerivationState) bool {
+	return m.failed != "" || m.page.State == reviewapi.DerivationRunning && state != reviewapi.DerivationRunning
+}
+
 // Query returns the page that the view needs. Once Show has it, Query names the same page.
 func (m *Model) Query() Query { return m.query }
 

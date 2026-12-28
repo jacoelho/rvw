@@ -48,11 +48,9 @@ func (m *root) openChange(to ifaceview.Target) tea.Cmd {
 
 func (m *root) showPage(q ifaceview.Query, page reviewapi.ReportPage, err error) tea.Cmd {
 	if err != nil {
-		m.pageFailed = true
 		m.changes.Fail(err.Error())
 		return m.readFailed(err)
 	}
-	m.pageFailed, m.derivation = false, page.State
 	m.changes.Show(q, page)
 	return nil
 }
