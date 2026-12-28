@@ -274,3 +274,20 @@ func TestSymbolsWithoutAFile(t *testing.T) {
 		t.Error("the key gave no answer")
 	}
 }
+
+func TestSymbolsPageUsesRowsBelowExplanation(t *testing.T) {
+	t.Parallel()
+	m := started(t, 60, 10, "a.go")
+	loadShown(m, gapDiff())
+	press(m, tea.KeyTab, 'S')
+	var found reviewapi.Symbols
+	for _, name := range []string{"one", "two", "three", "four", "five", "six", "seven"} {
+		found.Entries = append(found.Entries, reviewapi.Symbol{Name: name, New: &reviewapi.SymbolSite{Line: 1, First: 1}})
+	}
+	m.Update(replyTo(&m.symbolsRead, m.showSymbols, found, nil))
+	wantText(t, m, "1 to 4")
+	press(m, tea.KeyPgDown)
+	wantText(t, m, "▸ five")
+	press(m, tea.KeyPgUp)
+	wantText(t, m, "▸ one")
+}

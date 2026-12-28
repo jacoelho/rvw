@@ -323,7 +323,7 @@ func (m *root) openSymbol() tea.Cmd {
 	return m.openAt(m.shown, diffview.Lines{Start: at.First, End: at.First, Side: side})
 }
 
-func (m *root) symbolsBox(screen string) string {
+func (m *root) symbolIntro() []string {
 	s, width := &m.symbols.list, min(searchWidth, m.width-4)
 	var lines []string
 	say := func(text string) { lines = append(lines, m.theme.Meter.Wrap(text, width)...) }
@@ -340,14 +340,19 @@ func (m *root) symbolsBox(screen string) string {
 	if s.Omitted > 0 {
 		say(fmt.Sprintf("%d not listed: over the size limit of this list.", s.Omitted))
 	}
-	entries, position := listRows(m.symbols.row, max(1, m.dialogHeight()-len(lines)), len(s.Entries), func(i int) string {
+	return lines
+}
+
+func (m *root) symbolsBox(screen string) string {
+	s := &m.symbols.list
+	lines, position := m.listRows(m.symbols.row, len(s.Entries), func(i int) string {
 		return m.symbolText(&s.Entries[i])
 	})
 	title := symbolsTitle
 	if len(s.Entries) > 0 {
 		title = fmt.Sprintf("%s  %d%s", symbolsTitle, len(s.Entries), position)
 	}
-	return m.overlay(screen, title, append(lines, entries...))
+	return m.overlay(screen, title, lines)
 }
 
 func (m *root) symbolText(s *reviewapi.Symbol) string {

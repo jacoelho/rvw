@@ -181,7 +181,7 @@ func (m *root) drawingPanel(width int) string {
 // filesBox draws the question which of several files to open.
 func (m *root) filesBox(screen string) string {
 	files := m.choice.files
-	lines, position := listRows(m.choice.at, m.dialogHeight(), len(files), func(i int) string {
+	lines, position := m.listRows(m.choice.at, len(files), func(i int) string {
 		return m.theme.Meter.CutStart(m.session.Files[files[i]].Path(), m.width-6)
 	})
 	return m.overlay(screen, m.boxTitle(fmt.Sprintf("%d files in %s", len(files), m.choice.of), position), lines)

@@ -303,7 +303,7 @@ func (m *root) namesOnLineBox(screen string) string {
 		longest = max(longest, m.theme.Meter.Width(names[i].Name))
 	}
 	longest = min(longest, width/3)
-	lines, position := listRows(d.name, m.dialogHeight(), len(names), func(i int) string {
+	lines, position := m.listRows(d.name, len(names), func(i int) string {
 		about := strings.Join(strings.Fields(names[i].About), " ")
 		return m.theme.Meter.Fit(names[i].Name, longest) + "  " + about
 	})

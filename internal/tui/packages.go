@@ -222,7 +222,7 @@ func (m *root) neighboursBox(screen string) string {
 		return m.overlay(screen, m.boxTitle(title+name, ""), []string{"None."})
 	}
 	most, longest := m.width-4, v.longest
-	lines, position := listRows(v.at, m.dialogHeight(), len(list), func(i int) string {
+	lines, position := m.listRows(v.at, len(list), func(i int) string {
 		n := list[i]
 		p := v.graph.Package(n.Package)
 		mark := diagramview.Mark(m.theme, string(cmp.Or(n.Change, p.Change)))

@@ -803,8 +803,9 @@ func (m *root) region() region { //nolint:ireturn // the movement keys need noth
 
 func (m *root) jump(a action) tea.Cmd {
 	if m.dialog != dialogNone {
+		_, height := m.listArea()
 		const all = 1 << 20
-		return m.move(map[action]int{actPageUp: -m.dialogHeight(), actPageDown: m.dialogHeight(), actHome: -all, actEnd: all}[a])
+		return m.move(map[action]int{actPageUp: -height, actPageDown: height, actHome: -all, actEnd: all}[a])
 	}
 	r := m.region()
 	switch a {
