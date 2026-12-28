@@ -200,8 +200,8 @@ Inside a boundary, values are trusted; there is no re-validation.
   nothing written (REQ-SES-006), including after a serve failure unless `rvw` has already reported exit 1. Ending the
   session stops a result still being built from being delivered. SIGPIPE is ignored, so a closed stdout is a
   delivery failure, not a silent death.
-- **Shutdown** ([Q-45](decisions.md#q-45--graceful-shutdown)). `server.Run` ends in one order once the outcome is
-  known:
+- **Shutdown** ([Q-45](decisions.md#q-45--graceful-shutdown)). A finish or cancel ends the session once its reply is written
+  (`ending`), which may take 30 s at most. `server.Run` then ends in one order:
   1. It cancels the requests' base context, then calls `http.Server.Shutdown`, which stops accepting and waits for the
      requests in flight. Cancelling first is deliberate: once the session has ended, a read has no consumer, so
      shutdown does not wait on its Git work. A mutation started before the end holds the session's mutex, and the end

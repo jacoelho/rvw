@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/jacoelho/h"
 	"github.com/jacoelho/h/codec"
@@ -138,6 +139,10 @@ func (s *Server) opening(next http.Handler) http.Handler {
 
 type outcomeKey struct{}
 
+// endingReplyTimeout bounds the write of the reply that ends the session, so a client that stops reading cannot
+// keep Run from returning.
+const endingReplyTimeout = 30 * time.Second
+
 // ending serves next and then ends the session with the outcome that next decided, if it did: the limit on the
 // shutdown's duration must not run while the reply is written.
 func (s *Server) ending(next http.Handler) http.Handler {
@@ -148,14 +153,20 @@ func (s *Server) ending(next http.Handler) http.Handler {
 				s.end(decided)
 			}
 		}()
-		next.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), outcomeKey{}, &decided)))
+		decide := func(o Outcome) {
+			decided = o
+			if err := http.NewResponseController(w).SetWriteDeadline(time.Now().Add(endingReplyTimeout)); err != nil {
+				s.log.Warn("the reply that ends the session has no time limit", "err", err)
+			}
+		}
+		next.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), outcomeKey{}, decide)))
 	})
 }
 
 // decide sets the outcome that ends the session once the request of ctx, served by ending, has its reply.
 func decide(ctx context.Context, o Outcome) {
-	if decided, ok := ctx.Value(outcomeKey{}).(*Outcome); ok {
-		*decided = o
+	if decided, ok := ctx.Value(outcomeKey{}).(func(Outcome)); ok {
+		decided(o)
 	}
 }
 

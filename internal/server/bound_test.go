@@ -97,3 +97,32 @@ func TestPanicIsLoggedWithItsStack(t *testing.T) {
 		}
 	}
 }
+
+type deadlineRecorder struct {
+	*httptest.ResponseRecorder
+	deadline time.Time
+}
+
+func (d *deadlineRecorder) SetWriteDeadline(t time.Time) error {
+	d.deadline = t
+	return nil
+}
+
+func TestTheReplyThatEndsTheSessionIsBounded(t *testing.T) {
+	s := Server{ended: make(chan Outcome, 1)}
+	w := &deadlineRecorder{ResponseRecorder: httptest.NewRecorder()}
+	s.ending(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+		decide(r.Context(), Finished)
+	})).ServeHTTP(w, httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/api/finish", nil))
+	if left := time.Until(w.deadline); left <= 0 || left > 30*time.Second {
+		t.Errorf("the reply may take %v; want at most 30s", left)
+	}
+	select {
+	case o := <-s.ended:
+		if o != Finished {
+			t.Errorf("the session ended with %v, want finished", o)
+		}
+	default:
+		t.Error("the session did not end")
+	}
+}
