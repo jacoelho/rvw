@@ -347,3 +347,40 @@ func TestNarrowDrawingShowsTheChangedImport(t *testing.T) {
 	press(m, tea.KeyTab)
 	wantText(t, m, "~ selected", "│ wanted │")
 }
+
+func TestNeighbourRedrawWork(t *testing.T) {
+	allocs := func(n int) float64 {
+		g := hubGraph()
+		long := strings.Repeat("長", 20)
+		g.Packages[8].Dir = long
+		for i := len(g.Packages); i < n; i++ {
+			dir := fmt.Sprintf("user%03d", i)
+			g.Packages = append(g.Packages, reviewapi.GoPackage{Path: "m/" + dir, Dir: dir, Change: reviewapi.PackageChanged})
+			g.Imports = append(g.Imports, reviewapi.PackageImport{From: i, To: 0})
+		}
+		m := startedWithPackages(t, 60, 10)
+		press(m, '4')
+		m.Update(replyTo(&m.packagesRead, m.showPackages, g, nil))
+		press(m, 'i')
+		bottom := func() string {
+			_, rest, _ := strings.Cut(shownText(m), "╰")
+			border, _, _ := strings.Cut(rest, "╯")
+			return border
+		}
+		first := bottom()
+		press(m, tea.KeyEnd)
+		wantText(t, m, "importers of hub", long)
+		if first != bottom() {
+			t.Error("the dialog changed width when the longest path scrolled into view")
+		}
+		return testing.AllocsPerRun(5, func() {
+			press(m, tea.KeyEnd, tea.KeyHome)
+			m.View()
+		})
+	}
+	small, large := allocs(200), allocs(900)
+	t.Logf("allocations redrawing six rows in graphs of 200 and 900 packages: %.0f and %.0f", small, large)
+	if large > small+50 {
+		t.Errorf("offscreen neighbours increase allocations from %.0f to %.0f", small, large)
+	}
+}

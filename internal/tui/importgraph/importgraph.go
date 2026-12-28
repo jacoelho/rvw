@@ -7,7 +7,6 @@ import (
 	"path"
 	"slices"
 	"strconv"
-	"strings"
 
 	"github.com/jacoelho/rvw/internal/reviewapi"
 )
@@ -42,22 +41,31 @@ type Neighbour struct {
 // Graph is a package graph with the neighbours of each package.
 type Graph struct {
 	packages []reviewapi.GoPackage
-	near     [2][][]Neighbour // by Side, then by package
+	near     [][2]neighbours
+	changed  int
+}
+
+type neighbours struct {
+	count string
+	list  []Neighbour
 }
 
 // New returns the graph of a complete reply. Graph keeps its packages, so the caller must not change them.
 func New(reply reviewapi.PackageGraph) *Graph {
-	g := &Graph{packages: reply.Packages}
-	for side := range g.near {
-		g.near[side] = make([][]Neighbour, len(reply.Packages))
-	}
+	g := &Graph{packages: reply.Packages, near: make([][2]neighbours, len(reply.Packages))}
 	for _, im := range reply.Imports {
-		g.near[Imports][im.From] = append(g.near[Imports][im.From], Neighbour{Package: im.To, Change: im.Change})
-		g.near[Importers][im.To] = append(g.near[Importers][im.To], Neighbour{Package: im.From, Change: im.Change})
+		out, in := &g.near[im.From][Imports], &g.near[im.To][Importers]
+		out.list = append(out.list, Neighbour{Package: im.To, Change: im.Change})
+		in.list = append(in.list, Neighbour{Package: im.From, Change: im.Change})
 	}
-	for _, side := range g.near {
-		for _, list := range side {
-			slices.SortFunc(list, g.compare)
+	for i, p := range g.packages {
+		if p.Change != "" {
+			g.changed++
+		}
+		for side := range g.near[i] {
+			n := &g.near[i][side]
+			slices.SortFunc(n.list, g.compare)
+			n.count = count(n.list)
 		}
 	}
 	return g
@@ -81,23 +89,16 @@ func (g *Graph) compare(a, b Neighbour) int {
 func (g *Graph) Package(p int) reviewapi.GoPackage { return g.packages[p] }
 
 // Changed returns how many packages are added, removed or changed.
-func (g *Graph) Changed() int {
-	n := 0
-	for _, p := range g.packages {
-		if p.Change != "" {
-			n++
-		}
-	}
-	return n
-}
+func (g *Graph) Changed() int { return g.changed }
 
 // Neighbours returns the packages on a side of p in the order they are drawn. The caller must not change them.
-func (g *Graph) Neighbours(p int, side Side) []Neighbour { return g.near[side][p] }
+func (g *Graph) Neighbours(p int, side Side) []Neighbour { return g.near[p][side].list }
 
 // Count says how many neighbours p has on a side after the change, and how many of them the change added
 // and removed.
-func (g *Graph) Count(p int, side Side) string {
-	list := g.near[side][p]
+func (g *Graph) Count(p int, side Side) string { return g.near[p][side].count }
+
+func count(list []Neighbour) string {
 	added, removed := 0, 0
 	for _, n := range list {
 		switch n.Change {
@@ -108,18 +109,16 @@ func (g *Graph) Count(p int, side Side) string {
 		case reviewapi.PackageChanged:
 		}
 	}
-	var changes []string
-	if added > 0 {
-		changes = append(changes, fmt.Sprintf("+%d", added))
+	total := len(list) - removed
+	switch {
+	case added > 0 && removed > 0:
+		return fmt.Sprintf("%d (+%d -%d)", total, added, removed)
+	case added > 0:
+		return fmt.Sprintf("%d (+%d)", total, added)
+	case removed > 0:
+		return fmt.Sprintf("%d (-%d)", total, removed)
 	}
-	if removed > 0 {
-		changes = append(changes, fmt.Sprintf("-%d", removed))
-	}
-	count := strconv.Itoa(len(list) - removed)
-	if len(changes) > 0 {
-		count += " (" + strings.Join(changes, " ") + ")"
-	}
-	return count
+	return strconv.Itoa(total)
 }
 
 // Node returns a package as a node of a diagram.
@@ -153,7 +152,7 @@ func (g *Graph) Diagram(p int) (d reviewapi.Diagram, at map[int]int) {
 			}
 			d.Edges = append(d.Edges, e)
 		}
-		list := g.near[side][p]
+		list := g.Neighbours(p, side)
 		drawn := min(mostDrawn, len(list))
 		for _, n := range list[:drawn] {
 			node, ok := at[n.Package]
