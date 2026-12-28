@@ -331,24 +331,15 @@ func plural(n int, noun string) string {
 }
 
 func (m *root) panels() string {
-	list, content := m.listPanel, m.diffPanel
-	switch m.view {
-	case viewDiagrams:
-		list, content = m.nodesPanel, m.drawingPanel
-	case viewInterface:
-		list, content = m.changesPanel, m.detailsPanel
-	case viewPackages:
-		list, content = m.packagesPanel, m.packagePanel
-	case viewFiles:
-	}
+	p := m.activePanels()
 	if m.width < twoPanels {
-		if m.focused() == panelDiff {
-			return content(m.width)
+		if *p.focus == panelDiff {
+			return p.right(m, m.width)
 		}
-		return list(m.width)
+		return p.left(m, m.width)
 	}
-	left := strings.Split(list(m.listCells()), "\n")
-	right := strings.Split(content(m.diffWidth()), "\n")
+	left := strings.Split(p.left(m, m.listCells()), "\n")
+	right := strings.Split(p.right(m, m.diffWidth()), "\n")
 	for i := range left {
 		border := m.theme.Quiet.Render(" │")
 		if i == 1 {

@@ -297,6 +297,9 @@ func (d *Drawing) scroll(right, down int) {
 // Move scrolls down by n lines.
 func (d *Drawing) Move(n int) { d.byHand(0, n) }
 
+// Scroll pans the drawing by rows without changing the selected node.
+func (d *Drawing) Scroll(n int) { d.Move(n) }
+
 // Sideways scrolls right by n cells.
 func (d *Drawing) Sideways(n int) { d.byHand(n, 0) }
 

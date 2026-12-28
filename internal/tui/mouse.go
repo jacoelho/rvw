@@ -65,7 +65,6 @@ func (m *root) wheel(at tea.Mouse) {
 	default:
 		return
 	}
-	list, charts := m.over(at.X) == panelList, m.charts()
 	switch {
 	case m.dialog == dialogKeys, m.dialog == dialogMoved:
 		m.keysTop += down * wheelRows
@@ -77,21 +76,12 @@ func (m *root) wheel(at tea.Mouse) {
 	case m.finish != nil:
 		m.finish.view.Move(down)
 	case m.view == viewPackages && m.packages.graph == nil:
-	case charts != nil && list:
-		charts.nodes.Scroll(down * wheelRows)
-	case charts != nil:
-		charts.drawing.Move(down * wheelRows)
-		charts.drawing.Sideways(right * sidewaysStep)
-	case m.view == viewInterface && list:
-		m.changes.Scroll(down * wheelRows)
-	case m.view == viewInterface:
-		m.changes.Details().Scroll(down * wheelRows)
-	case list:
-		m.tree.Scroll(down * wheelRows)
 	default:
-		m.diff.Scroll(down * wheelRows)
-		if right != 0 {
-			m.diff.Sideways(right * sidewaysStep)
+		side := m.over(at.X)
+		panels := m.activePanels()
+		panels.at(side).Scroll(down * wheelRows)
+		if side == panelDiff && right != 0 {
+			m.pan(right * sidewaysStep)
 		}
 	}
 }
@@ -116,8 +106,14 @@ func (m *root) click(at tea.Mouse) tea.Cmd {
 	if line < 0 || line >= m.body() {
 		return nil
 	}
+	if m.view == viewPackages && m.packages.graph == nil {
+		return nil
+	}
+	if _, _, ok := m.group(); ok && p == panelDiff {
+		return nil
+	}
+	*m.activePanels().focus = p
 	if m.view == viewInterface {
-		m.changesFocus = p
 		if p == panelList {
 			m.changes.Click(line)
 		} else {
@@ -125,21 +121,13 @@ func (m *root) click(at tea.Mouse) tea.Cmd {
 		}
 		return nil
 	}
-	if m.view == viewPackages && m.packages.graph == nil {
-		return nil
-	}
 	if charts := m.charts(); charts != nil {
-		charts.focus = p
 		if p == panelList && charts.nodes.Click(line) && len(charts.nodes.Node().Files) > 0 {
 			return m.openFiles(charts.nodes.Node())
 		}
 		return nil
 	}
-	if _, _, ok := m.group(); ok && p == panelDiff {
-		return nil
-	}
 	if p == panelDiff {
-		m.focus = panelDiff
 		if m.shown != none {
 			m.dragging = m.diff.Click(at.X-m.width+m.diffWidth(), line)
 		}
@@ -159,7 +147,6 @@ func (m *root) clickSearch(at tea.Mouse) tea.Cmd {
 }
 
 func (m *root) clickList(line int) tea.Cmd {
-	m.focus = panelList
 	if !m.tree.Click(line) {
 		return nil
 	}
