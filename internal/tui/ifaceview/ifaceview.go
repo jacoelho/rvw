@@ -112,7 +112,7 @@ func (m *Model) Show(q Query, page reviewapi.ReportPage) {
 	was, had := m.row()
 	ended := m.loaded && m.page.State == reviewapi.DerivationRunning && page.State != reviewapi.DerivationRunning
 	m.page, m.loaded, m.failed = page, true, ""
-	if ended && had && m.moved && was.Kind == reviewapi.RowAgent && page.Compared > 0 {
+	if ended && q.Filter == reviewapi.FilterAll && had && m.moved && was.Kind == reviewapi.RowAgent && page.Compared > 0 {
 		index := was.Index
 		m.showList(Query{Filter: reviewapi.FilterAgent, Offset: max(0, index-PageRows/2)})
 		m.at = index
@@ -178,6 +178,9 @@ func (m *Model) goTo(at int) {
 	m.at, m.part, m.top = at, 0, 0
 	if _, ok := m.row(); ok || !m.loaded {
 		return
+	}
+	if m.page.State == reviewapi.DerivationRunning && m.seedOrder() {
+		m.query.Filter = reviewapi.FilterAgent
 	}
 	m.query.Offset = at
 	if !forward {
@@ -259,9 +262,14 @@ func (m *Model) NextBreaking(step int) bool {
 	return true
 }
 
+func (m *Model) seedOrder() bool {
+	return m.query.Filter == reviewapi.FilterAgent ||
+		m.query.Filter == reviewapi.FilterAll && m.query.Package == "" && m.page.Symbols+m.page.Diagnostics == 0
+}
+
 // nextBreakingOfAgent goes by the agent's own marks, which are all there is without a comparison.
 func (m *Model) nextBreakingOfAgent(step int) bool {
-	if m.query.Filter != reviewapi.FilterAgent && (m.query.Filter != reviewapi.FilterAll || m.query.Package != "" || m.page.Symbols+m.page.Diagnostics != 0) {
+	if !m.seedOrder() {
 		return false
 	}
 	i, _ := slices.BinarySearch(m.agentBreaks, m.at+max(step, 0))
