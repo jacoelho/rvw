@@ -225,22 +225,12 @@ func extendRun(runs []LineRange, line int) []LineRange {
 	return append(runs, LineRange{Start: line, End: line})
 }
 
-// ChangedLines returns how many lines of r on side the patch removes (SideOld) or adds (SideNew).
-func (f FileFacts) ChangedLines(side Side, r LineRange) int {
-	runs := f.Added
+// Runs returns the runs of lines the patch removes (SideOld) or adds (SideNew), in line order. The caller must not change them.
+func (f FileFacts) Runs(side Side) []LineRange {
 	if side == SideOld {
-		runs = f.Removed
+		return f.Removed
 	}
-	n := 0
-	for _, run := range runs {
-		if run.Start > r.End {
-			break
-		}
-		if lo, hi := max(run.Start, r.Start), min(run.End, r.End); lo <= hi {
-			n += hi - lo + 1
-		}
-	}
-	return n
+	return f.Added
 }
 
 // side reads a blob unless it exceeds LargeBytes; data is nil when the side is absent or large.

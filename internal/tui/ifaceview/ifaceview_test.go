@@ -11,6 +11,7 @@ import (
 	"github.com/jacoelho/rvw/internal/tui/cells"
 	"github.com/jacoelho/rvw/internal/tui/ifaceview"
 	"github.com/jacoelho/rvw/internal/tui/theme"
+	"github.com/jacoelho/rvw/internal/worddiff"
 )
 
 const width, height = 72, 24
@@ -18,7 +19,7 @@ const width, height = 72, 24
 var look = theme.New(cells.Meter{}, theme.Dark)
 
 func lines(file, start, end int) *reviewapi.InterfaceRange {
-	return &reviewapi.InterfaceRange{File: &file, Path: fmt.Sprintf("f%d.go", file), Start: start, End: end, Changed: make([]bool, end-start+1)}
+	return &reviewapi.InterfaceRange{File: &file, Path: fmt.Sprintf("f%d.go", file), Start: start, End: end}
 }
 
 func derived(index int, name string, verdict reviewapi.Verdict) reviewapi.ReportRow {
@@ -50,8 +51,6 @@ func TestRowAndItsCode(t *testing.T) {
 	var m ifaceview.Model
 	m.Reset(nil)
 	row := derived(3, "Place", reviewapi.VerdictBreaking)
-	row.New.Changed[1] = true
-	row.Old.Changed[0] = true
 	page := pageOf(row, derived(4, "Other", reviewapi.VerdictCompatible))
 	page.Unchecked, page.Symbols, page.BreakingSymbols = 2, 2, 1
 	m.Show(m.Query(), page)
@@ -62,8 +61,9 @@ func TestRowAndItsCode(t *testing.T) {
 		t.Fatalf("Quote = %v, %v, want %v", of, ok, want)
 	}
 	m.ShowQuote(of, reviewapi.InterfaceQuote{
-		Old: &reviewapi.Quote{Code: []string{"func Place(a int)"}},
-		New: &reviewapi.Quote{Code: []string{"// Place", "func Place()"}, Note: "1 line left out"},
+		Rows: []reviewapi.QuoteRow{{Old: 5, Changed: true}, {New: 7}, {New: 8, Changed: true}},
+		Old:  &reviewapi.Quote{Code: []string{"func Place(a int)"}},
+		New:  &reviewapi.Quote{Code: []string{"// Place", "func Place()"}, Note: "1 line left out"},
 	}, "")
 	wants(t, both(&m),
 		"· Before  f1.go:5 ", "After   f2.go:7-8", "   7   // Place", " 5   - func Place(a int)", "   8 + func Place()", "After: 1 line left out",
@@ -71,68 +71,25 @@ func TestRowAndItsCode(t *testing.T) {
 }
 
 func TestCodeOfARowReadsAsADiff(t *testing.T) {
-	const same, removed, added = " ", "-", "+"
-	side := func(start int, code ...string) (*reviewapi.InterfaceRange, *reviewapi.Quote) {
-		if len(code) == 0 {
-			return nil, nil
-		}
-		at, quote := lines(1, start, start+len(code)-1), &reviewapi.Quote{}
-		for i, l := range code {
-			at.Changed[i] = l[:1] != same
-			quote.Code = append(quote.Code, l[1:])
-		}
-		return at, quote
+	row := derived(0, "T", reviewapi.VerdictBreaking)
+	row.Old, row.New = lines(1, 10, 13), lines(1, 20, 24)
+	var m ifaceview.Model
+	m.Reset(nil)
+	m.Show(m.Query(), pageOf(row))
+	of, _ := m.Quote()
+	m.ShowQuote(of, reviewapi.InterfaceQuote{
+		Old:  &reviewapi.Quote{Code: []string{"type T struct {", "  a int", "  b int", "}"}},
+		New:  &reviewapi.Quote{Code: []string{"type T struct {", "  a string", "  b int", "  c int", "}"}},
+		Rows: []reviewapi.QuoteRow{{Old: 10, New: 20}, {Old: 11, Changed: true}, {New: 21, Changed: true}, {Old: 12, New: 22}, {New: 23, Changed: true}, {Old: 13, New: 24}},
+	}, "")
+	m.Resize(cells.Meter{}, width, height)
+	var got []string
+	for l := range strings.SplitSeq(ansi.Strip(m.View(look, theme.CursorNone)), "\n") {
+		got = append(got, strings.TrimPrefix(strings.TrimRight(l, " "), "  "))
 	}
-	for name, c := range map[string]struct {
-		old, new []string
-		want     []string
-	}{
-		"a changed line in a declaration": {
-			old:  []string{same + "type T struct {", removed + "  a int", same + "  b int", same + "}"},
-			new:  []string{same + "type T struct {", added + "  a string", same + "  b int", added + "  c int", same + "}"},
-			want: []string{"10 20   type T struct {", "11    -   a int", "   21 +   a string", "12 22     b int", "   23 +   c int", "13 24   }"},
-		},
-		"an unchanged declaration": {
-			old: []string{same + "type T struct {", same + "}"}, new: []string{same + "type T struct {", same + "}"},
-			want: []string{"10 20   type T struct {", "11 21   }", "No change on these lines."},
-		},
-		"more unchanged lines before one side": {
-			old:  []string{removed + "func F()"},
-			new:  []string{same + "// F is", same + "// good.", added + "func F(int)"},
-			want: []string{"   20   // F is", "   21   // good.", "10    - func F()", "   22 + func F(int)"},
-		},
-		"more unchanged lines on the old side": {
-			old:  []string{same + "// F is", same + "// good.", removed + "func F()", same + "// end"},
-			new:  []string{same + "// good.", added + "func F(int)"},
-			want: []string{"10      // F is", "11 20   // good.", "12    - func F()", "   21 + func F(int)", "13      // end"},
-		},
-		"no line on both sides": {
-			old:  []string{same + "// F is", removed + "func F()"},
-			new:  []string{same + "// good.", added + "func F(int)"},
-			want: []string{"10      // F is", "11    - func F()", "   20   // good.", "   21 + func F(int)"},
-		},
-		"an added declaration":  {new: []string{added + "func F()"}, want: []string{"   20 + func F()"}},
-		"a removed declaration": {old: []string{removed + "func F()"}, want: []string{"10    - func F()"}},
-	} {
-		t.Run(name, func(t *testing.T) {
-			row := derived(0, "T", reviewapi.VerdictBreaking)
-			var quote reviewapi.InterfaceQuote
-			row.Old, quote.Old = side(10, c.old...)
-			row.New, quote.New = side(20, c.new...)
-			var m ifaceview.Model
-			m.Reset(nil)
-			m.Show(m.Query(), pageOf(row))
-			of, _ := m.Quote()
-			m.ShowQuote(of, quote, "")
-			m.Resize(cells.Meter{}, width, height)
-			var got []string
-			for l := range strings.SplitSeq(ansi.Strip(m.View(look, theme.CursorNone)), "\n") {
-				got = append(got, strings.TrimPrefix(strings.TrimRight(l, " "), "  "))
-			}
-			if want := "\n" + strings.Join(c.want, "\n") + "\n\n"; !strings.Contains("\n"+strings.Join(got, "\n"), want) {
-				t.Errorf("no\n%s\nin\n%s", want, strings.Join(got, "\n"))
-			}
-		})
+	want := []string{"10 20   type T struct {", "11    -   a int", "   21 +   a string", "12 22     b int", "   23 +   c int", "13 24   }"}
+	if !strings.Contains("\n"+strings.Join(got, "\n"), "\n"+strings.Join(want, "\n")+"\n\n") {
+		t.Errorf("no\n%s\nin\n%s", strings.Join(want, "\n"), strings.Join(got, "\n"))
 	}
 }
 
@@ -140,8 +97,8 @@ func TestCauseOfAChangeElsewhereIsADiffToo(t *testing.T) {
 	row := derived(0, "Store", reviewapi.VerdictCompatible)
 	row.Old, row.New = lines(1, 5, 5), lines(1, 6, 6)
 	row.OldCause, row.NewCause = lines(2, 30, 30), lines(2, 31, 31)
-	row.OldCause.Changed[0], row.NewCause.Changed[0] = true, true
 	quote := reviewapi.InterfaceQuote{
+		Rows: []reviewapi.QuoteRow{{Old: 5, New: 6}}, CauseRows: []reviewapi.QuoteRow{{Old: 30, Changed: true}, {New: 31, Changed: true}},
 		Old: &reviewapi.Quote{Code: []string{"type Store struct{ Limits }"}}, New: &reviewapi.Quote{Code: []string{"type Store struct{ Limits }"}},
 		OldCause: &reviewapi.Quote{Code: []string{"type Limits struct{ A int }"}}, NewCause: &reviewapi.Quote{Code: []string{"type Limits struct{ A, B int }"}},
 	}
@@ -164,21 +121,21 @@ func TestCauseOfAChangeElsewhereIsADiffToo(t *testing.T) {
 	}
 
 	row.Old.File, row.New.File = nil, nil
-	quote.Old, quote.New = nil, nil
+	quote.Old, quote.New, quote.Rows = nil, nil, nil
 	wants(t, show(row, quote), append(cause, "in an unchanged file")...)
 }
 
 func TestChangedWordsAndLongLines(t *testing.T) {
 	row := derived(0, "F", reviewapi.VerdictBreaking)
 	row.Old, row.New = lines(1, 1, 1), lines(1, 1, 1)
-	row.Old.Changed[0], row.New.Changed[0] = true, true
 	long := "func F(" + strings.Repeat("a, ", 30) + "last "
 	var m ifaceview.Model
 	m.Reset(nil)
 	m.Show(m.Query(), pageOf(row))
 	of, _ := m.Quote()
 	m.ShowQuote(of, reviewapi.InterfaceQuote{
-		Old: &reviewapi.Quote{Code: []string{long + "int)"}}, New: &reviewapi.Quote{Code: []string{long + "string)"}},
+		Rows: []reviewapi.QuoteRow{{Old: 1, Changed: true, Words: []worddiff.Range{{len(long), len(long) + 3}}}, {New: 1, Changed: true, Words: []worddiff.Range{{len(long), len(long) + 6}}}},
+		Old:  &reviewapi.Quote{Code: []string{long + "int)"}}, New: &reviewapi.Quote{Code: []string{long + "string)"}},
 	}, "")
 	m.Resize(cells.Meter{}, width, height)
 	view := m.View(look, theme.CursorNone)

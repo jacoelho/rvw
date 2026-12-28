@@ -17,6 +17,7 @@ import (
 	"github.com/jacoelho/rvw/internal/reviewapi"
 	"github.com/jacoelho/rvw/internal/round"
 	"github.com/jacoelho/rvw/internal/source"
+	"github.com/jacoelho/rvw/internal/worddiff"
 )
 
 func toTargetJSON(t review.Target) reviewapi.Target {
@@ -146,9 +147,7 @@ func (s *Server) session(g *generation) (reviewapi.Session, error) {
 			OldMode: string(f.OldMode), NewMode: string(f.NewMode), Commentable: review.CommentableFile(f),
 			VendoredDir: display(snap.VendoredDir(i)),
 		}
-		if out.Files[i].Round, err = toRoundJSON(g.prior, i); err != nil {
-			return reviewapi.Session{}, err
-		}
+		out.Files[i].Round = toRoundJSON(g.prior, i)
 	}
 	prior := g.prior
 	out.LastReviewAt = prior.LastAt()
@@ -595,22 +594,74 @@ func (s *Server) getInterfaceQuotes(ctx context.Context, _ *generation, r h.Requ
 func toInterfaceQuotesJSON(quotes []review.InterfaceQuote) []reviewapi.InterfaceQuote {
 	out := make([]reviewapi.InterfaceQuote, len(quotes))
 	for k, q := range quotes {
-		out[k] = reviewapi.InterfaceQuote{
-			Old: toQuoteJSON(q.Old), New: toQuoteJSON(q.New), OldCause: toQuoteJSON(q.OldCause), NewCause: toQuoteJSON(q.NewCause),
-		}
+		j := &out[k]
+		j.Old, j.New, j.Rows = quoteRows(q.Old, q.New)
+		j.OldCause, j.NewCause, j.CauseRows = quoteRows(q.OldCause, q.NewCause)
 	}
 	return out
 }
 
-func toQuoteJSON(q *review.Quote) *reviewapi.Quote {
+type quoteSide struct {
+	quote             *reviewapi.Quote
+	changed           []bool
+	start, at, offset int
+}
+
+func toQuoteSide(q *review.QuotedRange) quoteSide {
 	if q == nil {
-		return nil
+		return quoteSide{}
 	}
 	code := make([]string, len(q.Code))
 	for k, l := range q.Code {
 		code[k] = strings.ToValidUTF8(l, "\uFFFD")
 	}
-	return &reviewapi.Quote{Code: code, Note: q.Note()}
+	return quoteSide{
+		quote: &reviewapi.Quote{Code: code, Note: q.Note()}, changed: q.Marks.Changed[:len(code)],
+		start: q.Lines.Start, at: q.Marks.ContextBefore, offset: q.Marks.RunOffset,
+	}
+}
+
+// Within a file the unchanged lines have the same ordinal on both sides.
+// At each ordinal show the removals and additions before the shared context line.
+func quoteRows(before, after *review.QuotedRange) (*reviewapi.Quote, *reviewapi.Quote, []reviewapi.QuoteRow) {
+	a, b := toQuoteSide(before), toQuoteSide(after)
+	same := before != nil && after != nil && before.Marks.File == after.Marks.File
+	n, m := len(a.changed), len(b.changed)
+	var rows []reviewapi.QuoteRow
+	for i, j := 0, 0; i < n || j < m; {
+		left := i < n && (j == m || !same || a.at <= b.at)
+		right := j < m && (i == n || same && b.at <= a.at)
+		first, removed := i, len(rows)
+		for left && i < n && a.changed[i] {
+			rows = append(rows, reviewapi.QuoteRow{Old: a.start + i, Changed: true})
+			i++
+		}
+		for k := 0; right && j < m && b.changed[j]; k++ {
+			row := reviewapi.QuoteRow{New: b.start + j, Changed: true}
+			if pair := k + b.offset - a.offset; pair >= 0 && first+pair < i {
+				rows[removed+pair].Words, row.Words, _ = worddiff.Diff(a.quote.Code[first+pair], b.quote.Code[j])
+			}
+			rows = append(rows, row)
+			j++
+		}
+		var context reviewapi.QuoteRow
+		if left && i < n {
+			context.Old = a.start + i
+			i++
+			a.at++
+			a.offset = 0
+		}
+		if right && j < m {
+			context.New = b.start + j
+			j++
+			b.at++
+			b.offset = 0
+		}
+		if context.Old != 0 || context.New != 0 {
+			rows = append(rows, context)
+		}
+	}
+	return a.quote, b.quote, rows
 }
 
 // getResult returns the Markdown result of the current draft for Copy.
@@ -775,7 +826,7 @@ func toInterfaceRangeJSON(r *iface.Range) *reviewapi.InterfaceRange {
 	}
 	out := &reviewapi.InterfaceRange{Path: r.Path, Start: r.Lines.Start, End: r.Lines.End}
 	if r.Marks != nil {
-		out.File, out.Changed = &r.Marks.File, r.Marks.Changed
+		out.File = &r.Marks.File
 	}
 	return out
 }

@@ -8,6 +8,7 @@ import (
 	"github.com/jacoelho/rvw/internal/reviewapi"
 	"github.com/jacoelho/rvw/internal/tui/rows"
 	"github.com/jacoelho/rvw/internal/tui/theme"
+	"github.com/jacoelho/rvw/internal/worddiff"
 )
 
 // role is how a line of the details is drawn.
@@ -89,10 +90,10 @@ func (m *Model) layRow(r *reviewapi.ReportRow) {
 	}
 	m.place("Before", before, reviewapi.Old)
 	m.place("After ", after, reviewapi.New)
-	m.layCode(r, before, after, m.quote.Old, m.quote.New)
+	m.layCode(r, before, after, m.quote.Old, m.quote.New, m.quote.Rows)
 	m.place("Cause · Before", r.OldCause, reviewapi.Old)
 	m.place("Cause · After ", r.NewCause, reviewapi.New)
-	m.layCode(r, r.OldCause, r.NewCause, m.quote.OldCause, m.quote.NewCause)
+	m.layCode(r, r.OldCause, r.NewCause, m.quote.OldCause, m.quote.NewCause, m.quote.CauseRows)
 	if r.Kind != reviewapi.RowDerived {
 		return
 	}
@@ -133,8 +134,16 @@ func (m *Model) layAgents(r *reviewapi.ReportRow, c *reviewapi.InterfaceChange) 
 	}
 }
 
+// codeLine is a line of a declaration. An unchanged one has the numbers of the sides that show it.
+type codeLine struct {
+	text     string
+	words    []worddiff.Range
+	old, new int
+	change   theme.Change
+}
+
 // layCode adds the lines of a row before and after the change as a diff.
-func (m *Model) layCode(r *reviewapi.ReportRow, before, after *reviewapi.InterfaceRange, oldQuote, newQuote *reviewapi.Quote) {
+func (m *Model) layCode(r *reviewapi.ReportRow, before, after *reviewapi.InterfaceRange, oldQuote, newQuote *reviewapi.Quote, lines []reviewapi.QuoteRow) {
 	switch {
 	case !changedFile(before) && !changedFile(after):
 		return
@@ -146,17 +155,29 @@ func (m *Model) layCode(r *reviewapi.ReportRow, before, after *reviewapi.Interfa
 		return
 	}
 	m.space()
-	lines := merge(codeOf(before, oldQuote, reviewapi.Old), codeOf(after, newQuote, reviewapi.New))
 	room := m.width - m.codeLeft()
-	for i := range lines {
-		m.lines = append(m.lines, line{role: roleCode, code: &lines[i], part: -1})
-		for from := room; room > 0 && from < m.meter.LineWidth(lines[i].text); from += room {
-			m.lines = append(m.lines, line{role: roleCode, code: &lines[i], from: from, part: -1})
+	for _, row := range lines {
+		code := &codeLine{old: row.Old, new: row.New, words: row.Words}
+		if row.New != 0 {
+			code.text = newQuote.Code[row.New-after.Start]
+			if row.Changed {
+				code.change = theme.Added
+			}
+		} else {
+			code.text = oldQuote.Code[row.Old-before.Start]
+			if row.Changed {
+				code.change = theme.Deleted
+			}
+		}
+		width := m.meter.LineWidth(code.text)
+		m.lines = append(m.lines, line{role: roleCode, code: code, part: -1})
+		for from := room; room > 0 && from < width; from += room {
+			m.lines = append(m.lines, line{role: roleCode, code: code, from: from, part: -1})
 		}
 	}
 	m.layNote("Before", oldQuote)
 	m.layNote("After", newQuote)
-	if !slices.ContainsFunc(lines, func(l codeLine) bool { return l.change != theme.Unchanged }) {
+	if !slices.ContainsFunc(lines, func(l reviewapi.QuoteRow) bool { return l.Changed }) {
 		m.add(roleQuiet, "No change on these lines.")
 	}
 	m.space()

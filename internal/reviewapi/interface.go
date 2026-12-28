@@ -1,5 +1,7 @@
 package reviewapi
 
+import "github.com/jacoelho/rvw/internal/worddiff"
+
 // InterfaceChange is an interface change of the agent (REQ-NAV-017). Status is derived from which
 // ranges it has.
 type InterfaceChange struct { //nolint:govet // fieldalignment: field order is the JSON member order.
@@ -31,24 +33,33 @@ const (
 	ImpactCompatible Impact = "compatible"
 )
 
-// InterfaceRange is one side's lines of an interface change in changed file File; changed[k]
-// marks the range's k-th line as removed (old) or added (new), over the lines a quote shows. A
-// derived range in a file the change does not touch has neither.
-type InterfaceRange struct { //nolint:govet // fieldalignment: field order is the JSON member order.
-	File    *int   `json:"file,omitzero"`
-	Path    string `json:"path"`
-	Start   int    `json:"start"`
-	End     int    `json:"end"`
-	Changed []bool `json:"changed,omitzero"`
+// InterfaceRange is one side's lines of an interface change in changed file File, which a derived
+// range in a file the change does not touch does not have.
+type InterfaceRange struct {
+	File  *int   `json:"file,omitzero"`
+	Path  string `json:"path"`
+	Start int    `json:"start"`
+	End   int    `json:"end"`
 }
 
 // InterfaceQuote is the code of an interface change's ranges and of the lines that caused it; one
 // without a range is absent.
 type InterfaceQuote struct {
-	Old      *Quote `json:"old,omitzero"`
-	New      *Quote `json:"new,omitzero"`
-	OldCause *Quote `json:"old_cause,omitzero"`
-	NewCause *Quote `json:"new_cause,omitzero"`
+	Old       *Quote     `json:"old,omitzero"`
+	New       *Quote     `json:"new,omitzero"`
+	OldCause  *Quote     `json:"old_cause,omitzero"`
+	NewCause  *Quote     `json:"new_cause,omitzero"`
+	Rows      []QuoteRow `json:"rows,omitzero"`
+	CauseRows []QuoteRow `json:"cause_rows,omitzero"`
+}
+
+// QuoteRow references the side quotes by source line number. A zero number means
+// that side is absent from the row, even for context shown by only one range.
+type QuoteRow struct {
+	Words   []worddiff.Range `json:"words,omitzero"`
+	Old     int              `json:"old,omitzero"`
+	New     int              `json:"new,omitzero"`
+	Changed bool             `json:"changed,omitzero"`
 }
 
 // ReportPage is the reply of GET /api/interface/derived: one page of the report's rows that match

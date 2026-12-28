@@ -41,9 +41,8 @@ type rowDTO struct {
 	Name      string `json:"name"`
 	Reason    string `json:"reason"`
 	Old       *struct {
-		File    *int   `json:"file"`
-		Path    string `json:"path"`
-		Changed []bool `json:"changed"`
+		File *int   `json:"file"`
+		Path string `json:"path"`
 	} `json:"old"`
 }
 type derivationDTO struct {
@@ -155,7 +154,7 @@ func TestDerivedInterface(t *testing.T) {
 	if d.State != "partial" || d.Agent != 2 || d.Breaking != 2 || d.All != 4 || d.Unchecked != 1 || len(d.Rows) != 4 {
 		t.Fatalf("report %+v", d)
 	}
-	if a, b, c, last := d.Rows[0], d.Rows[1], d.Rows[2], d.Rows[3]; a.Name != "F" || a.Matches != 1 || !slices.Equal(a.Old.Changed, []bool{false, true}) || b.Name != "U" || b.Old.File != nil || b.Old.Path != "untouched.go" || c.Kind != "diagnostic" || c.Old != nil || last.Kind != "agent" || last.Index != 1 {
+	if a, b, c, last := d.Rows[0], d.Rows[1], d.Rows[2], d.Rows[3]; a.Name != "F" || a.Matches != 1 || a.Old.File == nil || b.Name != "U" || b.Old.File != nil || b.Old.Path != "untouched.go" || c.Kind != "diagnostic" || c.Old != nil || last.Kind != "agent" || last.Index != 1 {
 		t.Fatalf("rows %+v", d.Rows)
 	}
 	if m := f.page("?filter=matches&row=0"); m.Total != 1 || !m.Rows[0].Different || m.Rows[0].Index != 0 {
@@ -176,18 +175,24 @@ func TestDerivedInterface(t *testing.T) {
 	type quoteDTO struct {
 		Code []string `json:"code"`
 	}
+	type rowNumber struct {
+		Old int `json:"old"`
+		New int `json:"new"`
+	}
 	type pairDTO struct {
 		Old *quoteDTO `json:"old"`
 		New *quoteDTO `json:"new"`
 
-		OldCause *quoteDTO `json:"old_cause"`
-		NewCause *quoteDTO `json:"new_cause"`
+		OldCause  *quoteDTO   `json:"old_cause"`
+		NewCause  *quoteDTO   `json:"new_cause"`
+		CauseRows []rowNumber `json:"cause_rows"`
 	}
 	resp = f.do(http.MethodGet, "/api/interface/derived/quotes?d=1&d=0", "")
 	f.mustStatus(resp, http.StatusOK, "derived quotes")
 	var quotes []pairDTO
 	decode(t, resp.body, &quotes)
 	wantQuotes := []pairDTO{{OldCause: &quoteDTO{Code: []string{"func F() {}"}}, NewCause: &quoteDTO{Code: []string{"func F(int) {}"}}}, {Old: &quoteDTO{Code: []string{"", "func F() {}"}}, New: &quoteDTO{Code: []string{"", "func F(int) {}"}}}}
+	wantQuotes[0].CauseRows = []rowNumber{{Old: 3}, {New: 3}}
 	if !reflect.DeepEqual(quotes, wantQuotes) {
 		t.Errorf("derived quotes = %s; want %s", mustJSON(t, quotes), mustJSON(t, wantQuotes))
 	}
@@ -451,7 +456,7 @@ func TestAbandonDoesNotWaitForAnalysis(t *testing.T) {
 	}
 }
 
-func TestReportWireBudgetWithFalseMarks(t *testing.T) {
+func TestReportWireBudget(t *testing.T) {
 	r := gittest.NewRepo(t)
 	lines := "package p\n" + strings.Repeat("// unchanged\n", 20)
 	r.Write("p.go", lines+"var V = 0\n")
@@ -472,8 +477,8 @@ func TestReportWireBudgetWithFalseMarks(t *testing.T) {
 	f.serveRun()
 	f.loadSession()
 	first := waitDerived(t, f)
-	if first.Total != 100 || first.Next == nil || len(first.Rows) == 0 || len(first.Rows[0].Old.Changed) != 20 || slices.Contains(first.Rows[0].Old.Changed, true) {
-		t.Fatal("expected a split page of unchanged marks")
+	if first.Total != 100 || first.Next == nil || len(first.Rows) == 0 {
+		t.Fatal("the report was not split into pages")
 	}
 	last := f.page(fmt.Sprintf("?offset=%d", *first.Next))
 	if last.Next != nil || len(last.Rows)+len(first.Rows) != 100 {

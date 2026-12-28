@@ -139,7 +139,13 @@ func quoteSpans(ctx context.Context, snap *source.Snapshot, spans []quoteSpan) (
 // InterfaceQuote is the code of an interface change's ranges and of the lines that caused it; one the change does
 // not have is nil.
 type InterfaceQuote struct {
-	Old, New, OldCause, NewCause *Quote
+	Old, New, OldCause, NewCause *QuotedRange
+}
+
+// QuotedRange pairs the requested code with its snapshot placement.
+type QuotedRange struct {
+	*iface.Range
+	Quote
 }
 
 // InterfaceQuotes returns the quotes of the interface changes at the given indexes of
@@ -192,13 +198,13 @@ func quoteRanges(ctx context.Context, snap *source.Snapshot, changes []quotedRan
 	}
 	out := make([]InterfaceQuote, len(changes))
 	next := 0
-	take := func(r *iface.Range) *Quote {
+	take := func(r *iface.Range) *QuotedRange {
 		if r == nil || r.Marks == nil {
 			return nil
 		}
 		q := quotes[next]
 		next++
-		return &q
+		return &QuotedRange{Range: r, Quote: q}
 	}
 	for k, c := range changes {
 		out[k].Old = take(c.old)

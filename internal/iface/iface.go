@@ -76,8 +76,10 @@ type Range struct {
 // side) or adds (new side) the range's k-th line. It covers the lines a quote of the range shows,
 // which for a derived range may be fewer than the range's.
 type Marks struct {
-	Changed []bool
-	File    int
+	Changed       []bool
+	File          int
+	ContextBefore int // number of unchanged lines before this range in the patch
+	RunOffset     int // first line’s offset inside its run of removals or additions
 }
 
 func (r *Range) changedCount() int {

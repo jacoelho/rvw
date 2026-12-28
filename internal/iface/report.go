@@ -73,9 +73,6 @@ func rowSize(d Derived) int64 {
 			continue
 		}
 		n += 160 + textSize(r.Path)
-		if r.Marks != nil {
-			n += int64(len("[]") + len("false,")*len(r.Marks.Changed))
-		}
 	}
 	for _, m := range d.Messages {
 		n += 1 + textSize(m)
