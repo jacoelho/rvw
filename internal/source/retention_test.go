@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/jacoelho/rvw/internal/source"
+	"github.com/jacoelho/rvw/internal/source/sourcetest"
 )
 
 // TestRetentionRefsStayInTheirNamespace: KeepTrees and DeleteRefs touch only refs under refs/rvw/
@@ -13,11 +14,11 @@ import (
 func TestRetentionRefsStayInTheirNamespace(t *testing.T) {
 	t.Parallel()
 	r := newRepo(t)
-	r.write("a", "a\n")
-	r.commit("one")
+	r.Write("a", "a\n")
+	r.Commit("one")
 	tree := r.tree("HEAD")
-	repo := open(t, r.dir)
-	refs := func() string { return r.git("for-each-ref", "--format=%(refname) %(objectname)") }
+	repo := sourcetest.Open(t, r.Dir)
+	refs := func() string { return r.Git("for-each-ref", "--format=%(refname) %(objectname)") }
 	before := refs()
 	at := time.Unix(1_700_000_000, 0)
 
@@ -32,7 +33,7 @@ func TestRetentionRefsStayInTheirNamespace(t *testing.T) {
 		if _, err := repo.KeepTrees(t.Context(), ref, tree, tree, at); err == nil {
 			t.Errorf("KeepTrees on %s (%q) succeeded; want an error", name, ref)
 		}
-		head := strings.TrimSpace(r.git("rev-parse", "HEAD"))
+		head := r.Git("rev-parse", "HEAD")
 		if err := repo.DeleteRefs(t.Context(), []source.RetentionRef{{Name: "refs/rvw/ok-ref", Commit: head}, {Name: ref, Commit: head}}); err == nil {
 			t.Errorf("DeleteRefs with %s (%q) succeeded; want an error", name, ref)
 		}
@@ -78,16 +79,16 @@ func TestRetentionRefsStayInTheirNamespace(t *testing.T) {
 func TestRetentionRefsSkipForeignRefs(t *testing.T) {
 	t.Parallel()
 	r := newRepo(t)
-	r.write("a", "a\n")
-	r.commit("one")
+	r.Write("a", "a\n")
+	r.Commit("one")
 	tree := r.tree("HEAD")
-	repo := open(t, r.dir)
+	repo := sourcetest.Open(t, r.Dir)
 	ours := "refs/rvw/0123456789abcdef/" + tree + "-" + tree
 	if _, err := repo.KeepTrees(t.Context(), ours, tree, tree, time.Unix(1_700_000_000, 0)); err != nil {
 		t.Fatal(err)
 	}
-	r.git("update-ref", "refs/rvw/Upper/name", "HEAD")
-	r.git("update-ref", "refs/rvw/0123456789abcdef/blob", r.git("rev-parse", "HEAD:a"))
+	r.Git("update-ref", "refs/rvw/Upper/name", "HEAD")
+	r.Git("update-ref", "refs/rvw/0123456789abcdef/blob", r.Git("rev-parse", "HEAD:a"))
 	listed, err := repo.RetentionRefs(t.Context())
 	if err != nil {
 		t.Fatalf("RetentionRefs with foreign refs: %v", err)
@@ -103,13 +104,13 @@ func TestRetentionRefsSkipForeignRefs(t *testing.T) {
 func TestRetentionRefWritesCompareAndSwap(t *testing.T) {
 	t.Parallel()
 	r := newRepo(t)
-	r.write("a", "a\n")
-	r.commit("one")
+	r.Write("a", "a\n")
+	r.Commit("one")
 	tree := r.tree("HEAD")
-	repo := open(t, r.dir)
+	repo := sourcetest.Open(t, r.Dir)
 	ref := "refs/rvw/0123456789abcdef/" + tree + "-" + tree
 	at := func(ref string) string {
-		return strings.TrimSpace(r.git("for-each-ref", "--format=%(objectname)", ref))
+		return r.Git("for-each-ref", "--format=%(objectname)", ref)
 	}
 
 	first, err := repo.KeepTrees(t.Context(), ref, tree, tree, time.Unix(1_700_000_000, 0))
@@ -129,8 +130,8 @@ func TestRetentionRefWritesCompareAndSwap(t *testing.T) {
 	}
 
 	// Another session moves the ref: neither the undo nor the stale delete may touch it.
-	head := strings.TrimSpace(r.git("rev-parse", "HEAD"))
-	r.git("update-ref", ref, head)
+	head := r.Git("rev-parse", "HEAD")
+	r.Git("update-ref", ref, head)
 	if err := repo.UndoKeep(t.Context(), second); err == nil {
 		t.Error("UndoKeep of an overwritten ref succeeded")
 	}
@@ -142,7 +143,7 @@ func TestRetentionRefWritesCompareAndSwap(t *testing.T) {
 	}
 
 	// Undone in order, the ref returns to each earlier value and then to absent.
-	r.git("update-ref", ref, second.New)
+	r.Git("update-ref", ref, second.New)
 	if err := repo.UndoKeep(t.Context(), second); err != nil || at(ref) != first.New {
 		t.Fatalf("UndoKeep(second) = %v, ref at %q; want %s", err, at(ref), first.New)
 	}

@@ -2,10 +2,7 @@ package review_test
 
 import (
 	"fmt"
-	"log/slog"
 	"os"
-	"os/exec"
-	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -13,6 +10,7 @@ import (
 	"github.com/jacoelho/rvw/internal/gittest"
 	"github.com/jacoelho/rvw/internal/review"
 	"github.com/jacoelho/rvw/internal/source"
+	"github.com/jacoelho/rvw/internal/source/sourcetest"
 )
 
 // Fixture paths. The last commit modifies a.go and b.go, deletes del.go, renames old.go to
@@ -29,14 +27,6 @@ const (
 	pathTab     = "tab\tname.go"
 	pathNonUTF8 = "\xff.go"
 )
-
-func TestMain(m *testing.M) {
-	if err := gittest.Setenv(); err != nil {
-		fmt.Fprintln(os.Stderr, err)
-		os.Exit(1)
-	}
-	os.Exit(m.Run())
-}
 
 func numbered(prefix string, n int) []string {
 	out := make([]string, n)
@@ -61,6 +51,8 @@ var (
 	longNew = numbered("long", 30)
 )
 
+func TestMain(m *testing.M) { gittest.Main(m) }
+
 // fixture is a repository whose last commit holds every kind of changed file the review package
 // distinguishes, and an uncommitted edit on top.
 type fixture struct {
@@ -68,132 +60,45 @@ type fixture struct {
 	last        *source.Snapshot // rvw last
 	branch      *source.Snapshot // rvw branch <first commit>: the same trees as last
 	uncommitted *source.Snapshot // rvw uncommitted
-	dir         string
+	git         *gittest.Repo
+}
+
+func write(r *gittest.Repo, name string, lines []string) {
+	r.TB.Helper()
+	r.Write(name, strings.Join(lines, "\n")+"\n")
 }
 
 func newFixture(t *testing.T) *fixture {
 	t.Helper()
-	dir := t.TempDir()
-	git(t, dir, "init", "-q", "-b", "main")
-	write(t, dir, pathA, aOld)
-	write(t, dir, pathB, bOld)
-	write(t, dir, pathDeleted, delOld)
-	write(t, dir, pathRenOld, renOld)
-	git(t, dir, "add", "-A")
-	git(t, dir, "commit", "-q", "-m", "one")
-	first := strings.TrimSpace(git(t, dir, "rev-parse", "HEAD"))
+	r := gittest.NewRepo(t)
+	write(r, pathA, aOld)
+	write(r, pathB, bOld)
+	write(r, pathDeleted, delOld)
+	write(r, pathRenOld, renOld)
+	r.Commit("one")
+	first := r.Git("rev-parse", "HEAD")
 
-	write(t, dir, pathA, aNew)
-	write(t, dir, pathB, bNew)
-	write(t, dir, pathAdded, added)
-	write(t, dir, pathLong, longNew)
-	write(t, dir, pathTab, []string{"tab"})
-	if err := os.WriteFile(filepath.Join(dir, pathBinary), []byte{0, 1, 2, 0, 3}, 0o600); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Remove(filepath.Join(dir, pathDeleted)); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Rename(filepath.Join(dir, pathRenOld), filepath.Join(dir, pathRenNew)); err != nil {
-		t.Fatal(err)
-	}
-	git(t, dir, "add", "-A")
+	write(r, pathA, aNew)
+	write(r, pathB, bNew)
+	write(r, pathAdded, added)
+	write(r, pathLong, longNew)
+	write(r, pathTab, []string{"tab"})
+	r.Write(pathBinary, "\x00\x01\x02\x00\x03")
+	r.Git("rm", "-q", pathDeleted)
+	r.Git("mv", pathRenOld, pathRenNew)
+	r.Git("add", "-A")
 	// APFS refuses a non-UTF-8 file name, so the path goes into the index directly.
-	blob := strings.TrimSpace(gitIn(t, dir, "x\n", "hash-object", "-w", "--stdin"))
-	git(t, dir, "update-index", "--add", "--cacheinfo", "100644,"+blob+","+pathNonUTF8)
-	git(t, dir, "commit", "-q", "-m", "two")
-	write(t, dir, pathA, slices.Concat(aNew, []string{"a uncommitted"}))
+	blob := r.StoreBlob("x\n")
+	r.Git("update-index", "--add", "--cacheinfo", "100644,"+blob+","+pathNonUTF8)
+	r.Git("commit", "-q", "-m", "two")
+	write(r, pathA, slices.Concat(aNew, []string{"a uncommitted"}))
 
-	repo, err := source.Open(t.Context(), dir)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = repo.Close() })
-	fx := &fixture{repo: repo, dir: dir}
-	fx.last = resolve(t, repo, source.Last())
-	fx.branch = resolve(t, repo, branchSource(t, first, source.HeadCommit))
-	fx.uncommitted = resolve(t, repo, source.Uncommitted())
+	repo := sourcetest.Open(t, r.Dir)
+	fx := &fixture{repo: repo, git: r}
+	fx.last = sourcetest.Resolve(t, repo, source.Last())
+	fx.branch = sourcetest.Resolve(t, repo, sourcetest.Branch(t, first, source.HeadCommit))
+	fx.uncommitted = sourcetest.Resolve(t, repo, source.Uncommitted())
 	return fx
-}
-
-// key is the draft key of snap in the fixture repository.
-func (fx *fixture) key(snap *source.Snapshot) string {
-	return review.DraftKey(snap)
-}
-
-// hideBlob moves the loose object rev names out of the object database, so reading it fails,
-// and returns a func that puts it back. The fixture's objects are loose: gc is off.
-func (fx *fixture) hideBlob(t *testing.T, rev string) (restore func()) {
-	t.Helper()
-	return hideBlob(t, fx.dir, rev)
-}
-
-// hideBlob is fixture.hideBlob for the repository in dir.
-func hideBlob(t *testing.T, dir, rev string) (restore func()) {
-	t.Helper()
-	id := strings.TrimSpace(git(t, dir, "rev-parse", rev))
-	obj := strings.TrimSpace(git(t, dir, "rev-parse", "--path-format=absolute", "--git-path", "objects/"+id[:2]+"/"+id[2:]))
-	aside := filepath.Join(t.TempDir(), id)
-	if err := os.Rename(obj, aside); err != nil {
-		t.Fatal(err)
-	}
-	restored := false
-	restore = func() {
-		if restored {
-			return
-		}
-		restored = true
-		if err := os.Rename(aside, obj); err != nil {
-			t.Fatal(err)
-		}
-	}
-	t.Cleanup(restore)
-	return restore
-}
-
-// fileIndex returns the index of the changed file whose display path is path.
-func (fx *fixture) fileIndex(t *testing.T, path string) int {
-	t.Helper()
-	for i := range fx.last.FileCount() {
-		if f := fx.last.File(i); f.Path() == path {
-			return i
-		}
-	}
-	t.Fatalf("%q is not a changed file", path)
-	return -1
-}
-
-func resolve(t *testing.T, repo *source.Repo, src source.Source) *source.Snapshot {
-	t.Helper()
-	snap, err := repo.Resolve(t.Context(), slog.New(slog.DiscardHandler), src)
-	if err != nil {
-		t.Fatalf("resolve %s: %v", src, err)
-	}
-	return snap
-}
-
-func write(t *testing.T, dir, name string, lines []string) {
-	t.Helper()
-	data := strings.Join(lines, "\n") + "\n"
-	if err := os.WriteFile(filepath.Join(dir, name), []byte(data), 0o600); err != nil {
-		t.Fatal(err)
-	}
-}
-
-func git(t *testing.T, dir string, args ...string) string {
-	t.Helper()
-	return gitIn(t, dir, "", args...)
-}
-
-func gitIn(t *testing.T, dir, stdin string, args ...string) string {
-	t.Helper()
-	cmd := exec.CommandContext(t.Context(), "git", append([]string{"-C", dir}, args...)...)
-	cmd.Stdin = strings.NewReader(stdin)
-	out, err := cmd.CombinedOutput()
-	if err != nil {
-		t.Fatalf("git %s: %v\n%s", strings.Join(args, " "), err, out)
-	}
-	return string(out)
 }
 
 // openStore opens the draft store for key in dir and closes it at cleanup unless the test has.
@@ -210,7 +115,7 @@ func openStore(t *testing.T, dir, key string) *review.Store {
 // start opens a store in dir for the fixture's last snapshot and starts a session.
 func (fx *fixture) start(t *testing.T, dir string, seed review.Seed) (*review.Session, *review.Store) {
 	t.Helper()
-	st := openStore(t, dir, fx.key(fx.last))
+	st := openStore(t, dir, review.DraftKey(fx.last))
 	s, o, err := review.Start(t.Context(), st, fx.last, review.Fresh{Seed: seed})
 	if err != nil {
 		t.Fatalf("start: %v", err)
@@ -328,14 +233,4 @@ func withoutVersions(v review.Draft) review.Draft {
 		v.Comments[i].Version = 0
 	}
 	return v
-}
-
-// branchSource is source.Branch for a base ref the test knows is valid.
-func branchSource(tb testing.TB, baseRef string, head source.Head) source.Source {
-	tb.Helper()
-	src, err := source.Branch(baseRef, head)
-	if err != nil {
-		tb.Fatal(err)
-	}
-	return src
 }

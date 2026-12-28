@@ -110,18 +110,16 @@ func (m *root) missed(reach diffview.Reach, line int) {
 	m.flash = fmt.Sprintf("Line %d is not shown: %s.", line, why)
 }
 
-func (m *root) contextLoaded(msg contextLoaded) tea.Cmd {
-	if !m.contextRead.ends(msg.request) {
-		return nil
+// showContext adds lines that the diff left out, and goes to a line, if to is one.
+func (m *root) showContext(to diffview.Lines, lines []reviewapi.Line, err error) tea.Cmd {
+	if err != nil {
+		m.flash = "The lines could not be loaded: " + err.Error()
+		return m.readFailed(err)
 	}
-	if msg.err != nil {
-		m.flash = "The lines could not be loaded: " + msg.err.Error()
-		return m.readFailed(msg.err)
-	}
-	m.diff.AddContext(msg.lines)
-	if msg.to.Start > 0 {
-		reach, _, _ := m.diff.GoTo(msg.to)
-		m.missed(reach, msg.to.Start)
+	m.diff.AddContext(lines)
+	if to.Start > 0 {
+		reach, _, _ := m.diff.GoTo(to)
+		m.missed(reach, to.Start)
 	}
 	return nil
 }
@@ -161,24 +159,22 @@ func (m *root) clearFilter() tea.Cmd {
 	return m.setFilter("")
 }
 
-func (m *root) rowsLoaded(msg arrangementLoaded) tea.Cmd {
-	if !m.rowsRead.ends(msg.request) {
-		return nil
-	}
-	if msg.err != nil {
+// showRows shows the rows that a filter leaves.
+func (m *root) showRows(filter string, a reviewapi.Arrangement, err error) tea.Cmd {
+	if err != nil {
 		m.arrangement = 0 // the next status asks again
-		return m.readFailed(msg.err)
+		return m.readFailed(err)
 	}
-	m.arrangement = msg.arrangement.Version
-	if msg.filter == "" {
-		m.all = msg.arrangement.Rows
+	m.arrangement = a.Version
+	if filter == "" {
+		m.all = a.Rows
 		m.tree.SetRows(m.all)
 	} else {
-		m.tree.ShowMatches(msg.arrangement.Rows)
+		m.tree.ShowMatches(a.Rows)
 	}
 	m.unmatched = ""
-	if len(msg.arrangement.Rows) == 0 {
-		m.unmatched = msg.filter
+	if len(a.Rows) == 0 {
+		m.unmatched = filter
 	}
 	return m.follow()
 }
@@ -219,25 +215,19 @@ func (m *root) searchBox(screen string) string {
 	return m.box(screen, searchTitle, strings.Split(m.search.View(m.theme), "\n"), width)
 }
 
-func (m *root) filesFound(msg filesFound) tea.Cmd {
-	if !m.searchRead.ends(msg.request) {
-		return nil
+func (m *root) showFiles(found reviewapi.Files, err error) tea.Cmd {
+	if err != nil {
+		return m.searchFailed(err)
 	}
-	if msg.err != nil {
-		return m.searchFailed(msg.err)
-	}
-	m.search.ShowFiles(msg.files)
+	m.search.ShowFiles(found.Files)
 	return nil
 }
 
-func (m *root) matchesFound(msg matchesFound) tea.Cmd {
-	if !m.searchRead.ends(msg.request) {
-		return nil
+func (m *root) showMatches(found reviewapi.SearchResult, err error) tea.Cmd {
+	if err != nil {
+		return m.searchFailed(err)
 	}
-	if msg.err != nil {
-		return m.searchFailed(msg.err)
-	}
-	m.search.ShowMatches(msg.found)
+	m.search.ShowMatches(found)
 	return nil
 }
 
@@ -302,16 +292,13 @@ func (m *root) openSymbols() tea.Cmd {
 	return m.loadSymbols()
 }
 
-func (m *root) symbolsLoaded(msg symbolsLoaded) tea.Cmd {
-	if !m.symbolsRead.ends(msg.request) {
-		return nil
+func (m *root) showSymbols(list reviewapi.Symbols, err error) tea.Cmd {
+	if err != nil {
+		m.symbols.list.Unavailable = "The changed symbols could not be read: " + err.Error()
+		return m.readFailed(err)
 	}
-	if msg.err != nil {
-		m.symbols.list.Unavailable = "The changed symbols could not be read: " + msg.err.Error()
-		return m.readFailed(msg.err)
-	}
-	m.symbols.list = msg.symbols
-	m.symbols.row = rows.Clamp(m.symbols.row, len(msg.symbols.Entries))
+	m.symbols.list = list
+	m.symbols.row = rows.Clamp(m.symbols.row, len(list.Entries))
 	return nil
 }
 

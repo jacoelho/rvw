@@ -18,9 +18,7 @@ func scanGoTemplate(o *out, s string, i int) {
 			k++ // the left trim marker
 		}
 		if b := skipSpace(s, k); strings.HasPrefix(s[b:], "/*") {
-			e := closeEnd(s, closeEnd(s, b+2, "*/"), "}}")
-			o.tok(a, e, ClassComment)
-			i = e
+			i = o.tok(a, closeEnd(s, closeEnd(s, b+2, "*/"), "}}"), ClassComment)
 			continue
 		}
 		o.tok(a, k, ClassKeyword)
@@ -49,21 +47,13 @@ func templateAction(o *out, s string, i int) int {
 			o.tok(i, i+3, ClassKeyword)
 			return i + 3
 		case c == '"' || c == '\'':
-			e := quoteEnd(s, i, c, endsAtLineBreak)
-			o.tok(i, e, ClassString)
-			i = e
+			i = o.tok(i, quoteEnd(s, i, c, endsAtLineBreak), ClassString)
 		case c == '`':
-			e := closeEnd(s, i+1, "`")
-			o.tok(i, e, ClassString)
-			i = e
+			i = o.tok(i, closeEnd(s, i+1, "`"), ClassString)
 		case isDigit(c):
-			e := numberEnd(s, i)
-			o.tok(i, e, ClassNumber)
-			i = e
+			i = o.tok(i, numberEnd(s, i), ClassNumber)
 		case c == '$':
-			e := identEnd(s, i+1)
-			o.tok(i, e, ClassType)
-			i = e
+			i = o.tok(i, identEnd(s, i+1), ClassType)
 		case c == '.':
 			i = identEnd(s, i+1) // a field or method name
 		case isIdentStart(c):
@@ -72,11 +62,9 @@ func templateAction(o *out, s string, i int) int {
 			if tmplKeywords[s[i:e]] {
 				class = ClassKeyword
 			}
-			o.tok(i, e, class)
-			i = e
+			i = o.tok(i, e, class)
 		case c == '|' || c == '=' || c == ':' && i+1 < len(s) && s[i+1] == '=':
-			o.tok(i, i+1, ClassOperator)
-			i++
+			i = o.tok(i, i+1, ClassOperator)
 		default:
 			i++
 		}

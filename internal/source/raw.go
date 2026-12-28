@@ -47,6 +47,14 @@ func (f ChangedFile) Path() string {
 	return f.OldPath
 }
 
+// displayedSide is the side Path names: the new side, or the old side when deleted.
+func (f ChangedFile) displayedSide() Side {
+	if f.NewPath != "" {
+		return SideNew
+	}
+	return SideOld
+}
+
 // Submodule reports whether either side is a gitlink.
 func (f ChangedFile) Submodule() bool {
 	return f.OldMode == modeSubmodule || f.NewMode == modeSubmodule

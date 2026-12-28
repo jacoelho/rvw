@@ -62,8 +62,8 @@ func TestRankRanges(t *testing.T) {
 	}{
 		{"runs are joined", "apts", arrangement.File{Path: "src/api.ts"}, []arrangement.Ranked{{Ranges: [][2]int{{4, 6}, {8, 10}}}}},
 		{"the old path of a rename", "legacy", arrangement.File{Path: "new.txt", OldPath: "legacy.txt"}, []arrangement.Ranked{{OnOldPath: true, Ranges: [][2]int{{0, 6}}}}},
-		{"offsets count UTF-16 units", "b", arrangement.File{Path: string(rune(0x1F600)) + "b"}, []arrangement.Ranked{{Ranges: [][2]int{{2, 3}}}}},
-		{"a letter whose lowercase is longer keeps the offsets", "b", arrangement.File{Path: dotted + "b"}, []arrangement.Ranked{{Ranges: [][2]int{{1, 2}}}}},
+		{"offsets count bytes", "b", arrangement.File{Path: string(rune(0x1F600)) + "b"}, []arrangement.Ranked{{Ranges: [][2]int{{4, 5}}}}},
+		{"a letter whose lowercase is shorter keeps the offsets", "b", arrangement.File{Path: dotted + "b"}, []arrangement.Ranked{{Ranges: [][2]int{{2, 3}}}}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()

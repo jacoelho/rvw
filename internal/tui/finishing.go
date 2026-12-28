@@ -31,20 +31,16 @@ func (g goal) sends() bool { return g == goalCopyAndSend || g == goalSend }
 
 func (g goal) copies() bool { return g == goalCopy || g == goalCopyAndSend }
 
-// The messages of finished requests of the Finish screen.
-type (
-	finishDone struct {
-		err      error // of the step in failed
-		copyErr  error // of the clipboard, after the review was sent
-		failed   string
-		delivery reviewapi.Delivery
-		goal     goal
-		saved    bool // the summary
-		asked    bool // the server was asked to send the review
-	}
-	allDeleted struct{ err error }
-	discarded  struct{ err error }
-)
+// outcome says how far a request of the Finish screen came towards its goal.
+type outcome struct {
+	err      error // of the step in failed
+	copyErr  error // of the clipboard, after the review was sent
+	failed   string
+	delivery reviewapi.Delivery
+	goal     goal
+	saved    bool // the summary
+	asked    bool // the server was asked to send the review
+}
 
 // finishing is the open Finish screen.
 type finishing struct { //nolint:govet // fieldalignment: there is one
@@ -158,8 +154,8 @@ func (m *root) settle(to goal) tea.Cmd {
 	}
 	g, copyText := m.generation, m.copyText
 	note := map[goal]string{goalClose: "Saving…", goalCopy: "Copying…", goalCopyAndSend: "Sending…", goalSend: "Sending…"}[to]
-	cmd, ok := m.request(note, func(ctx context.Context) reply {
-		out := finishDone{goal: to}
+	run := func(ctx context.Context) outcome {
+		out := outcome{goal: to}
 		if changed {
 			if err := g.SetSummary(ctx, summary); err != nil {
 				out.failed, out.err = "The summary is not saved", err
@@ -187,6 +183,10 @@ func (m *root) settle(to goal) tea.Cmd {
 			}
 		}
 		return out
+	}
+	cmd, ok := m.request(note, func(ctx context.Context) written {
+		out := run(ctx)
+		return written{lost: out.err, show: func() tea.Cmd { return m.finishDone(out) }}
 	})
 	f.sending = ok && to.sends()
 	return cmd
@@ -194,7 +194,7 @@ func (m *root) settle(to goal) tea.Cmd {
 
 // request queues what the human asked for on the Finish screen, which shows note until the reply. It returns false
 // when too many changes wait.
-func (m *root) request(note string, change func(context.Context) reply) (tea.Cmd, bool) {
+func (m *root) request(note string, change func(context.Context) written) (tea.Cmd, bool) {
 	cmd, ok := m.writes.add(change)
 	if !ok {
 		m.finish.note = tooBusy
@@ -204,7 +204,7 @@ func (m *root) request(note string, change func(context.Context) reply) (tea.Cmd
 	return cmd, true
 }
 
-func (m *root) finishDone(msg finishDone) tea.Cmd {
+func (m *root) finishDone(msg outcome) tea.Cmd {
 	f := m.finish
 	f.busy, f.sending, f.note = false, false, ""
 	if msg.saved {
@@ -254,15 +254,15 @@ func (m *root) endedTitle() string {
 }
 
 func (m *root) discard() tea.Cmd {
-	cmd, _ := m.request("Discarding…", func(ctx context.Context) reply { return discarded{m.client.Cancel(ctx)} })
+	cmd, _ := m.request("Discarding…", saving(m.client.Cancel, m.discarded))
 	return cmd
 }
 
-func (m *root) discarded(msg discarded) tea.Cmd {
-	if msg.err == nil || errors.Is(msg.err, reviewclient.ErrEnded) {
+func (m *root) discarded(err error) tea.Cmd {
+	if err == nil || errors.Is(err, reviewclient.ErrEnded) {
 		return m.end(reviewclient.ErrEnded)
 	}
-	m.finish.busy, m.finish.note = false, "Not discarded: "+msg.err.Error()
+	m.finish.busy, m.finish.note = false, "Not discarded: "+err.Error()
 	return nil
 }
 
@@ -277,23 +277,24 @@ func (m *root) deleteAll() tea.Cmd {
 	for i, c := range m.deletingAll {
 		list[i] = reviewapi.CommentVersion{ID: c.ID, Version: c.Version}
 	}
-	cmd, _ := m.request("Deleting…", func(ctx context.Context) reply { return allDeleted{g.DeleteComments(ctx, list)} })
+	cmd, _ := m.request("Deleting…", saving(
+		func(ctx context.Context) error { return g.DeleteComments(ctx, list) }, m.allDeleted))
 	return cmd
 }
 
-func (m *root) allDeleted(msg allDeleted) tea.Cmd {
+func (m *root) allDeleted(err error) tea.Cmd {
 	m.finish.busy, m.finish.note = false, ""
 	switch {
-	case msg.err == nil:
+	case err == nil:
 		m.setComments(slices.DeleteFunc(slices.Clone(m.session.Comments), func(c reviewapi.Comment) bool {
 			return slices.ContainsFunc(m.deletingAll, func(gone reviewapi.Comment) bool { return gone.ID == c.ID })
 		}))
-	case errors.Is(msg.err, reviewclient.ErrStaleEdit), errors.Is(msg.err, reviewclient.ErrSuperseded):
+	case errors.Is(err, reviewclient.ErrStaleEdit), errors.Is(err, reviewclient.ErrSuperseded):
 		m.finish.note = "Nothing is deleted: a comment has changed elsewhere. Look at the list, then try again."
 		return m.readDraft()
 	default:
-		m.finish.note = "Nothing is deleted: " + msg.err.Error()
-		return m.readFailed(msg.err)
+		m.finish.note = "Nothing is deleted: " + err.Error()
+		return m.readFailed(err)
 	}
 	return nil
 }

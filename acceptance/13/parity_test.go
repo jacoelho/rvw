@@ -38,9 +38,9 @@ func TestStepsInterfaceAndEarlierComments(t *testing.T) {
 	binary := support.BuildCurrent(t)
 
 	first := w.Start(binary, "branch", "main")
-	must(t, first, http.MethodPut, "/api/comments/earlier", fmt.Sprintf(`{"target":{"target":"line","file":%d,"side":"new","line":1},"body":%q}`,
-		load(t, first).index(t, "cups/blue.txt"), remark), "If-None-Match", "*")
-	must(t, first, http.MethodPost, "/api/finish", "")
+	first.CreateComment("earlier", fmt.Sprintf(`{"target":{"target":"line","file":%d,"side":"new","line":1},"body":%q}`,
+		load(first).index(t, "cups/blue.txt"), remark))
+	first.Must(http.MethodPost, "/api/finish", "", http.StatusOK)
 	if code := first.WaitExit(); code != 0 {
 		t.Fatalf("the earlier round exited %d, want 0; stderr:\n%s", code, first.Stderr())
 	}
@@ -50,15 +50,15 @@ func TestStepsInterfaceAndEarlierComments(t *testing.T) {
 	seed := w.SeedFile("seed.json", fmt.Sprintf(`{"steps":[{"title":%q,"files":[%q,%q]},{"title":%q,"files":[%q,%q,%q]}]}`,
 		steps[0], steps[1], steps[2], steps[3], steps[4], steps[5], steps[6]))
 	p := w.Start(binary, "branch", "main", "--seed", seed)
-	review := load(t, p)
+	review := load(p)
 	if got, want := len(review.Files), len(steps)-2+fillers; got != want {
 		t.Fatalf("the review has %d changed files, want %d", got, want)
 	}
-	must(t, p, http.MethodPut, "/api/viewed", fmt.Sprintf(`{"files":[%d],"viewed":true}`, review.index(t, "lamp/wick.txt")))
+	p.Must(http.MethodPut, "/api/viewed", fmt.Sprintf(`{"files":[%d],"viewed":true}`, review.index(t, "lamp/wick.txt")), http.StatusNoContent)
 	terminal := w.StartTerminal(support.TerminalOptions{Columns: 140, Rows: 60}, binary, "attach")
 
 	screen := terminal.WaitFor("the list with the focus and its last step file", func(s support.Screen) bool {
-		return inList(s) && listShows(s, "lamp/wick.txt") && listShows(s, "spare")
+		return support.InList(s) && listShows(s, "lamp/wick.txt") && listShows(s, "spare")
 	})
 	if got := listed(screen, append([]string{"spare"}, steps...)); !slices.Equal(got, append(slices.Clone(steps), "spare")) {
 		t.Errorf("the list shows, top to bottom, %q; want the steps in the seed's order before the other files: %q", got, steps)
@@ -102,8 +102,7 @@ func TestRefreshAndHideWhitespace(t *testing.T) {
 	w.Write("tea.txt", text("steeped long", "leaf 40"))
 	binary := support.BuildCurrent(t)
 	p := w.Start(binary, "uncommitted")
-	must(t, p, http.MethodPut, "/api/comments/remark", fmt.Sprintf(`{"target":{"target":"line","file":0,"side":"new","line":5},"body":%q}`, remark),
-		"If-None-Match", "*")
+	p.CreateComment("remark", fmt.Sprintf(`{"target":{"target":"line","file":0,"side":"new","line":5},"body":%q}`, remark))
 	terminal := w.StartTerminal(support.TerminalOptions{Rows: 60}, binary, "attach")
 	terminal.WaitFor("the changed line and its comment", func(s support.Screen) bool { return s.Contains("steeped long") && s.Contains(remark) })
 
@@ -121,7 +120,7 @@ func TestRefreshAndHideWhitespace(t *testing.T) {
 		return s.Contains("steeped twice") && !s.Contains("steeped long") && showsChange(s, "leaf 40") && s.Contains(remark)
 	})
 	want := []support.Comment{{ID: "remark", Author: "human", Body: remark, Target: support.Target{Kind: "file", Path: "tea.txt"}}}
-	if got := load(t, p).Comments; !slices.Equal(got, want) {
+	if got := load(p).Comments; !slices.Equal(got, want) {
 		t.Errorf("comments after the refresh:\n%+v\nwant:\n%+v", got, want)
 	}
 
@@ -183,13 +182,13 @@ func TestReadmeKeys(t *testing.T) {
 	p := w.Start(binary, "uncommitted", "--seed", seed)
 	terminal := w.StartTerminal(support.TerminalOptions{Columns: 160, Rows: 80}, binary, "attach")
 
-	terminal.WaitFor("the first file", func(s support.Screen) bool { return inList(s) && shows("assam")(s) && s.Contains(lateRemark) })
+	terminal.WaitFor("the first file", func(s support.Screen) bool { return support.InList(s) && shows("assam")(s) && s.Contains(lateRemark) })
 	terminal.Send("j")
 	terminal.WaitFor("the second file after j", shows("bancha"))
 	terminal.Send("k")
 	terminal.WaitFor("the first file after k", shows("assam"))
 
-	focusDiff(terminal)
+	terminal.FocusDiff()
 	hunk := hunkAtCursor(terminal.Screen())
 	for _, step := range []struct {
 		key  string
@@ -205,17 +204,17 @@ func TestReadmeKeys(t *testing.T) {
 	}
 
 	terminal.Send("c")
-	terminal.WaitFor("the editor after c", editing)
+	terminal.WaitFor("the editor after c", support.Editing)
 	terminal.Send(support.KeyEscape)
-	terminal.WaitFor("the review without a question after Esc in the empty editor", inDiff)
+	terminal.WaitFor("the review without a question after Esc in the empty editor", support.InDiff)
 
-	must(t, p, http.MethodPut, "/api/viewed", fmt.Sprintf(`{"files":[%d],"viewed":true}`, load(t, p).index(t, "bancha.txt")))
+	p.Must(http.MethodPut, "/api/viewed", fmt.Sprintf(`{"files":[%d],"viewed":true}`, load(p).index(t, "bancha.txt")), http.StatusNoContent)
 	terminal.WaitFor("one viewed file in the header", func(s support.Screen) bool { return s.Contains("1/4 viewed") })
 	terminal.Send("v")
 	terminal.WaitFor("the next file that is not viewed after v", shows("ceylon"))
 	waitViewed(t, p, "v on assam.txt", "assam.txt", "bancha.txt")
 
-	focusDiff(terminal)
+	terminal.FocusDiff()
 	terminal.Send("w")
 	terminal.WaitFor("the start and the end of the long line after w", func(s support.Screen) bool { return s.Contains(start) && s.Contains(end) })
 	terminal.Send("w")
@@ -298,10 +297,10 @@ func TestViewKeysAndKeyWindow(t *testing.T) {
 		terminal.WaitFor(fmt.Sprintf("%s after %q", step.what, step.key), step.shown)
 	}
 
-	focusDiff(terminal)
+	terminal.FocusDiff()
 	fromDiff := readKeyWindow(terminal)
 	terminal.Send(support.KeyTab)
-	terminal.WaitFor("the list with the focus", inList)
+	terminal.WaitFor("the list with the focus", support.InList)
 	fromList := readKeyWindow(terminal)
 	for panel, got := range map[string][]string{"diff": fromDiff, "list": fromList} {
 		for key := range strings.FieldsSeq(readmeKeys + " " + globalKeys + " " + panelKeys) {
@@ -313,10 +312,10 @@ func TestViewKeysAndKeyWindow(t *testing.T) {
 	checkOrder(t, "diff", fromDiff, []string{"n", "s", "V"}, []string{"t", "f"})
 	checkOrder(t, "list", fromList, []string{"t"}, []string{"n", "f"})
 
-	focusDiff(terminal)
+	terminal.FocusDiff()
 	terminal.Resize(40, 30)
 	terminal.WaitFor(`the bottom row "c comment  tab list  ? keys" at 40 columns`, func(s support.Screen) bool {
-		return strings.TrimSpace(bottomRow(s)) == "c comment  tab list  ? keys"
+		return slices.Equal(s.Hints(), []string{"c comment", "tab list", "? keys"})
 	})
 }
 
@@ -348,7 +347,7 @@ func TestSearchFindsFilesLinesAndText(t *testing.T) {
 	binary := support.BuildCurrent(t)
 	w.Start(binary, "uncommitted")
 	terminal := w.StartTerminal(support.TerminalOptions{}, binary, "attach")
-	terminal.WaitFor("the review", inList)
+	terminal.WaitFor("the review", support.InList)
 	search := func(query, what string, found func(rows []string) bool) support.Screen {
 		terminal.Send(keyCtrlK)
 		terminal.WaitFor("the search dialog after Ctrl+K", dialogOpen)

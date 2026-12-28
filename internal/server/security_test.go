@@ -4,15 +4,17 @@ import (
 	"net/http"
 	"strings"
 	"testing"
+
+	"github.com/jacoelho/rvw/internal/gittest"
 )
 
-func smallRepo(t *testing.T) *testRepo {
+func smallRepo(t *testing.T) *gittest.Repo {
 	t.Helper()
-	r := newTestRepo(t)
-	r.write("a.txt", numberedLines("line", 5))
-	r.commit("base")
-	r.write("a.txt", strings.Replace(numberedLines("line", 5), "line 3\n", "line three\n", 1))
-	r.commit("head")
+	r := gittest.NewRepo(t)
+	r.Write("a.txt", numberedLines("line", 5))
+	r.Commit("base")
+	r.Write("a.txt", strings.Replace(numberedLines("line", 5), "line 3\n", "line three\n", 1))
+	r.Commit("head")
 	return r
 }
 

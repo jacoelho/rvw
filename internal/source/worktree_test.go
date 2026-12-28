@@ -14,29 +14,29 @@ import (
 func TestWorktreeDiffersGivesTheTreesText(t *testing.T) {
 	t.Parallel()
 	r := newRepo(t)
-	r.write(".gitignore", "ignored.go\n")
-	r.write("same.go", "same\n")
-	r.write("changed.go", "one\n")
-	r.write("removed é.go", "removed\n")
-	r.write("other.txt", "one\n")
-	r.commit("base")
-	r.write("changed.go", "two\n")
-	r.write("staged.go", "staged\n")
-	r.commit("head")
-	r.write("changed.go", "three\n")
-	r.write("other.txt", "three\n")
-	r.write("untracked.go", "untracked\n")
-	r.write("ignored.go", "ignored\n")
-	r.remove("removed é.go")
+	r.Write(".gitignore", "ignored.go\n")
+	r.Write("same.go", "same\n")
+	r.Write("changed.go", "one\n")
+	r.Write("removed é.go", "removed\n")
+	r.Write("other.txt", "one\n")
+	r.Commit("base")
+	r.Write("changed.go", "two\n")
+	r.Write("staged.go", "staged\n")
+	r.Commit("head")
+	r.Write("changed.go", "three\n")
+	r.Write("other.txt", "three\n")
+	r.Write("untracked.go", "untracked\n")
+	r.Write("ignored.go", "ignored\n")
+	r.Remove("removed é.go")
 	touched := time.Now().Add(time.Hour)
-	if err := os.Chtimes(r.path("same.go"), touched, touched); err != nil {
+	if err := os.Chtimes(r.Path("same.go"), touched, touched); err != nil {
 		t.Fatal(err)
 	}
-	index, err := os.ReadFile(r.path(".git/index"))
+	index, err := os.ReadFile(r.Path(".git/index"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	snap := resolve(t, r.dir, source.Last())
+	snap := resolve(t, r.Dir, source.Last())
 	isGo := func(p string) bool { return strings.HasSuffix(p, ".go") }
 	for name, tc := range map[string]struct {
 		side source.Side
@@ -63,7 +63,7 @@ func TestWorktreeDiffersGivesTheTreesText(t *testing.T) {
 			t.Errorf("%s: got %q, want %q", name, got, tc.want)
 		}
 	}
-	if after, err := os.ReadFile(r.path(".git/index")); err != nil || string(after) != string(index) {
+	if after, err := os.ReadFile(r.Path(".git/index")); err != nil || string(after) != string(index) {
 		t.Errorf("the index changed (%v)", err)
 	}
 	if _, err := snap.WorktreeDiffers(t.Context(), source.SideOld, isGo, 5); !errors.Is(err, source.ErrTreeLimit) {

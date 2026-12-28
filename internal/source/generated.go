@@ -29,33 +29,38 @@ const (
 // such a file is not marked generated.
 func (s *Snapshot) GoGenerated(ctx context.Context) ([]bool, error) {
 	out := make([]bool, len(s.files))
-	// Paths are unique within one tree, so each tree's path maps to one file index. paths keeps
-	// each tree's candidates in file-index order, so the commands are deterministic.
-	paths := map[string][]string{}
-	index := map[string]map[string]int{s.headTree: {}, s.baseTree: {}}
-	for i, f := range s.files {
-		if f.Missing || f.Submodule() || s.vendored[i] != "" {
-			continue
-		}
-		tree, path, mode := s.headTree, f.NewPath, f.NewMode
-		if path == "" {
-			tree, path, mode = s.baseTree, f.OldPath, f.OldMode
-		}
-		if !strings.HasSuffix(path, ".go") || !mode.regular() {
-			continue
-		}
-		paths[tree] = append(paths[tree], path)
-		index[tree][path] = i
-	}
-	for _, tree := range []string{s.headTree, s.baseTree} {
-		err := pathspecBatches(paths[tree], func(batch []string) error {
-			return s.grepGenerated(ctx, tree, batch, index[tree], out)
-		})
-		if err != nil {
-			return nil, err
-		}
+	err := s.displayedBatches(func(i int, f ChangedFile) bool {
+		path, regular := f.RegularPath(f.displayedSide())
+		return !f.Missing && !f.Submodule() && s.vendored[i] == "" && regular && strings.HasSuffix(path, ".go")
+	}, func(tree string, paths []string, index map[string]int) error {
+		return s.grepGenerated(ctx, tree, paths, index, out)
+	})
+	if err != nil {
+		return nil, err
 	}
 	return out, nil
+}
+
+// displayedBatches calls yield with the displayed paths of the files keep accepts, for one command
+// at a time: the head tree's before the base tree's, in file-index order, split by pathspecBatches.
+// Paths are unique within one tree, so index maps each of tree's paths to its file. It stops at
+// yield's first error.
+func (s *Snapshot) displayedBatches(keep func(i int, f ChangedFile) bool, yield func(tree string, paths []string, index map[string]int) error) error {
+	for _, side := range []Side{SideNew, SideOld} {
+		var paths []string
+		index := map[string]int{}
+		for i, f := range s.files {
+			if f.displayedSide() == side && keep(i, f) {
+				paths = append(paths, f.Path())
+				index[f.Path()] = i
+			}
+		}
+		err := pathspecBatches(paths, func(batch []string) error { return yield(s.Tree(side).id, batch, index) })
+		if err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // grepGenerated runs one git grep over pathspecs in tree and marks the files whose first match
@@ -76,7 +81,7 @@ func (s *Snapshot) grepGenerated(ctx context.Context, tree string, pathspecs []s
 			return nil
 		})
 	}, args...)
-	if ge, ok := errors.AsType[*gitError](err); ok && ge.exitCode() == 1 {
+	if exitedWith(err, 1) {
 		return nil // no line matched in any file
 	}
 	return err

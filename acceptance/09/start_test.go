@@ -44,7 +44,7 @@ func TestHumanReviewsInTheirTerminal(t *testing.T) {
 			if want := result(w, humanComment); !strings.Contains(screen.String()+"\n", want) {
 				t.Errorf("the terminal after rvw ended:\n%s\nwant it to show:\n%s", screen, want)
 			}
-			checkNotCalled(t, w, "rex")
+			w.CheckNotCalled("rex")
 		})
 	}
 }
@@ -103,36 +103,11 @@ func result(w *support.World, comments string) string {
 func commentAndSend(t *testing.T, terminal *support.Terminal) {
 	t.Helper()
 	list := terminal.WaitFor("the files of the last commit, with the list focused", func(s support.Screen) bool {
-		return s.Contains("kettle.txt") && s.Contains("teapot.txt") && s.Contains(changedLine) && hint(s, "enter go to diff")
+		return s.Contains("kettle.txt") && s.Contains("teapot.txt") && s.Contains(changedLine) && support.InList(s)
 	})
 	if !list.Alternate {
 		t.Error("the terminal UI is not on the alternate screen")
 	}
-	terminal.Send(support.KeyTab)
-	terminal.WaitFor("the diff with the focus", func(s support.Screen) bool { return hint(s, "tab list") })
-	terminal.MoveCursorDownTo(changedLine)
-	terminal.Send("c")
-	terminal.WaitFor("an editor", func(s support.Screen) bool { return hint(s, "ctrl+s save") })
-	terminal.Send(commentBody + support.KeyCtrlS)
-	terminal.WaitFor("the saved comment", func(s support.Screen) bool {
-		return s.Contains(commentBody) && hint(s, "? keys") && !hint(s, "ctrl+s save")
-	})
-	terminal.Send(support.KeyCtrlS)
-	terminal.WaitFor("the Finish screen", func(s support.Screen) bool { return s.Contains("Finish review") })
-	terminal.Send(support.KeyCtrlS)
-}
-
-// hint reports whether the bottom row holds text.
-func hint(s support.Screen, text string) bool {
-	rows := s.Rows()
-	return strings.Contains(rows[len(rows)-1], text)
-}
-
-func checkNotCalled(t *testing.T, w *support.World, programs ...string) {
-	t.Helper()
-	for _, program := range programs {
-		if got := w.Calls(program); len(got) != 0 {
-			t.Errorf("rvw called %s with %q, want no call", program, got)
-		}
-	}
+	terminal.CommentOn(changedLine, commentBody)
+	terminal.SendReview()
 }

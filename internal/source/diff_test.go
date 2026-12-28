@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/jacoelho/rvw/internal/source"
+	"github.com/jacoelho/rvw/internal/source/sourcetest"
 )
 
 const nonUTF8Path = "bad\xff.txt"
@@ -23,63 +24,64 @@ func classificationFixture(t *testing.T) *repo {
 	for i := range 30 {
 		long.WriteString("rename edit line " + strings.Repeat("x", i) + "\n")
 	}
-	r.write("rename-same.txt", "same 1\nsame 2\nsame 3\nsame 4\n")
-	r.write("rename-edit.txt", long.String())
-	r.write("mode.sh", "echo mode\n")
-	r.write("typechange", "regular\n")
+	r.Write("rename-same.txt", "same 1\nsame 2\nsame 3\nsame 4\n")
+	r.Write("rename-edit.txt", long.String())
+	r.Write("mode.sh", "echo mode\n")
+	r.Write("typechange", "regular\n")
 	// The same blob before and after: a regular file holding exactly its later symlink target.
-	r.write("typechange-same", "same target")
-	r.write("binary.bin", "bin\x00ary\x01\n")
-	r.write("noeol.txt", "a\nb")
-	r.write("deleted.txt", "gone 1\ngone 2\n")
-	r.write("-dash.txt", "dash\n")
-	r.write("with space.txt", "space\n")
-	r.write("x[ab].txt", "glob\n")
-	r.write("xa.txt", "plain\n")
-	r.write(".gitattributes", "attr.txt binary\n")
-	r.write("attr.txt", "text marked binary\n")
-	r.write("new\nline.txt", "newline\n")
-	r.write(`quo"te.txt`, "quote\n")
-	root := r.commit("base")
+	r.Write("typechange-same", "same target")
+	r.Write("binary.bin", "bin\x00ary\x01\n")
+	r.Write("noeol.txt", "a\nb")
+	r.Write("deleted.txt", "gone 1\ngone 2\n")
+	r.Write("-dash.txt", "dash\n")
+	r.Write("with space.txt", "space\n")
+	r.Write("x[ab].txt", "glob\n")
+	r.Write("xa.txt", "plain\n")
+	r.Write(".gitattributes", "attr.txt binary\n")
+	r.Write("attr.txt", "text marked binary\n")
+	r.Write("new\nline.txt", "newline\n")
+	r.Write(`quo"te.txt`, "quote\n")
+	r.Commit("base")
+	root := r.Git("rev-parse", "HEAD")
 
-	r.remove("rename-same.txt")
-	r.write("moved-same.txt", "same 1\nsame 2\nsame 3\nsame 4\n")
-	r.remove("rename-edit.txt")
-	r.write("moved-edit.txt", strings.Replace(long.String(), "rename edit line xxxxx\n", "edited\n", 1))
-	if err := os.Chmod(r.path("mode.sh"), 0o755); err != nil {
+	r.Remove("rename-same.txt")
+	r.Write("moved-same.txt", "same 1\nsame 2\nsame 3\nsame 4\n")
+	r.Remove("rename-edit.txt")
+	r.Write("moved-edit.txt", strings.Replace(long.String(), "rename edit line xxxxx\n", "edited\n", 1))
+	if err := os.Chmod(r.Path("mode.sh"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	r.remove("typechange")
-	if err := os.Symlink("target", r.path("typechange")); err != nil {
+	r.Remove("typechange")
+	if err := os.Symlink("target", r.Path("typechange")); err != nil {
 		t.Fatal(err)
 	}
-	r.remove("typechange-same")
-	if err := os.Symlink("same target", r.path("typechange-same")); err != nil {
+	r.Remove("typechange-same")
+	if err := os.Symlink("same target", r.Path("typechange-same")); err != nil {
 		t.Fatal(err)
 	}
-	r.write("binary.bin", "bin\x00ary\x02\n")
-	r.write("noeol.txt", "a\nB")
-	r.write("empty.txt", "")
-	r.remove("deleted.txt")
-	r.write("-dash.txt", "dash changed\n")
-	r.write("with space.txt", "space changed\n")
-	r.write("x[ab].txt", "glob changed\n")
-	r.write("xa.txt", "plain changed\n")
-	r.write("attr.txt", "text marked binary, changed\n")
-	r.write("new\nline.txt", "newline changed\n")
-	r.write(`quo"te.txt`, "quote changed\n")
-	r.git("add", "-A")
-	r.git("update-index", "--add", "--cacheinfo", "160000,"+root+",sub")
+	r.Write("binary.bin", "bin\x00ary\x02\n")
+	r.Write("noeol.txt", "a\nB")
+	r.Write("empty.txt", "")
+	r.Remove("deleted.txt")
+	r.Write("-dash.txt", "dash changed\n")
+	r.Write("with space.txt", "space changed\n")
+	r.Write("x[ab].txt", "glob changed\n")
+	r.Write("xa.txt", "plain changed\n")
+	r.Write("attr.txt", "text marked binary, changed\n")
+	r.Write("new\nline.txt", "newline changed\n")
+	r.Write(`quo"te.txt`, "quote changed\n")
+	r.Git("add", "-A")
+	r.Git("update-index", "--add", "--cacheinfo", "160000,"+root+",sub")
 	r.addBlob(nonUTF8Path, "not utf-8 path\n")
-	r.git("commit", "-q", "--no-verify", "-m", "changes")
+	r.Git("commit", "-q", "--no-verify", "-m", "changes")
 	return r
 }
 
 // addBlob stages content at path without touching the worktree.
 func (r *repo) addBlob(path, content string) {
-	r.t.Helper()
-	id := strings.TrimSpace(string(r.gitInStdin(content, "hash-object", "-w", "--stdin")))
-	r.git("update-index", "--add", "--cacheinfo", "100644,"+id+","+path)
+	r.TB.Helper()
+	id := r.StoreBlob(content)
+	r.Git("update-index", "--add", "--cacheinfo", "100644,"+id+","+path)
 }
 
 // TestChangedFileClassification checks that each changed file's status, paths, modes and blobs
@@ -88,7 +90,7 @@ func (r *repo) addBlob(path, content string) {
 func TestChangedFileClassification(t *testing.T) {
 	t.Parallel()
 	r := classificationFixture(t)
-	snap := resolve(t, r.dir, source.Last())
+	snap := resolve(t, r.Dir, source.Last())
 	r.checkSnapshot(snap, r.tree("HEAD^"), r.tree("HEAD"))
 	if got := snap.RenameDetection(); got != source.RenameDetectionFull {
 		t.Errorf("RenameDetection = %v with every blob present; want RenameDetectionFull", got)
@@ -193,14 +195,14 @@ func TestChangedFileClassification(t *testing.T) {
 				t.Errorf("%s: NumStat %+v (reported %t), git %+v (reported %t)", f.Path(), c, reported, want, ok)
 			}
 		}
-		if bin := got[fileIndex(t, snap, "binary.bin")]; !bin.Binary {
+		if bin := got[sourcetest.FileIndex(t, snap, "binary.bin")]; !bin.Binary {
 			t.Errorf("binary.bin counts %+v, want Binary", bin)
 		}
 	})
 
 	t.Run("submodule has no content", func(t *testing.T) {
 		t.Parallel()
-		i := fileIndex(t, snap, "sub")
+		i := sourcetest.FileIndex(t, snap, "sub")
 		if _, err := linesOf(t.Context(), snap, i, source.SideNew, 1, 1); err == nil {
 			t.Error("Lines of a submodule: no error")
 		}
@@ -208,10 +210,10 @@ func TestChangedFileClassification(t *testing.T) {
 
 	t.Run("absent side has no lines", func(t *testing.T) {
 		t.Parallel()
-		if _, err := linesOf(t.Context(), snap, fileIndex(t, snap, "empty.txt"), source.SideOld, 1, 1); err == nil {
+		if _, err := linesOf(t.Context(), snap, sourcetest.FileIndex(t, snap, "empty.txt"), source.SideOld, 1, 1); err == nil {
 			t.Error("Lines of an added file's old side: no error")
 		}
-		if _, err := linesOf(t.Context(), snap, fileIndex(t, snap, "deleted.txt"), source.SideNew, 1, 1); err == nil {
+		if _, err := linesOf(t.Context(), snap, sourcetest.FileIndex(t, snap, "deleted.txt"), source.SideNew, 1, 1); err == nil {
 			t.Error("Lines of a deleted file's new side: no error")
 		}
 	})
@@ -237,7 +239,7 @@ func sideBlob(t *testing.T, r *repo, rev, path string) []byte {
 	if path == "" {
 		return nil
 	}
-	return r.blob(rev, path)
+	return r.Blob(rev, path)
 }
 
 func checkAbsentSide(t *testing.T, name string, got source.SideFacts) {
@@ -263,11 +265,11 @@ func checkSide(t *testing.T, name string, got source.SideFacts, content, data []
 func TestDiffLiteralHunk(t *testing.T) {
 	t.Parallel()
 	r := newRepo(t)
-	r.write("f.txt", "one\ntwo\nthree\n")
-	r.commit("base")
-	r.write("f.txt", "one\n2\nthree\nfour")
-	r.commit("edit")
-	d, err := resolve(t, r.dir, source.Last()).Diff(t.Context(), 0)
+	r.Write("f.txt", "one\ntwo\nthree\n")
+	r.Commit("base")
+	r.Write("f.txt", "one\n2\nthree\nfour")
+	r.Commit("edit")
+	d, err := resolve(t, r.Dir, source.Last()).Diff(t.Context(), 0)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -293,11 +295,11 @@ func TestLineFidelity(t *testing.T) {
 	r := newRepo(t)
 	oldText := "crlf one\r\nlone\rcr\n\xff\xfe bad\nkeep\r\nplain\nlast"
 	newText := "crlf ONE\r\nlone\rCR\n\xff\xfe BAD\nkeep\r\nplain\nlast changed"
-	r.write("f.txt", oldText)
-	r.commit("base")
-	r.write("f.txt", newText)
-	r.commit("edit")
-	snap := resolve(t, r.dir, source.Last())
+	r.Write("f.txt", oldText)
+	r.Commit("base")
+	r.Write("f.txt", newText)
+	r.Commit("edit")
+	snap := resolve(t, r.Dir, source.Last())
 	d, err := snap.Diff(t.Context(), 0)
 	if err != nil {
 		t.Fatal(err)
@@ -359,9 +361,9 @@ func TestLinesBoundsHugeLine(t *testing.T) {
 	t.Parallel()
 	r := newRepo(t)
 	huge := strings.Repeat("y", 3<<20)
-	r.write("huge.txt", huge+"\nx\n")
-	r.commit("huge")
-	snap := resolve(t, r.dir, source.Last())
+	r.Write("huge.txt", huge+"\nx\n")
+	r.Commit("huge")
+	snap := resolve(t, r.Dir, source.Last())
 
 	got, err := linesOf(t.Context(), snap, 0, source.SideNew, 2, 2)
 	if err != nil {
@@ -396,8 +398,8 @@ func TestLinesBoundsHugeLine(t *testing.T) {
 func TestLargeFileLimit(t *testing.T) {
 	t.Parallel()
 	r := newRepo(t)
-	r.write("keep.txt", "k\n")
-	r.commit("base")
+	r.Write("keep.txt", "k\n")
+	r.Commit("base")
 	exactBytes := strings.Repeat(strings.Repeat("b", 1023)+"\n", 1024) // 1 MiB, 1,024 lines
 	files := map[string]struct {
 		content string
@@ -412,12 +414,12 @@ func TestLargeFileLimit(t *testing.T) {
 		t.Fatalf("fixture: %d bytes, want 1 MiB", len(exactBytes))
 	}
 	for name, f := range files {
-		r.write(name, f.content)
+		r.Write(name, f.content)
 	}
-	r.commit("sizes")
-	snap := resolve(t, r.dir, source.Last())
+	r.Commit("sizes")
+	snap := resolve(t, r.Dir, source.Last())
 	for name, f := range files {
-		i := fileIndex(t, snap, name)
+		i := sourcetest.FileIndex(t, snap, name)
 		d, err := snap.Diff(t.Context(), i)
 		if err != nil {
 			t.Fatalf("%s: %v", name, err)
@@ -438,9 +440,9 @@ func TestLargeFileLimit(t *testing.T) {
 func TestDiffOutOfRange(t *testing.T) {
 	t.Parallel()
 	r := newRepo(t)
-	r.write("f.txt", "f\n")
-	r.commit("only")
-	snap := resolve(t, r.dir, source.Last())
+	r.Write("f.txt", "f\n")
+	r.Commit("only")
+	snap := resolve(t, r.Dir, source.Last())
 	for _, i := range []int{-1, snap.FileCount()} {
 		if _, err := snap.Diff(t.Context(), i); err == nil {
 			t.Errorf("Diff(%d): no error", i)
@@ -461,17 +463,17 @@ func TestLinesStopAtEndOfFile(t *testing.T) {
 	r := newRepo(t)
 	texts := map[string]string{"lf.txt": "one\ntwo\n", "nolf.txt": "one\ntwo"}
 	for p := range texts {
-		r.write(p, "base\n")
+		r.Write(p, "base\n")
 	}
-	r.commit("base")
+	r.Commit("base")
 	for p, text := range texts {
-		r.write(p, text)
+		r.Write(p, text)
 	}
-	r.commit("edit")
-	snap := resolve(t, r.dir, source.Last())
+	r.Commit("edit")
+	snap := resolve(t, r.Dir, source.Last())
 	for p, text := range texts {
 		want := blobLines([]byte(text))
-		got, err := linesOf(t.Context(), snap, fileIndex(t, snap, p), source.SideNew, 1, len(want)+5)
+		got, err := linesOf(t.Context(), snap, sourcetest.FileIndex(t, snap, p), source.SideNew, 1, len(want)+5)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -488,15 +490,15 @@ func TestDiffPureRename(t *testing.T) {
 	r := newRepo(t)
 	bin := "\x00\x01\x02 binary\n" + strings.Repeat("payload\n", 20)
 	text := strings.Repeat("text line\n", 12)
-	r.write("old.bin", bin)
-	r.write("old.txt", text)
-	r.commit("base")
-	r.git("mv", "old.bin", "new.bin")
-	r.git("mv", "old.txt", "new.txt")
-	r.commit("head")
-	snap := resolve(t, r.dir, source.Last())
+	r.Write("old.bin", bin)
+	r.Write("old.txt", text)
+	r.Commit("base")
+	r.Git("mv", "old.bin", "new.bin")
+	r.Git("mv", "old.txt", "new.txt")
+	r.Commit("head")
+	snap := resolve(t, r.Dir, source.Last())
 	for p, want := range map[string]source.FileKind{"new.bin": source.KindBinary, "new.txt": source.KindText} {
-		i := fileIndex(t, snap, p)
+		i := sourcetest.FileIndex(t, snap, p)
 		if f := snap.File(i); f.Status != source.StatusRenamed {
 			t.Fatalf("%s status %c; the fixture needs a rename", p, f.Status)
 		}
@@ -508,7 +510,7 @@ func TestDiffPureRename(t *testing.T) {
 			t.Errorf("%s: kind %v with %d hunks; want %v with none", p, d.Facts.Kind, len(d.Hunks), want)
 		}
 	}
-	d, err := snap.Diff(t.Context(), fileIndex(t, snap, "new.txt"))
+	d, err := snap.Diff(t.Context(), sourcetest.FileIndex(t, snap, "new.txt"))
 	if err != nil {
 		t.Fatal(err)
 	}

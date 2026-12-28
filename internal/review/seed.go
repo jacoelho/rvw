@@ -22,29 +22,48 @@ type SeedComment struct {
 // a whole, so an element that is malformed and one whose target or path is wrong for the snapshot
 // are reported together.
 type Seed struct {
-	entries  []seedEntry
-	steps    []stepEntry
-	diagrams []diagramEntry
-	iface    []interfaceEntry
+	comments []entry[SeedComment]
+	steps    []entry[seedStep]
+	diagrams []entry[seedDiagram]
+	iface    []entry[seedInterface]
 }
 
-// seedEntry is one comment of the document: either a well-formed comment or why it is not.
-type seedEntry struct {
-	problem string
-	comment SeedComment
+// entry is one element of the document: a well-formed one, or what is wrong with it.
+type entry[T any] struct {
+	value    T
+	problems []string
 }
 
-// newSeed returns a seed of well-formed comments, numbered in order.
-func newSeed(comments ...SeedComment) Seed {
-	s := Seed{entries: make([]seedEntry, len(comments))}
-	for k, c := range comments {
-		s.entries[k].comment = c
+// numbered is e's problems, each naming e as the k-th what, counted from zero, of the document.
+func (e entry[T]) numbered(what string, k int) []string {
+	out := make([]string, len(e.problems))
+	for i, p := range e.problems {
+		out[i] = fmt.Sprintf("%s %d: %s", what, k+1, p)
 	}
-	return s
+	return out
+}
+
+func parseEntries[T any](raws []jsontext.Value, parse func(jsontext.Value) (T, []string)) []entry[T] {
+	entries := make([]entry[T], len(raws))
+	for i, raw := range raws {
+		entries[i].value, entries[i].problems = parse(raw)
+	}
+	return entries
+}
+
+// orProblem adapts parse, which stops at an element's first problem, to parseEntries.
+func orProblem[T any](parse func(jsontext.Value) (T, error)) func(jsontext.Value) (T, []string) {
+	return func(raw jsontext.Value) (T, []string) {
+		v, err := parse(raw)
+		if err != nil {
+			return v, []string{err.Error()}
+		}
+		return v, nil
+	}
 }
 
 // Len returns the number of comments in the document.
-func (s Seed) Len() int { return len(s.entries) }
+func (s Seed) Len() int { return len(s.comments) }
 
 // TargetJSON is a target's JSON shape in the seed document and the JSON result. Its members inline
 // into a comment object. The draft keeps its own shape (draftTarget), and the UI places comments
@@ -143,35 +162,12 @@ func ParseSeed(r io.Reader) (Seed, error) {
 	case doc.Iface != nil && len(doc.Iface) == 0:
 		return Seed{}, &SeedError{Problems: []string{`"interface" is empty`}}
 	}
-	seed := Seed{entries: make([]seedEntry, len(doc.Comments)), steps: make([]stepEntry, len(doc.Steps))}
-	for _, raw := range doc.Diagrams {
-		seed.diagrams = append(seed.diagrams, parseSeedDiagram(raw))
-	}
-	for _, raw := range doc.Iface {
-		c, err := parseSeedInterface(raw)
-		if err != nil {
-			seed.iface = append(seed.iface, interfaceEntry{problem: err.Error()})
-			continue
-		}
-		seed.iface = append(seed.iface, interfaceEntry{change: c})
-	}
-	for i, raw := range doc.Steps {
-		s, err := parseSeedStep(raw)
-		if err != nil {
-			seed.steps[i].problem = err.Error()
-			continue
-		}
-		seed.steps[i].step = s
-	}
-	for i, raw := range doc.Comments {
-		c, err := parseSeedComment(raw)
-		if err != nil {
-			seed.entries[i].problem = err.Error()
-			continue
-		}
-		seed.entries[i].comment = c
-	}
-	return seed, nil
+	return Seed{
+		comments: parseEntries(doc.Comments, orProblem(parseSeedComment)),
+		steps:    parseEntries(doc.Steps, orProblem(parseSeedStep)),
+		diagrams: parseEntries(doc.Diagrams, parseSeedDiagram),
+		iface:    parseEntries(doc.Iface, orProblem(parseSeedInterface)),
+	}, nil
 }
 
 func parseSeedComment(raw jsontext.Value) (SeedComment, error) {

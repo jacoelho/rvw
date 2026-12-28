@@ -5,7 +5,6 @@
 package finish_test
 
 import (
-	"encoding/json/v2"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -36,7 +35,7 @@ func TestSendPrintsReviewAndEndsBothPrograms(t *testing.T) {
 	binary := support.BuildCurrent(t)
 	p := w.Start(binary, "uncommitted")
 	saveComment(t, p)
-	mustDo(t, p, support.Request{Method: http.MethodPut, Path: "/api/viewed", Body: `{"files":[2],"viewed":true}`})
+	p.Must(http.MethodPut, "/api/viewed", `{"files":[2],"viewed":true}`, http.StatusNoContent)
 	terminal := w.StartTerminal(support.TerminalOptions{}, binary, "attach")
 
 	openFinish(terminal)
@@ -92,10 +91,10 @@ func TestUndeliveredReviewKeepsTerminalOpen(t *testing.T) {
 	}
 
 	next := w.Start(binary, "uncommitted")
-	if got := bodies(next.Comments(t)); !slices.Equal(got, []string{commentBody}) {
+	if got := next.CommentBodies(); !slices.Equal(got, []string{commentBody}) {
 		t.Errorf("comments of the next run = %q, want the draft's %q", got, commentBody)
 	}
-	if got := summary(t, next); got != savedSummary {
+	if got := next.Summary(); got != savedSummary {
 		t.Errorf("summary of the next run = %q, want the draft's %q", got, savedSummary)
 	}
 }
@@ -114,7 +113,7 @@ func TestCopyKeepsReviewAndDiscardEndsIt(t *testing.T) {
 
 	pressButton(t, terminal, "Copy")
 	copied := waitFile(t, clipboard)
-	want := mustDo(t, p, support.Request{Method: http.MethodGet, Path: "/api/result.md"}).Body
+	want := p.Must(http.MethodGet, "/api/result.md", "", http.StatusOK)
 	if copied != want {
 		t.Errorf("pbcopy got:\n%s\nwant the bytes of GET /api/result.md:\n%s", copied, want)
 	}
@@ -126,7 +125,7 @@ func TestCopyKeepsReviewAndDiscardEndsIt(t *testing.T) {
 	}
 
 	pressButton(t, terminal, "Discard review")
-	terminal.WaitFor("a question after Discard review", asking)
+	terminal.WaitFor("a question after Discard review", support.Asking)
 	terminal.Send("y")
 	if code := p.WaitExit(); code != 3 {
 		t.Errorf("the starter exited %d after the review was discarded, want 3; stderr:\n%s", code, p.Stderr())
@@ -135,7 +134,7 @@ func TestCopyKeepsReviewAndDiscardEndsIt(t *testing.T) {
 		t.Errorf("stdout after the review was discarded = %q, want none", got)
 	}
 	next := w.Start(binary, "uncommitted")
-	if got := bodies(next.Comments(t)); len(got) != 0 {
+	if got := next.CommentBodies(); len(got) != 0 {
 		t.Errorf("comments of the next run = %q, want none", got)
 	}
 }
@@ -153,41 +152,9 @@ func changedWorld(t *testing.T) *support.World {
 	return w
 }
 
-func mustDo(t *testing.T, p *support.Process, request support.Request) support.Reply {
-	t.Helper()
-	reply := p.Do(request)
-	if reply.Status >= http.StatusBadRequest {
-		t.Fatalf("%s %s: status %d: %s", request.Method, request.Path, reply.Status, reply.Body)
-	}
-	return reply
-}
-
 func saveComment(t *testing.T, p *support.Process) {
 	t.Helper()
-	mustDo(t, p, support.Request{
-		Method: http.MethodPut, Path: "/api/comments/time", Header: http.Header{"If-None-Match": {"*"}},
-		Body: fmt.Sprintf(`{"target":{"target":"line","file":0,"side":"new","line":2},"body":%q}`, commentBody),
-	})
-}
-
-func bodies(comments []support.Comment) []string {
-	out := make([]string, len(comments))
-	for i, c := range comments {
-		out[i] = c.Body
-	}
-	return out
-}
-
-func summary(t *testing.T, p *support.Process) string {
-	t.Helper()
-	var session struct {
-		Summary string `json:"summary"`
-	}
-	reply := mustDo(t, p, support.Request{Method: http.MethodGet, Path: "/api/session"})
-	if err := json.Unmarshal([]byte(reply.Body), &session); err != nil {
-		t.Fatalf("GET /api/session: %v: %s", err, reply.Body)
-	}
-	return session.Summary
+	p.CreateComment("time", fmt.Sprintf(`{"target":{"target":"line","file":0,"side":"new","line":2},"body":%q}`, commentBody))
 }
 
 func waitFile(t *testing.T, path string) string {
@@ -215,20 +182,6 @@ func openFinish(terminal *support.Terminal) {
 func typeSummary(terminal *support.Terminal) {
 	terminal.Send(typedSummary)
 	terminal.WaitFor("the typed summary", support.ShowsAll(firstLine, secondLine))
-}
-
-func bottomRow(s support.Screen) string {
-	rows := s.Rows()
-	return rows[len(rows)-1]
-}
-
-// asking reports whether the bottom row offers y and n, the keys of a question.
-func asking(s support.Screen) bool {
-	hints := strings.Split(strings.TrimSpace(bottomRow(s)), "  ")
-	offers := func(key string) bool {
-		return slices.ContainsFunc(hints, func(hint string) bool { return strings.HasPrefix(hint, key+" ") })
-	}
-	return offers("y") && offers("n")
 }
 
 // pressButton moves the focus to the button named label with Tab and presses Enter. How a focused button
@@ -272,7 +225,7 @@ func nextButton(t *testing.T, terminal *support.Terminal) support.Screen {
 	return terminal.WaitFor("a focused button after Tab", onButton)
 }
 
-func onButton(s support.Screen) bool { return strings.Contains(bottomRow(s), "enter use") }
+func onButton(s support.Screen) bool { return s.Offers("enter use") }
 
 // focus describes what has the focus in Finish by the hint for Tab, which each part words differently,
 // and by the looks of the buttons. A blinking cursor or a message does not change it.
@@ -280,7 +233,7 @@ func focus(t *testing.T, s support.Screen) string {
 	t.Helper()
 	var out strings.Builder
 	for _, hint := range []string{"tab comments", "tab buttons", "tab next"} {
-		fmt.Fprint(&out, strings.Contains(bottomRow(s), hint))
+		fmt.Fprint(&out, s.Offers(hint))
 	}
 	for _, label := range buttons {
 		out.WriteString(buttonLook(t, s, label))

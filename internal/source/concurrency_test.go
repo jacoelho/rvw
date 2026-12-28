@@ -13,7 +13,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jacoelho/rvw/internal/gittest"
 	"github.com/jacoelho/rvw/internal/source"
+	"github.com/jacoelho/rvw/internal/source/sourcetest"
 )
 
 // numberedFile returns n lines "<prefix> <i>\n".
@@ -32,11 +34,11 @@ func TestLinesRecoversAfterCancellation(t *testing.T) {
 	t.Parallel()
 	r := newRepo(t)
 	const big = 300_000
-	r.write("big.txt", numberedFile("big", big))
-	r.write("small.txt", numberedFile("small", 10))
-	r.commit("files")
-	snap := resolve(t, r.dir, source.Last())
-	bigIdx, smallIdx := fileIndex(t, snap, "big.txt"), fileIndex(t, snap, "small.txt")
+	r.Write("big.txt", numberedFile("big", big))
+	r.Write("small.txt", numberedFile("small", 10))
+	r.Commit("files")
+	snap := resolve(t, r.Dir, source.Last())
+	bigIdx, smallIdx := sourcetest.FileIndex(t, snap, "big.txt"), sourcetest.FileIndex(t, snap, "small.txt")
 
 	cancelled, cancel := context.WithCancel(t.Context())
 	cancel()
@@ -78,10 +80,10 @@ func TestLinesRecoversAfterCancellation(t *testing.T) {
 // has ended and been reaped. Not parallel: the PID log changes PATH.
 func TestCloseStopsGitProcesses(t *testing.T) {
 	r := newRepo(t)
-	r.write("f.txt", numberedFile("f", 5))
-	r.commit("f")
-	pidLog := logGitPIDs(t, "*")
-	repo, err := source.Open(t.Context(), r.dir)
+	r.Write("f.txt", numberedFile("f", 5))
+	r.Commit("f")
+	pidLog := gittest.LogPIDs(t, "*")
+	repo, err := source.Open(t.Context(), r.Dir)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -95,7 +97,7 @@ func TestCloseStopsGitProcesses(t *testing.T) {
 	if err := repo.Close(); err != nil {
 		t.Fatalf("Close: %v", err)
 	}
-	processesGone(t, readPIDs(t, pidLog))
+	gittest.RequireGone(t, pidLog, 0)
 }
 
 // TestSnapshotConcurrentReads checks that concurrent Lines, Content, Diff, NumStat and Search on
@@ -105,20 +107,20 @@ func TestSnapshotConcurrentReads(t *testing.T) {
 	r := newRepo(t)
 	const files, lines = 6, 200
 	for f := range files {
-		r.write(fmt.Sprintf("f%d.txt", f), numberedFile(fmt.Sprintf("old %d", f), lines))
+		r.Write(fmt.Sprintf("f%d.txt", f), numberedFile(fmt.Sprintf("old %d", f), lines))
 	}
-	r.commit("base")
+	r.Commit("base")
 	for f := range files {
-		r.write(fmt.Sprintf("f%d.txt", f), strings.Replace(numberedFile(fmt.Sprintf("old %d", f), lines), "old", "new", 3))
+		r.Write(fmt.Sprintf("f%d.txt", f), strings.Replace(numberedFile(fmt.Sprintf("old %d", f), lines), "old", "new", 3))
 	}
-	r.commit("edit")
-	snap := resolve(t, r.dir, source.Last())
+	r.Commit("edit")
+	snap := resolve(t, r.Dir, source.Last())
 
 	wantDiff := make([]source.FileDiff, files)
 	blobs := make([][2][]byte, files) // old, new
 	for i := range files {
 		f := snap.File(i)
-		blobs[i] = [2][]byte{r.blob("HEAD^", f.OldPath), r.blob("HEAD", f.NewPath)}
+		blobs[i] = [2][]byte{r.Blob("HEAD^", f.OldPath), r.Blob("HEAD", f.NewPath)}
 		d, err := snap.Diff(t.Context(), i)
 		if err != nil {
 			t.Fatal(err)
@@ -190,18 +192,18 @@ func TestPatchAndCountCancellation(t *testing.T) {
 	long := strings.Repeat("p", 200)
 	const n = 1000
 	for i := range n {
-		r.write(fmt.Sprintf("%04d-%s.txt", i, long), "old\n")
+		r.Write(fmt.Sprintf("%04d-%s.txt", i, long), "old\n")
 	}
-	r.commit("base")
+	r.Commit("base")
 	for i := range n {
-		r.write(fmt.Sprintf("%04d-%s.txt", i, long), "new\n")
+		r.Write(fmt.Sprintf("%04d-%s.txt", i, long), "new\n")
 	}
-	r.commit("head")
+	r.Commit("head")
 	gate := filepath.Join(t.TempDir(), "gate")
 	// Every diff-pairs logs its PID, gated or not; the gated one is the shim's shell, which the
 	// runner started and must stop.
-	logPath := shimGit(t, `*" diff-pairs "*|*" --column "*) echo $$ >> "$LOG"; if [ -e '`+gate+`' ]; then while [ -e '`+gate+`' ]; do sleep 0.05; done; exit 1; fi;;`)
-	snap := resolve(t, r.dir, source.Last())
+	logPath := gittest.Shim(t, `*" diff-pairs "*|*" --column "*) echo $$ >> "$LOG"; if [ -e '`+gate+`' ]; then while [ -e '`+gate+`' ]; do sleep 0.05; done; exit 1; fi;;`)
+	snap := resolve(t, r.Dir, source.Last())
 	newNeed := newSearchText(t, "new")
 
 	for _, tc := range []struct {
@@ -246,7 +248,7 @@ func TestPatchAndCountCancellation(t *testing.T) {
 			case <-time.After(5 * time.Second):
 				t.Fatalf("cancelled %s did not return", tc.name)
 			}
-			processesGone(t, readPIDs(t, logPath))
+			gittest.RequireGone(t, logPath, 0)
 			if err := os.Remove(gate); err != nil {
 				t.Fatal(err)
 			}

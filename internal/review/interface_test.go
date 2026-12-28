@@ -1,7 +1,6 @@
 package review_test
 
 import (
-	"errors"
 	"fmt"
 	"reflect"
 	"slices"
@@ -11,6 +10,7 @@ import (
 	"github.com/jacoelho/rvw/internal/iface"
 	"github.com/jacoelho/rvw/internal/review"
 	"github.com/jacoelho/rvw/internal/source"
+	"github.com/jacoelho/rvw/internal/source/sourcetest"
 )
 
 func interfaceSeed(entries ...string) string {
@@ -54,7 +54,7 @@ func TestStartSeedInterface(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	add, del, a := fx.fileIndex(t, pathAdded), fx.fileIndex(t, pathDeleted), fx.fileIndex(t, pathA)
+	add, del, a := sourcetest.FileIndex(t, fx.last, pathAdded), sourcetest.FileIndex(t, fx.last, pathDeleted), sourcetest.FileIndex(t, fx.last, pathA)
 	want := []ifaceSummary{
 		{Name: "Short()", Note: "new helper", Impact: iface.ImpactAdditive, Status: iface.Added, New: fmt.Sprintf("%d add.go new 1-1 c", add)},
 		{Name: "Deleted", Status: iface.Removed, Old: fmt.Sprintf("%d del.go old 1-3 ccc", del)},
@@ -100,13 +100,7 @@ func TestStartRejectsSeedInterface(t *testing.T) {
 	for name, tt := range tests {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			st := openStore(t, t.TempDir(), fx.key(fx.last))
-			_, _, err := review.Start(t.Context(), st, fx.last, review.Fresh{Seed: parseSeed(t, interfaceSeed(ok, tt.entry))})
-			assertStepProblems(t, err, "interface change 2: ")
-			assertStepProblems(t, err, tt.problem)
-			if fileExists(t, st.Path()) {
-				t.Fatal("a rejected seed wrote a draft")
-			}
+			assertSeedRefused(t, fx, interfaceSeed(ok, tt.entry), "interface change 2: ", tt.problem)
 		})
 	}
 }
@@ -133,11 +127,7 @@ func TestStartSeedInterfaceCountLimit(t *testing.T) {
 	for k := range entries {
 		entries[k] = fmt.Sprintf(`{"name": "n%d", "new": {"path": "add.go", "start": 1, "end": 1}}`, k)
 	}
-	_, err := startSeed(t, fx, interfaceSeed(entries...))
-	se, ok := errors.AsType[*review.SeedError](err)
-	if !ok || !slices.ContainsFunc(se.Problems, func(p string) bool { return strings.Contains(p, "seed has 501 interface changes") }) {
-		t.Fatalf("err = %v; want it to name the interface change limit", err)
-	}
+	assertNamesLimit(t, fx, interfaceSeed(entries...), "seed has 501 interface changes")
 }
 
 // TestValidateSeedInterface covers REQ-CMT-015: validation refuses what Start refuses.
@@ -155,24 +145,12 @@ func TestValidateSeedInterface(t *testing.T) {
 func TestStartPlacesSeedInterfaceOnARestoredDraft(t *testing.T) {
 	t.Parallel()
 	fx := newFixture(t)
-	dir := t.TempDir()
-	s, _ := fx.start(t, dir, review.Seed{})
-	if err := s.SetSummary("kept"); err != nil {
-		t.Fatal(err)
-	}
-	if err := s.Close(); err != nil {
-		t.Fatal(err)
-	}
-	st := openStore(t, dir, fx.key(fx.last))
-	s, o, err := review.Start(t.Context(), st, fx.last, review.Fresh{Seed: parseSeed(t, interfaceSeed(
+	s, o := startOnRestoredDraft(t, fx, interfaceSeed(
 		`{"name": "first", "new": {"path": "add.go", "start": 1, "end": 1}}`,
 		`{"name": "stale", "new": {"path": "a.go", "start": 1, "end": 1}}`,
 		`{"name": "gone", "old": {"path": "missing.go", "start": 1, "end": 1}}`,
 		`{"name": "last", "old": {"path": "del.go", "start": 2, "end": 2}}`,
-	))})
-	if err != nil {
-		t.Fatalf("Start: %v", err)
-	}
+	))
 	if got, want := o.DroppedInterfaceChanges(), []string{"stale", "gone"}; !slices.Equal(got, want) {
 		t.Errorf("DroppedInterfaceChanges = %q; want %q", got, want)
 	}
@@ -202,7 +180,7 @@ func TestRefreshPlacesInterfaceChanges(t *testing.T) {
 	}
 	a := slices.Concat([]string{"inserted"}, numbered("a", 20))
 	a[15] = "a 15 changed"
-	write(t, r.dir, "a.txt", a)
+	write(r.git, "a.txt", a)
 	next := r.snapshot(t)
 	res, err := s.Refresh(t.Context(), next, returns(openStore(t, dir, review.DraftKey(next))))
 	if err != nil {
@@ -211,7 +189,7 @@ func TestRefreshPlacesInterfaceChanges(t *testing.T) {
 	if want := []string{"reverted"}; !slices.Equal(res.DroppedInterface, want) {
 		t.Errorf("DroppedInterface = %q; want %q", res.DroppedInterface, want)
 	}
-	ai, oi := indexOf(t, next, "a.txt"), indexOf(t, next, "old.txt")
+	ai, oi := sourcetest.FileIndex(t, next, "a.txt"), sourcetest.FileIndex(t, next, "old.txt")
 	want := []ifaceSummary{
 		{Name: "shifted", Status: iface.Added, New: fmt.Sprintf("%d a.txt new 16-16 c", ai)},
 		{Name: "old side", Status: iface.Modified, Old: fmt.Sprintf("%d old.txt old 3-3 c", oi), New: fmt.Sprintf("%d old.txt new 2-4 ucu", oi)},

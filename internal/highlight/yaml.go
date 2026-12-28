@@ -49,8 +49,7 @@ func (x *yamlScanner) lineHead(i int) int {
 	}
 	if x.block >= 0 {
 		if strings.TrimSpace(s[k:le]) == "" || k-i > x.block {
-			o.tok(k, le, ClassString)
-			return le
+			return o.tok(k, le, ClassString)
 		}
 		x.block = -1
 	}
@@ -61,8 +60,7 @@ func (x *yamlScanner) lineHead(i int) int {
 			o.tok(i, i+3, ClassKeyword)
 			return i + 3
 		case s[i] == '%':
-			o.tok(i, le, ClassKeyword)
-			return le
+			return o.tok(i, le, ClassKeyword)
 		}
 	}
 	return k
@@ -82,9 +80,7 @@ func (x *yamlScanner) token(i int) int {
 	case isBlank(c):
 		return i + 1
 	case c == '#' && (i == 0 || isBlank(s[i-1])):
-		e := lineEnd(s, i)
-		o.tok(i, e, ClassComment)
-		return e
+		return o.tok(i, lineEnd(s, i), ClassComment)
 	case (c == '-' || c == '?' || c == ':') && x.indicatorAt(i+1):
 		o.tok(i, i+1, ClassOperator)
 		return i + 1
@@ -95,8 +91,7 @@ func (x *yamlScanner) token(i int) int {
 		if j := skipBlanks(s, e); j < len(s) && s[j] == ':' && (x.flow > 0 || x.indicatorAt(j+1)) {
 			class = ClassType
 		}
-		o.tok(i, e, class)
-		return e
+		return o.tok(i, e, class)
 	case c == '&' || c == '*' || c == '!':
 		e := i + 1
 		for e < len(s) && !x.indicatorAt(e) {
@@ -106,8 +101,7 @@ func (x *yamlScanner) token(i int) int {
 		if c == '!' {
 			class = ClassKeyword // a tag
 		}
-		o.tok(i, e, class)
-		return e
+		return o.tok(i, e, class)
 	case (c == '|' || c == '>') && x.flow == 0:
 		// A block scalar header and its indentation and chomping indicators.
 		e := i + 1
@@ -142,8 +136,7 @@ func (x *yamlScanner) plain(i int) int {
 	case isYAMLNumber(w):
 		class = ClassNumber
 	}
-	x.o.tok(i, e, class)
-	return e
+	return x.o.tok(i, e, class)
 }
 
 // plainEnd returns the end of the plain scalar at i: before ": ", " #", the line's end, or, in
@@ -198,14 +191,5 @@ func yamlQuoteEnd(s string, i int) int {
 	if s[i] == '"' {
 		return quoteEnd(s, i, '"', spansLines)
 	}
-	for j := i + 1; j < len(s); j++ {
-		if s[j] == '\'' {
-			if j+1 < len(s) && s[j+1] == '\'' {
-				j++
-				continue
-			}
-			return j + 1
-		}
-	}
-	return len(s)
+	return doubledQuoteEnd(s, i, backslashLiteral)
 }

@@ -154,13 +154,13 @@ func TestDiffLineNumbers(t *testing.T) {
 	}
 	old := numbered(1, 30)
 	r := newRepo(t)
-	r.write("f.txt", strings.Join(old, "\n"))
-	r.commit("base")
+	r.Write("f.txt", strings.Join(old, "\n"))
+	r.Commit("base")
 	updated := slices.Delete(slices.Clone(old), 2, 3) // delete l3
 	updated[13] = "X"                                 // replace l15
-	r.write("f.txt", strings.Join(updated, "\n")+"\nl31\n")
-	r.commit("edit")
-	d, err := resolve(t, r.dir, source.Last()).Diff(t.Context(), 0)
+	r.Write("f.txt", strings.Join(updated, "\n")+"\nl31\n")
+	r.Commit("edit")
+	d, err := resolve(t, r.Dir, source.Last()).Diff(t.Context(), 0)
 	if err != nil {
 		t.Fatal(err)
 	}

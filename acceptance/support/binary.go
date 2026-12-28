@@ -13,6 +13,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/jacoelho/rvw/internal/gittest"
 )
 
 // buildLimit bounds the builds of one test.
@@ -79,9 +81,8 @@ func BuildNeighbours(t *testing.T) (first, second string) {
 func commit(ctx context.Context, t *testing.T, repo, message string) {
 	t.Helper()
 	mustRun(t, repositoryGit(ctx, repo, "add", "-A"))
-	cmd := repositoryGit(ctx, repo, "-c", "user.name=Test", "-c", "user.email=test@example.com", "-c", "gc.auto=0",
-		"-c", "maintenance.auto=false", "-c", "commit.gpgsign=false", "-c", "core.hooksPath=/dev/null",
-		"commit", "-q", "--allow-empty", "-m", message)
+	cmd := repositoryGit(ctx, repo, "-c", "core.hooksPath=/dev/null", "commit", "-q", "--allow-empty", "-m", message)
+	cmd.Env = append(cmd.Env, gittest.Environ()...)
 	mustRun(t, cmd)
 }
 

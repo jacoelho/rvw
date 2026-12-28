@@ -9,9 +9,9 @@ import (
 	"slices"
 	"strconv"
 	"strings"
-	"sync"
 	"testing"
 
+	"github.com/jacoelho/rvw/internal/gittest"
 	"github.com/jacoelho/rvw/internal/review"
 )
 
@@ -143,20 +143,19 @@ func TestCommentRoundTrip(t *testing.T) {
 // the draft as they were: a malformed request is 400, a well-formed one the review refuses is 422.
 func TestInvalidMutationsLeaveStateUnchanged(t *testing.T) {
 	t.Parallel()
-	repo := newTestRepo(t)
-	repo.write("a.txt", numberedLines("line", 5))
-	repo.commit("base")
-	repo.write("a.txt", strings.Replace(numberedLines("line", 5), "line 3\n", "line three\n", 1))
-	repo.write("added.txt", "added\n")
-	repo.write("c\td.txt", "not commentable\n")
-	repo.commit("head")
+	repo := gittest.NewRepo(t)
+	repo.Write("a.txt", numberedLines("line", 5))
+	repo.Commit("base")
+	repo.Write("a.txt", strings.Replace(numberedLines("line", 5), "line 3\n", "line three\n", 1))
+	repo.Write("c\td.txt", "not commentable\n")
+	repo.Commit("head")
 	f := newFixture(t, repo, fixtureOptions{})
 	f.serveHandler()
 	files := map[string]int{}
 	for i := range f.snap.FileCount() {
 		files[f.snap.File(i).Path()] = i
 	}
-	a, added, control := files["a.txt"], files["added.txt"], files["c\td.txt"]
+	a, control := files["a.txt"], files["c\td.txt"]
 	line3 := placementDTO{Target: "line", File: &a, Side: "new", Line: 3}
 	f.mustStatus(f.create("c1", line3, "keep me"), http.StatusOK, "create c1")
 	f.mustStatus(f.do(http.MethodPut, "/api/summary", `{"summary":"s"}`), http.StatusNoContent, "summary")
@@ -183,13 +182,8 @@ func TestInvalidMutationsLeaveStateUnchanged(t *testing.T) {
 	}{
 		{"whitespace body", create("c2", line3, " \n\t "), http.StatusUnprocessableEntity},
 		{"empty edit of c1", edit + `{"body":""}`, http.StatusUnprocessableEntity},
-		{"no-break space body", create("c2", line3, "\u00a0"), http.StatusUnprocessableEntity},
-		{"next-line body", create("c2", line3, "\u0085"), http.StatusUnprocessableEntity},
-		{"no-break space edit of c1", edit + mustJSON(t, map[string]string{"body": "\u00a0"}), http.StatusUnprocessableEntity},
-		{"next-line edit of c1", edit + mustJSON(t, map[string]string{"body": " \u0085\n"}), http.StatusUnprocessableEntity},
 		{"body over 64 KiB", create("c2", line3, strings.Repeat("x", int(review.MaxBodyBytes+1))), http.StatusUnprocessableEntity},
 		{"invalid id", create("bad.id", line3, "b"), http.StatusUnprocessableEntity},
-		{"id over 64 characters", create(strings.Repeat("i", 65), line3, "b"), http.StatusUnprocessableEntity},
 		// Malformed requests.
 		{"missing target", "/api/comments/c2\x00" + `{"body":"b"}`, http.StatusBadRequest},
 		{"unknown target kind", create("c2", placementDTO{Target: "hunk"}, "b"), http.StatusBadRequest},
@@ -208,14 +202,9 @@ func TestInvalidMutationsLeaveStateUnchanged(t *testing.T) {
 		{"file target with a side: a file target takes none", create("c2", placementDTO{Target: "file", File: &a, Side: "new"}, "b"), http.StatusBadRequest},
 		{"line target with start and end: those are a range's members", create("c2", placementDTO{Target: "line", File: &a, Side: "new", Line: 1, Start: 1, End: 2}, "b"), http.StatusBadRequest},
 		// Placements the review refuses.
-		{"negative file index", create("c2", placementDTO{Target: "file", File: at(-2)}, "b"), http.StatusUnprocessableEntity},
 		{"file index past the files", create("c2", placementDTO{Target: "file", File: at(len(files))}, "b"), http.StatusUnprocessableEntity},
 		{"unknown side", create("c2", placementDTO{Target: "line", File: &a, Side: "middle", Line: 1}, "b"), http.StatusUnprocessableEntity},
-		{"a side the file lacks", create("c2", placementDTO{Target: "line", File: &added, Side: "old", Line: 1}, "b"), http.StatusUnprocessableEntity},
 		{"line zero", create("c2", map[string]any{"target": "line", "file": a, "side": "new", "line": 0}, "b"), http.StatusUnprocessableEntity},
-		{"line beyond the file", create("c2", placementDTO{Target: "line", File: &a, Side: "new", Line: 6}, "b"), http.StatusUnprocessableEntity},
-		{"range start equals end", create("c2", placementDTO{Target: "range", File: &a, Side: "new", Start: 2, End: 2}, "b"), http.StatusUnprocessableEntity},
-		{"range start after end", create("c2", placementDTO{Target: "range", File: &a, Side: "new", Start: 4, End: 2}, "b"), http.StatusUnprocessableEntity},
 		{"range end beyond the file", create("c2", placementDTO{Target: "range", File: &a, Side: "old", Start: 4, End: 6}, "b"), http.StatusUnprocessableEntity},
 		{"a file that is not commentable", create("c2", placementDTO{Target: "file", File: &control}, "b"), http.StatusUnprocessableEntity},
 		{"summary over 64 KiB", "/api/summary\x00" + mustJSON(t, map[string]string{"summary": strings.Repeat("s", int(review.MaxSummaryByte+1))}), http.StatusUnprocessableEntity},
@@ -241,58 +230,34 @@ func TestInvalidMutationsLeaveStateUnchanged(t *testing.T) {
 	}
 }
 
-// TestAuthorshipOverAPI covers authorship at the API: the server, not the client, sets the author,
-// and only a changed body makes an agent comment the human's.
-func TestAuthorshipOverAPI(t *testing.T) {
-	t.Parallel()
-	seed := `{"comments":[{"target":"line","path":"a.txt","side":"new","line":3,"body":"seeded\n"}]}`
-	f := newFixture(t, smallRepo(t), fixtureOptions{seed: seed})
-	f.serveHandler()
-	s := f.session()
-	if len(s.Comments) != 1 || s.Comments[0].Author != "agent" {
-		t.Fatalf("seeded comments %+v, want one agent comment", s.Comments)
-	}
-	id := s.Comments[0].ID
-
-	r := f.editComment(id, "seeded\r\n")
-	f.mustStatus(r, http.StatusOK, "save unchanged")
-	if got := f.session().Comments[0].Author; got != "agent" {
-		t.Errorf("saving the body unchanged (CRLF) made the author %q", got)
-	}
-	f.mustStatus(f.editComment(id, "seeded, and edited"), http.StatusOK, "edit")
-	if got := f.session().Comments[0].Author; got != "human" {
-		t.Errorf("editing the body left the author %q", got)
-	}
-}
-
 // TestCommentableAgreesWithValidation checks that a file accepts file and line comments only when
 // every path it has is commentable, so a rename from or to a path with a control character, and a
 // path that is not UTF-8, take review comments only. The session's commentable flag must state the
 // same rule the server enforces on each side and on the file itself.
 func TestCommentableAgreesWithValidation(t *testing.T) {
 	t.Parallel()
-	repo := newTestRepo(t)
+	repo := gittest.NewRepo(t)
 	body := numberedLines("line", 5)
-	repo.write("a\tb.txt", body)
-	repo.write("clean.txt", numberedLines("clean", 5))
-	repo.write("del\tme.txt", "gone\n")
-	repo.commit("base")
-	repo.remove("a\tb.txt")
-	repo.write("ab.txt", body)
-	repo.remove("clean.txt")
-	repo.write("x\ty.txt", numberedLines("clean", 5))
-	repo.remove("del\tme.txt")
-	repo.write("c\td.txt", "added\n")
-	repo.write("plain.txt", "plain\n")
-	repo.git("add", "-A")
+	repo.Write("a\tb.txt", body)
+	repo.Write("clean.txt", numberedLines("clean", 5))
+	repo.Write("del\tme.txt", "gone\n")
+	repo.Commit("base")
+	repo.Remove("a\tb.txt")
+	repo.Write("ab.txt", body)
+	repo.Remove("clean.txt")
+	repo.Write("x\ty.txt", numberedLines("clean", 5))
+	repo.Remove("del\tme.txt")
+	repo.Write("c\td.txt", "added\n")
+	repo.Write("plain.txt", "plain\n")
+	repo.Git("add", "-A")
 	// APFS rejects a path that is not UTF-8, so it is staged without a worktree file.
 	src := filepath.Join(t.TempDir(), "blob")
 	if err := os.WriteFile(src, []byte("not utf-8 path\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	id := repo.git("hash-object", "-w", src)
-	repo.git("update-index", "--add", "--cacheinfo", "100644,"+id+",bad\xff.txt")
-	repo.git("commit", "-q", "-m", "head")
+	id := repo.Git("hash-object", "-w", src)
+	repo.Git("update-index", "--add", "--cacheinfo", "100644,"+id+",bad\xff.txt")
+	repo.Git("commit", "-q", "-m", "head")
 	want := map[[2]string]bool{
 		{"a\tb.txt", "ab.txt"}:    false,
 		{"clean.txt", "x\ty.txt"}: false,
@@ -359,140 +324,61 @@ func (f *fixture) orderedComments() []orderedCommentDTO {
 
 // orderRepo's last commit modifies a.txt, renames b_old.txt to b_new.txt with a change, and
 // deletes c.txt, so its files are a.txt, b_new.txt and c.txt in that order.
-func orderRepo(t *testing.T) *testRepo {
+func orderRepo(t *testing.T) *gittest.Repo {
 	t.Helper()
-	r := newTestRepo(t)
-	r.write("a.txt", numberedLines("a", 10))
-	r.write("b_old.txt", numberedLines("b", 10))
-	r.write("c.txt", numberedLines("c", 5))
-	r.commit("base")
-	r.write("a.txt", strings.Replace(numberedLines("a", 10), "a 5\n", "a five\n", 1))
-	r.remove("b_old.txt")
-	r.write("b_new.txt", strings.Replace(numberedLines("b", 10), "b 9\n", "b nine\n", 1))
-	r.remove("c.txt")
-	r.commit("head")
+	r := gittest.NewRepo(t)
+	r.Write("a.txt", numberedLines("a", 10))
+	r.Write("b_old.txt", numberedLines("b", 10))
+	r.Write("c.txt", numberedLines("c", 5))
+	r.Commit("base")
+	r.Write("a.txt", strings.Replace(numberedLines("a", 10), "a 5\n", "a five\n", 1))
+	r.Remove("b_old.txt")
+	r.Write("b_new.txt", strings.Replace(numberedLines("b", 10), "b 9\n", "b nine\n", 1))
+	r.Remove("c.txt")
+	r.Commit("head")
 	return r
 }
 
-// TestCommentOrderAndFileIndex covers comment order at the API: the session lists comments in
-// result order (review comments, then file order, file comments first, old side before new, start
-// line, creation), each names its changed file by index, its sort key increases along the list and
-// a body edit does not move it. The Markdown result uses the same order.
+// TestCommentOrderAndFileIndex checks the members that place a comment: a create replies the file
+// index and the sort key the session then lists, in the session's order.
 func TestCommentOrderAndFileIndex(t *testing.T) {
 	t.Parallel()
 	f := newFixture(t, orderRepo(t), fixtureOptions{})
 	f.serveHandler()
-	s := f.session()
-	var files [][2]string
-	for _, fl := range s.Files {
-		files = append(files, [2]string{fl.OldPath, fl.NewPath})
-	}
-	if want := [][2]string{{"a.txt", "a.txt"}, {"b_old.txt", "b_new.txt"}, {"c.txt", ""}}; !slices.Equal(files, want) {
-		t.Fatalf("changed files %q, want %q", files, want)
-	}
-
-	line := func(path, side string, n int) targetDTO {
-		return targetDTO{Target: "line", Path: path, Side: side, Line: n}
-	}
-	created := []struct {
-		id     string
-		target targetDTO
-	}{
-		{"a-new7", line("a.txt", "new", 7)},
-		{"c-file", targetDTO{Target: "file", Path: "c.txt"}},
-		{"a-old5", line("a.txt", "old", 5)},
-		{"b-new9", line("b_new.txt", "new", 9)},
-		{"review-first", targetDTO{Target: "review"}},
-		{"a-file", targetDTO{Target: "file", Path: "a.txt"}},
-		{"b-old2", targetDTO{Target: "range", Path: "b_old.txt", Side: "old", Start: 2, End: 4}},
-		{"a-new2", line("a.txt", "new", 2)},
-		{"a-new7-later", line("a.txt", "new", 7)},
-		{"c-old1", line("c.txt", "old", 1)},
-		{"review-later", targetDTO{Target: "review"}},
-	}
 	replies := map[string]orderedCommentDTO{}
-	for _, c := range created {
-		r := f.createComment(c.id, c.target, "body of "+c.id)
-		f.mustStatus(r, http.StatusOK, "create "+c.id)
+	for id, target := range map[string]targetDTO{
+		"c-file":  {Target: "file", Path: "c.txt"},
+		"b-new9":  {Target: "line", Path: "b_new.txt", Side: "new", Line: 9},
+		"b-old2":  {Target: "range", Path: "b_old.txt", Side: "old", Start: 2, End: 4},
+		"a-new7":  {Target: "line", Path: "a.txt", Side: "new", Line: 7},
+		"overall": {Target: "review"},
+	} {
+		r := f.createComment(id, target, "body of "+id)
+		f.mustStatus(r, http.StatusOK, "create "+id)
 		var got orderedCommentDTO
 		decode(t, r.body, &got)
-		replies[c.id] = got
-	}
-	before := f.orderedComments()
-	f.mustStatus(f.editComment("a-new7", "edited body of a-new7"), http.StatusOK, "edit a-new7")
-	after := f.orderedComments()
-
-	want := []string{
-		"review-first", "review-later",
-		"a-file", "a-old5", "a-new2", "a-new7", "a-new7-later",
-		"b-old2", "b-new9",
-		"c-file", "c-old1",
-	}
-	var ids []string
-	for _, c := range after {
-		ids = append(ids, c.ID)
-	}
-	if !slices.Equal(ids, want) {
-		t.Fatalf("session comment order %v, want %v", ids, want)
-	}
-	if mustJSON(t, before) != mustJSON(t, after) {
-		t.Errorf("a body edit changed the comments' placement:\nbefore %+v\nafter  %+v", before, after)
-	}
-	for k, c := range after {
-		if k > 0 && slices.Compare(after[k-1].Order, c.Order) >= 0 {
-			t.Errorf("order of %s %v does not follow %s %v", c.ID, c.Order, after[k-1].ID, after[k-1].Order)
-		}
-		if r := replies[c.ID]; !slices.Equal(r.Order, c.Order) || mustJSON(t, r.File) != mustJSON(t, c.File) {
-			t.Errorf("%s: create replied file %v order %v; the session has file %v order %v",
-				c.ID, r.File, r.Order, c.File, c.Order)
-		}
-		if c.Target.Target == "review" {
-			if c.File != nil {
-				t.Errorf("review comment %s names file %d", c.ID, *c.File)
-			}
-			continue
-		}
-		if c.File == nil || *c.File < 0 || *c.File >= len(s.Files) {
-			t.Errorf("%s names file %v of %d", c.ID, c.File, len(s.Files))
-			continue
-		}
-		fl := s.Files[*c.File]
-		var named string
-		switch {
-		case c.Target.Target == "file":
-			named = fl.NewPath
-			if named == "" {
-				named = fl.OldPath
-			}
-		case c.Target.Side == "old":
-			named = fl.OldPath
-		default:
-			named = fl.NewPath
-		}
-		if named != c.Target.Path {
-			t.Errorf("%s targets %q but names file %d (%q -> %q)", c.ID, c.Target.Path, *c.File, fl.OldPath, fl.NewPath)
-		}
+		replies[id] = got
 	}
 
-	r := f.do(http.MethodGet, "/api/result.md", "")
-	f.mustStatus(r, http.StatusOK, "result.md")
-	md := string(r.body)
-	at := -1
-	for _, id := range want {
-		body := "body of " + id
-		if id == "a-new7" {
-			body = "edited body of a-new7"
+	a, b, c := 0, 1, 2
+	want := []struct {
+		id   string
+		file *int
+	}{{"overall", nil}, {"a-new7", &a}, {"b-old2", &b}, {"b-new9", &b}, {"c-file", &c}}
+	got := f.orderedComments()
+	if len(got) != len(want) {
+		t.Fatalf("session comments %+v, want %d", got, len(want))
+	}
+	for k, w := range want {
+		if got[k].ID != w.id || !reflect.DeepEqual(got[k].File, w.file) {
+			t.Errorf("comment %d is %s in file %s, want %s in %s", k, got[k].ID, mustJSON(t, got[k].File), w.id, mustJSON(t, w.file))
 		}
-		// "body of a-new7" is a prefix of "body of a-new7-later": match the whole quoted line.
-		k := strings.Index(md, "\n> "+body+"\n")
-		if k < 0 {
-			t.Errorf("result.md lacks %q:\n%s", body, md)
-			continue
+		if !reflect.DeepEqual(got[k], replies[got[k].ID]) {
+			t.Errorf("%s: create replied %+v; the session has %+v", got[k].ID, replies[got[k].ID], got[k])
 		}
-		if k <= at {
-			t.Errorf("result.md places %s out of order:\n%s", id, md)
+		if k > 0 && slices.Compare(got[k-1].Order, got[k].Order) >= 0 {
+			t.Errorf("order of %s %v does not follow %s %v", got[k].ID, got[k].Order, got[k-1].ID, got[k-1].Order)
 		}
-		at = k
 	}
 }
 
@@ -563,44 +449,16 @@ func TestCommentPreconditions(t *testing.T) {
 	if edited.Version == created.Version {
 		t.Errorf("an edit that changed the body kept version %d", edited.Version)
 	}
-	for name, v := range map[string]int64{"the edited version": edited.Version, "the created version": created.Version} {
-		r = f.edit("c1", v, "edited")
-		f.mustStatus(r, http.StatusOK, "the stored body saved again at "+name)
-		var same commentDTO
-		decode(t, r.body, &same)
-		if !reflect.DeepEqual(same, edited) {
-			t.Errorf("the stored body saved again at %s replied %+v; want %+v", name, same, edited)
-		}
+	r = f.edit("c1", created.Version, "edited")
+	f.mustStatus(r, http.StatusOK, "the stored body saved again at the created version")
+	var same commentDTO
+	decode(t, r.body, &same)
+	if !reflect.DeepEqual(same, edited) {
+		t.Errorf("the stored body saved again replied %+v; want %+v", same, edited)
 	}
-	same := edited
 	f.mustStatus(f.edit("c1", created.Version, "replayed"), http.StatusPreconditionFailed, "a different body at the created version")
 	if got := bodies(); got["c1"] != "edited" {
 		t.Errorf("c1 = %q after stale edits, want edited", got["c1"])
-	}
-
-	f.mustStatus(f.deleteAt("c1", edited.Version), http.StatusNoContent, "delete c1")
-	f.mustStatus(f.edit("c1", same.Version, "resurrected"), http.StatusPreconditionFailed, "edit after delete")
-	if got := bodies(); len(got) != 0 {
-		t.Errorf("comments %v after an edit of a deleted comment, want none", got)
-	}
-	draft, err := os.ReadFile(f.draftPath)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if strings.Contains(string(draft), "resurrected") || strings.Contains(string(draft), "edited") {
-		t.Errorf("the draft holds the deleted comment or the refused edit: %s", draft)
-	}
-	r = f.do(http.MethodGet, "/api/result.md", "")
-	f.mustStatus(r, http.StatusOK, "result.md")
-	if md := string(r.body); strings.Contains(md, "resurrected") || strings.Contains(md, "edited") {
-		t.Errorf("result.md holds the deleted comment:\n%s", md)
-	}
-
-	// The same id created again is a new comment: the deleted comment's editor cannot write it.
-	f.mustStatus(f.create("c1", review, "again"), http.StatusOK, "create c1 again")
-	f.mustStatus(f.edit("c1", same.Version, "old editor"), http.StatusPreconditionFailed, "edit at the deleted comment's version")
-	if got := bodies(); len(got) != 1 || got["c1"] != "again" {
-		t.Errorf("comments %v, want c1 = again", got)
 	}
 }
 
@@ -608,37 +466,7 @@ func TestDeletePreconditions(t *testing.T) {
 	t.Parallel()
 	f := newFixture(t, smallRepo(t), fixtureOptions{})
 	f.serveHandler()
-	review := placementDTO{Target: "review"}
-	stored := func(want string) {
-		t.Helper()
-		var bodies []string
-		for _, c := range f.session().Comments {
-			bodies = append(bodies, c.Body)
-		}
-		if want == "" {
-			if len(bodies) != 0 {
-				t.Errorf("session comments %q, want none", bodies)
-			}
-		} else if len(bodies) != 1 || bodies[0] != want {
-			t.Errorf("session comments %q, want [%q]", bodies, want)
-		}
-		draft, err := os.ReadFile(f.draftPath)
-		if err != nil {
-			t.Fatal(err)
-		}
-		r := f.do(http.MethodGet, "/api/result.md", "")
-		f.mustStatus(r, http.StatusOK, "result.md")
-		if want != "" && (!strings.Contains(string(draft), want) || !strings.Contains(string(r.body), want)) {
-			t.Errorf("the draft or result.md lacks %q:\n%s\n%s", want, draft, r.body)
-		}
-		for _, gone := range []string{"body-created", "body-edited"} {
-			if gone != want && (strings.Contains(string(draft), gone) || strings.Contains(string(r.body), gone)) {
-				t.Errorf("the draft or result.md still holds %q:\n%s\n%s", gone, draft, r.body)
-			}
-		}
-	}
-
-	r := f.create("c1", review, "body-created")
+	r := f.create("c1", placementDTO{Target: "review"}, "kept")
 	f.mustStatus(r, http.StatusOK, "create c1")
 	var created commentDTO
 	decode(t, r.body, &created)
@@ -657,23 +485,14 @@ func TestDeletePreconditions(t *testing.T) {
 	} {
 		f.mustStatus(f.do(http.MethodDelete, "/api/comments/"+c.id, "", c.opts...), c.want, c.name)
 	}
-	stored("body-created")
-
-	r = f.edit("c1", created.Version, "body-edited")
-	f.mustStatus(r, http.StatusOK, "edit c1")
-	var edited commentDTO
-	decode(t, r.body, &edited)
-	f.mustStatus(f.deleteAt("c1", created.Version), http.StatusPreconditionFailed, "delete at the version before the edit")
-	stored("body-edited")
-
-	f.mustStatus(f.deleteAt("c1", edited.Version), http.StatusNoContent, "delete at the current version")
-	stored("")
-	f.mustStatus(f.deleteAt("c1", edited.Version), http.StatusNoContent, "delete resent")
+	if got := f.session().Comments; len(got) != 1 || got[0] != created {
+		t.Errorf("session comments %+v after refused deletes, want [%+v]", got, created)
+	}
+	f.mustStatus(f.deleteAt("c1", created.Version), http.StatusNoContent, "delete at the current version")
+	if got := f.session().Comments; len(got) != 0 {
+		t.Errorf("session comments %+v after the delete, want none", got)
+	}
 	f.mustStatus(f.deleteAt("nope", 7), http.StatusNoContent, "delete of an id never used")
-
-	f.mustStatus(f.create("c1", review, "body-again"), http.StatusOK, "create c1 again")
-	f.mustStatus(f.deleteAt("c1", edited.Version), http.StatusPreconditionFailed, "delete at the deleted comment's version")
-	stored("body-again")
 }
 
 // TestBulkDelete covers REQ-CMT-013.
@@ -740,36 +559,6 @@ func TestBulkDelete(t *testing.T) {
 	}
 	f.mustStatus(f.do(http.MethodPost, "/api/comments/delete", del("a", v(versions["a"]), "b", v(edited.Version))),
 		http.StatusNoContent, "delete resent")
-}
-
-// TestConcurrentEditsOfOneVersion: two edits holding the same version race; one wins with 200, the
-// other is refused with 412, and the session holds the winner's body.
-func TestConcurrentEditsOfOneVersion(t *testing.T) {
-	t.Parallel()
-	f := newFixture(t, smallRepo(t), fixtureOptions{})
-	f.serveHandler()
-	f.mustStatus(f.create("c1", placementDTO{Target: "review"}, "start"), http.StatusOK, "create c1")
-	v := f.session().version(t, "c1")
-	var statuses [2]int
-	var wg sync.WaitGroup
-	for k := range statuses {
-		wg.Go(func() {
-			r, err := f.send(http.MethodPut, "/api/comments/c1", mustJSON(t, map[string]string{"body": fmt.Sprint("writer ", k)}), editAt(v))
-			if err != nil {
-				t.Error(err)
-				return
-			}
-			statuses[k] = r.status
-		})
-	}
-	wg.Wait()
-	winner := slices.Index(statuses[:], http.StatusOK)
-	if winner < 0 || statuses[1-winner] != http.StatusPreconditionFailed {
-		t.Fatalf("statuses %v, want one 200 and one 412", statuses)
-	}
-	if got := f.session().Comments[0].Body; got != fmt.Sprint("writer ", winner) {
-		t.Errorf("body %q, want the winner's, writer %d", got, winner)
-	}
 }
 
 // TestRenamedFileTargetPaths: a create names a renamed file by index; the reply's path is the

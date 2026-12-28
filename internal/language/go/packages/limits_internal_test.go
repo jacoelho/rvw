@@ -2,14 +2,12 @@ package packages
 
 import (
 	"fmt"
-	"log/slog"
-	"os"
-	"os/exec"
-	"path/filepath"
 	"strings"
 	"testing"
 
+	"github.com/jacoelho/rvw/internal/gittest"
 	"github.com/jacoelho/rvw/internal/source"
+	"github.com/jacoelho/rvw/internal/source/sourcetest"
 )
 
 func treeOf(n int) tree {
@@ -61,29 +59,10 @@ func TestFileWithoutDeclarationsIsBounded(t *testing.T) {
 
 func TestTimeLimitIsNamed(t *testing.T) {
 	t.Parallel()
-	dir := t.TempDir()
-	if out, err := exec.CommandContext(t.Context(), "git", "-C", dir, "init", "-q").CombinedOutput(); err != nil {
-		t.Fatalf("%v: %s", err, out)
-	}
-	if err := os.WriteFile(filepath.Join(dir, "a.go"), []byte("package a\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	if out, err := exec.CommandContext(t.Context(), "git", "-C", dir, "add", "-A").CombinedOutput(); err != nil {
-		t.Fatalf("%v: %s", err, out)
-	}
-	commit := exec.CommandContext(t.Context(), "git", "-C", dir, "-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-q", "-m", "x")
-	if out, err := commit.CombinedOutput(); err != nil {
-		t.Fatalf("%v: %s", err, out)
-	}
-	r, err := source.Open(t.Context(), dir)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer r.Close()
-	snap, err := r.Resolve(t.Context(), slog.New(slog.DiscardHandler), source.Last())
-	if err != nil {
-		t.Fatal(err)
-	}
+	r := gittest.NewRepo(t)
+	r.Write("a.go", "package a\n")
+	r.Commit("a")
+	snap := sourcetest.Resolve(t, sourcetest.Open(t, r.Dir), source.Last())
 	if _, err := derive(t.Context(), snap, 0); err == nil || !strings.Contains(err.Error(), "longer than 0s") {
 		t.Errorf("derive with no time = %v; want an error that names the limit", err)
 	}

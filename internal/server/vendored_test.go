@@ -7,35 +7,37 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+
+	"github.com/jacoelho/rvw/internal/gittest"
 )
 
 // vendoredRepo has vendored and ordinary files, and renames into and out of a vendored
 // directory. Each file changes a distinct number of lines, so a count on the wrong file shows.
-func vendoredRepo(t *testing.T) *testRepo {
+func vendoredRepo(t *testing.T) *gittest.Repo {
 	t.Helper()
-	r := newTestRepo(t)
-	r.write("src/keep.go", numberedLines("keep", 10))
-	r.write("vendor/lib/a.go", numberedLines("lib", 10))
-	r.write("web/node_modules/dep/i.js", numberedLines("dep", 10))
-	r.write("vendor/moved.txt", numberedLines("moved", 10))
-	r.write("src/to_vendor.txt", numberedLines("tovendor", 10))
-	r.write("a\nb/vendor/x.go", "x\n")
+	r := gittest.NewRepo(t)
+	r.Write("src/keep.go", numberedLines("keep", 10))
+	r.Write("vendor/lib/a.go", numberedLines("lib", 10))
+	r.Write("web/node_modules/dep/i.js", numberedLines("dep", 10))
+	r.Write("vendor/moved.txt", numberedLines("moved", 10))
+	r.Write("src/to_vendor.txt", numberedLines("tovendor", 10))
+	r.Write("a\nb/vendor/x.go", "x\n")
 	// Each vendor directory below is vendored only beside a go.sum.
-	r.write("go.sum", "sum\n")
-	r.write("a\nb/go.sum", "sum\n")
-	r.write("pkg/vendor/n.go", numberedLines("n", 10))
-	r.commit("base")
-	r.write("src/keep.go", numberedLines("keep", 10)+"k1\n")
-	r.write("vendor/lib/a.go", numberedLines("lib", 10)+"l1\nl2\n")
-	r.write("web/node_modules/dep/i.js", numberedLines("dep", 10)+"d1\nd2\nd3\n")
-	r.write("node_modules/p/index.js", "p\n")
-	r.git("mv", "vendor/moved.txt", "src/moved.txt")
-	r.write("src/moved.txt", numberedLines("moved", 9)+"moved changed\n")
-	r.git("mv", "src/to_vendor.txt", "vendor/to_vendor.txt")
-	r.write("vendor/to_vendor.txt", numberedLines("tovendor", 9)+"tovendor changed\n")
-	r.write("a\nb/vendor/x.go", "x changed\n")
-	r.write("pkg/vendor/n.go", numberedLines("n", 10)+"n1\nn2\nn3\nn4\n")
-	r.commit("head")
+	r.Write("go.sum", "sum\n")
+	r.Write("a\nb/go.sum", "sum\n")
+	r.Write("pkg/vendor/n.go", numberedLines("n", 10))
+	r.Commit("base")
+	r.Write("src/keep.go", numberedLines("keep", 10)+"k1\n")
+	r.Write("vendor/lib/a.go", numberedLines("lib", 10)+"l1\nl2\n")
+	r.Write("web/node_modules/dep/i.js", numberedLines("dep", 10)+"d1\nd2\nd3\n")
+	r.Write("node_modules/p/index.js", "p\n")
+	r.Git("mv", "vendor/moved.txt", "src/moved.txt")
+	r.Write("src/moved.txt", numberedLines("moved", 9)+"moved changed\n")
+	r.Git("mv", "src/to_vendor.txt", "vendor/to_vendor.txt")
+	r.Write("vendor/to_vendor.txt", numberedLines("tovendor", 9)+"tovendor changed\n")
+	r.Write("a\nb/vendor/x.go", "x changed\n")
+	r.Write("pkg/vendor/n.go", numberedLines("n", 10)+"n1\nn2\nn3\nn4\n")
+	r.Commit("head")
 	return r
 }
 
@@ -132,28 +134,28 @@ func TestVendorFileAndDirectorySwap(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			r := newTestRepo(t)
-			r.write("other.txt", "o\n")
-			r.write("go.sum", "sum\n")
+			r := gittest.NewRepo(t)
+			r.Write("other.txt", "o\n")
+			r.Write("go.sum", "sum\n")
 			if tc.toFile {
-				r.write("vendor/a.go", "package a\n")
-				r.write("vendor/b.go", "package b\n")
+				r.Write("vendor/a.go", "package a\n")
+				r.Write("vendor/b.go", "package b\n")
 			} else {
-				r.write("vendor", "one\ntwo\nthree\n")
+				r.Write("vendor", "one\ntwo\nthree\n")
 			}
-			r.commit("base")
-			if err := os.RemoveAll(filepath.Join(r.dir, "vendor")); err != nil {
+			r.Commit("base")
+			if err := os.RemoveAll(filepath.Join(r.Dir, "vendor")); err != nil {
 				t.Fatal(err)
 			}
 			if tc.toFile {
-				r.write("vendor", "one\ntwo\nthree\n")
+				r.Write("vendor", "one\ntwo\nthree\n")
 			} else {
-				r.write("vendor/a.go", "package a\n")
+				r.Write("vendor/a.go", "package a\n")
 			}
-			r.write("other.txt", "o changed\n")
-			r.commit("head")
+			r.Write("other.txt", "o changed\n")
+			r.Commit("head")
 			if tc.missingBlob {
-				r.removeBlob("HEAD~1", "other.txt")
+				r.RemoveBlob("HEAD~1", "other.txt")
 			}
 
 			f := newFixture(t, r, fixtureOptions{})

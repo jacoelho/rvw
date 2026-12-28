@@ -114,7 +114,10 @@ func copyText(ctx context.Context, text string) error {
 	cmd.Env = append(os.Environ(), "LC_ALL=en_US.UTF-8")
 	cmd.Stdin = strings.NewReader(text)
 	if out, err := cmd.CombinedOutput(); err != nil {
-		return errWithOutput(fmt.Errorf("pbcopy: %w", err), out)
+		if len(out) == 0 {
+			return fmt.Errorf("pbcopy: %w", err)
+		}
+		return fmt.Errorf("pbcopy: %w: %s", err, strings.TrimRight(string(out), "\r\n"))
 	}
 	return nil
 }

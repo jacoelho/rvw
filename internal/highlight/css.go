@@ -18,9 +18,7 @@ func scanCSS(o *out, s string, i int) {
 		case isBlank(c) || c == ';':
 			i++
 		case c == '/' && nextByte(s, i) == '*':
-			e := closeEnd(s, i+2, "*/")
-			o.tok(i, e, ClassComment)
-			i = e
+			i = o.tok(i, closeEnd(s, i+2, "*/"), ClassComment)
 		case c == '{':
 			depth++
 			i++
@@ -117,17 +115,11 @@ func cssCommon(o *out, s string, i int) int {
 	c := s[i]
 	switch {
 	case c == '/' && nextByte(s, i) == '*':
-		e := closeEnd(s, i+2, "*/")
-		o.tok(i, e, ClassComment)
-		return e
+		return o.tok(i, closeEnd(s, i+2, "*/"), ClassComment)
 	case c == '"' || c == '\'':
-		e := quoteEnd(s, i, c, endsAtLineBreak)
-		o.tok(i, e, ClassString)
-		return e
+		return o.tok(i, quoteEnd(s, i, c, endsAtLineBreak), ClassString)
 	case isDigit(c) || c == '.' && isDigit(nextByte(s, i)):
-		e := cssNumberEnd(s, i)
-		o.tok(i, e, ClassNumber)
-		return e
+		return o.tok(i, cssNumberEnd(s, i), ClassNumber)
 	}
 	return i
 }
@@ -154,9 +146,7 @@ func cssSelector(o *out, s string, i int) {
 		c := s[i]
 		switch {
 		case (c == '.' || c == '#') && i+1 < len(s) && isCSSIdentStart(s, i+1):
-			e := cssIdentEnd(s, i+1)
-			o.tok(i, e, ClassType)
-			i = e
+			i = o.tok(i, cssIdentEnd(s, i+1), ClassType)
 		case c == ':':
 			e := i + 1
 			if e < len(s) && s[e] == ':' {
@@ -170,15 +160,11 @@ func cssSelector(o *out, s string, i int) {
 		case c == '[':
 			i = cssAttribute(o, s, i+1)
 		case c == '*' || c == '&':
-			o.tok(i, i+1, ClassKeyword)
-			i++
+			i = o.tok(i, i+1, ClassKeyword)
 		case c == '>' || c == '+' || c == '~' || c == ',':
-			o.tok(i, i+1, ClassOperator)
-			i++
+			i = o.tok(i, i+1, ClassOperator)
 		case isCSSIdentStart(s, i):
-			e := cssIdentEnd(s, i)
-			o.tok(i, e, ClassKeyword)
-			i = e
+			i = o.tok(i, cssIdentEnd(s, i), ClassKeyword)
 		case c == '\\':
 			i = escapeEnd(s, i)
 		default:
@@ -194,9 +180,7 @@ func cssAttribute(o *out, s string, i int) int {
 		case ']':
 			return i + 1
 		case '"', '\'':
-			e := quoteEnd(s, i, c, endsAtLineBreak)
-			o.tok(i, e, ClassString)
-			i = e
+			i = o.tok(i, quoteEnd(s, i, c, endsAtLineBreak), ClassString)
 		default:
 			i++
 		}
@@ -214,17 +198,11 @@ func cssValues(o *out, s string, i int, prelude bool) {
 		c := s[i]
 		switch {
 		case (c == '-' || c == '+') && i+1 < len(s) && (isDigit(s[i+1]) || s[i+1] == '.' && isDigit(nextByte(s, i+1))):
-			e := cssNumberEnd(s, i+1)
-			o.tok(i, e, ClassNumber)
-			i = e
+			i = o.tok(i, cssNumberEnd(s, i+1), ClassNumber)
 		case c == '#' && i+1 < len(s) && isIdentByte(s[i+1]):
-			e := cssIdentEnd(s, i+1)
-			o.tok(i, e, ClassNumber)
-			i = e
+			i = o.tok(i, cssIdentEnd(s, i+1), ClassNumber)
 		case c == '!' && i+1 < len(s) && isIdentStart(s[i+1]):
-			e := identEnd(s, i+1)
-			o.tok(i, e, ClassKeyword)
-			i = e
+			i = o.tok(i, identEnd(s, i+1), ClassKeyword)
 		case isCSSIdentStart(s, i):
 			i = cssValueWord(o, s, i, prelude)
 		case c == '\\':
@@ -247,8 +225,7 @@ func cssValueWord(o *out, s string, i int, prelude bool) int {
 			if end > a && s[end-1] == ')' {
 				end--
 			}
-			o.tok(a, end, ClassString)
-			return end
+			return o.tok(a, end, ClassString)
 		}
 	case nextIs(s, e, ':'):
 		o.tok(i, e, ClassType)

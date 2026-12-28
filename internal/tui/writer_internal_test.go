@@ -13,10 +13,10 @@ func TestWritesRunOneAtATimeInOrder(t *testing.T) {
 	t.Parallel()
 	var got []int
 	w := writer{ctx: t.Context()}
-	send := func(n int) func(context.Context) reply {
-		return func(context.Context) reply {
+	send := func(n int) func(context.Context) written {
+		return func(context.Context) written {
 			got = append(got, n)
-			return draftLoaded{}
+			return written{}
 		}
 	}
 	first, _ := w.add(send(1))
@@ -36,7 +36,7 @@ func TestWritesRunOneAtATimeInOrder(t *testing.T) {
 func TestTooManyWritesAreRefused(t *testing.T) {
 	t.Parallel()
 	w := writer{ctx: t.Context()}
-	send := func(context.Context) reply { return draftLoaded{} }
+	send := func(context.Context) written { return written{} }
 	w.add(send)
 	for range maxWrites {
 		if _, ok := w.add(send); !ok {
@@ -53,10 +53,10 @@ func TestFinishRunsEachPendingWriteOnce(t *testing.T) {
 	for _, begun := range []bool{false, true} {
 		ran := [2]int{}
 		w := writer{ctx: t.Context()}
-		send := func(i int) func(context.Context) reply {
-			return func(context.Context) reply {
+		send := func(i int) func(context.Context) written {
+			return func(context.Context) written {
 				ran[i]++
-				return draftLoaded{}
+				return written{}
 			}
 		}
 		cmd, _ := w.add(send(0))
@@ -78,9 +78,9 @@ func TestFinishGivesUpAtItsLimit(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		ctx, cancel := context.WithCancel(t.Context())
 		w := writer{ctx: ctx}
-		w.add(func(ctx context.Context) reply {
+		w.add(func(ctx context.Context) written {
 			<-ctx.Done()
-			return allDeleted{ctx.Err()}
+			return written{lost: ctx.Err()}
 		})
 		began := time.Now()
 		if err := w.finish(saveLimit, cancel); !errors.Is(err, context.Canceled) {

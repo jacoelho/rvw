@@ -2,15 +2,14 @@ package server
 
 import (
 	"context"
-	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"errors"
 	"fmt"
 	"net/http"
-	"net/url"
 	"strconv"
 	"strings"
 
+	"github.com/jacoelho/h"
 	"github.com/jacoelho/rvw/internal/highlight"
 	"github.com/jacoelho/rvw/internal/iface"
 	"github.com/jacoelho/rvw/internal/language"
@@ -112,12 +111,17 @@ func displayPath(f source.ChangedFile) func(string) string {
 	return escapedPath
 }
 
-func (s *Server) getSession(w http.ResponseWriter, r *http.Request, g *generation) {
+// getSession returns the session document for the current generation, which the request does not name.
+func (s *Server) getSession(context.Context, h.Request[h.Empty]) (h.Response[reviewapi.Session], error) {
+	out, err := s.session(s.gen.Load())
+	return h.OK(out), err
+}
+
+func (s *Server) session(g *generation) (reviewapi.Session, error) {
 	snap := g.snap
 	renames, err := renameDetectionName(snap.RenameDetection())
 	if err != nil {
-		s.fail(w, r, err)
-		return
+		return reviewapi.Session{}, err
 	}
 	out := reviewapi.Session{
 		Source: snap.Source().String(), RenameDetection: renames,
@@ -130,8 +134,7 @@ func (s *Server) getSession(w http.ResponseWriter, r *http.Request, g *generatio
 		f := snap.File(i)
 		status, err := statusName(f.Status)
 		if err != nil {
-			s.fail(w, r, err)
-			return
+			return reviewapi.Session{}, err
 		}
 		display := displayPath(f)
 		oldPath, newPath := display(f.OldPath), display(f.NewPath)
@@ -144,8 +147,7 @@ func (s *Server) getSession(w http.ResponseWriter, r *http.Request, g *generatio
 			VendoredDir: display(snap.VendoredDir(i)),
 		}
 		if out.Files[i].Round, err = toRoundJSON(g.prior, i); err != nil {
-			s.fail(w, r, err)
-			return
+			return reviewapi.Session{}, err
 		}
 	}
 	prior := g.prior
@@ -154,8 +156,7 @@ func (s *Server) getSession(w http.ResponseWriter, r *http.Request, g *generatio
 	for _, c := range prior.Earlier() {
 		j, err := toEarlierJSON(prior.EarlierAt(), c)
 		if err != nil {
-			s.fail(w, r, err)
-			return
+			return reviewapi.Session{}, err
 		}
 		out.Earlier = append(out.Earlier, j)
 	}
@@ -172,12 +173,11 @@ func (s *Server) getSession(w http.ResponseWriter, r *http.Request, g *generatio
 	}
 	out.Derives = g.reads.derived.eligible()
 	out.Packages = g.reads.packages.eligible()
-	s.writeJSON(w, out)
-	s.facts.sessionServed()
+	return out, nil
 }
 
-func (s *Server) getDraft(w http.ResponseWriter, _ *http.Request) {
-	s.writeJSON(w, s.draft())
+func (s *Server) getDraft(context.Context, *generation, h.Request[h.Empty]) (reviewapi.Draft, error) {
+	return s.draft(), nil
 }
 
 func (s *Server) draft() reviewapi.Draft {
@@ -199,35 +199,26 @@ func (s *Server) draft() reviewapi.Draft {
 
 // getFile returns file i's diff. With scope=since it is the interdiff when the file has one
 // (REQ-RND-010), else the snapshot diff with the reason; ws=1 adds the whitespace-only hunks.
-func (s *Server) getFile(w http.ResponseWriter, r *http.Request, g *generation) {
-	q := r.URL.Query()
-	i, ok := g.fileIndex(w, q.Get("i"))
-	if !ok {
-		return
+func (s *Server) getFile(ctx context.Context, g *generation, r h.Request[h.Empty]) (reviewapi.FileDiff, error) {
+	var i int
+	var asked reviewapi.FileScope
+	var ws bool
+	if err := r.Parse(func(p *h.Params) {
+		i, asked = p.Query("i", g.fileIndex), scopeParam(p)
+		ws = p.QueryOr("ws", false, flag)
+	}); err != nil {
+		return reviewapi.FileDiff{}, err
 	}
-	asked, ok := fileScope(w, q)
-	if !ok {
-		return
+	if err := s.takeSlot(ctx); err != nil {
+		return reviewapi.FileDiff{}, err
 	}
-	ws, ok := flag(w, q, "ws")
-	if !ok {
-		return
-	}
-	if err := s.acquire(r.Context()); err != nil {
-		s.fail(w, r, err)
-		return
-	}
-	defer s.release()
-	ctx := r.Context()
 	d, scope, unavailable, err := g.fileDiff(ctx, i, asked)
 	if err != nil {
-		s.fail(w, r, err)
-		return
+		return reviewapi.FileDiff{}, err
 	}
 	kind, err := kindName(d.Facts.Kind)
 	if err != nil {
-		s.fail(w, r, err)
-		return
+		return reviewapi.FileDiff{}, err
 	}
 	facts := d.Facts
 	out := reviewapi.FileDiff{
@@ -242,8 +233,7 @@ func (s *Server) getFile(w http.ResponseWriter, r *http.Request, g *generation) 
 	}
 	out.Hunks, out.GapAfter = buildHunks(d, oldSpans, newSpans)
 	if err = ctx.Err(); err != nil {
-		s.fail(w, r, err)
-		return
+		return reviewapi.FileDiff{}, err
 	}
 	if ws && facts.Kind == source.KindText {
 		// Whitespace hiding degrades to showing every hunk, so a failure is logged, not fatal.
@@ -255,8 +245,7 @@ func (s *Server) getFile(w http.ResponseWriter, r *http.Request, g *generation) 
 	if scope == reviewapi.ScopeAll {
 		if out.SinceAdded, err = g.prior.AddedSince(ctx, i); err != nil {
 			if ctx.Err() != nil {
-				s.fail(w, r, err)
-				return
+				return reviewapi.FileDiff{}, err
 			}
 			// Per-file decorations degrade: the file is served without them (Failure behaviour).
 			s.log.Warn("lines added since review not computed", "path", g.snap.File(i).Path(), "err", err)
@@ -266,8 +255,7 @@ func (s *Server) getFile(w http.ResponseWriter, r *http.Request, g *generation) 
 	// Place degrades per comment and fails only when the request ends.
 	placed, err := g.prior.Place(ctx, i)
 	if err != nil {
-		s.fail(w, r, err)
-		return
+		return reviewapi.FileDiff{}, err
 	}
 	for _, pl := range placed {
 		if pl.Cause != nil {
@@ -275,22 +263,13 @@ func (s *Server) getFile(w http.ResponseWriter, r *http.Request, g *generation) 
 		}
 	}
 	if out.Earlier, err = placementsJSON(g.prior, placed); err != nil {
-		s.fail(w, r, err)
-		return
+		return reviewapi.FileDiff{}, err
 	}
-	s.writeJSON(w, out)
+	return out, nil
 }
 
-func fileScope(w http.ResponseWriter, q url.Values) (scope reviewapi.FileScope, ok bool) {
-	switch scope = reviewapi.FileScope(q.Get("scope")); scope {
-	case "", reviewapi.ScopeAll:
-		return reviewapi.ScopeAll, true
-	case reviewapi.ScopeSince:
-		return scope, true
-	default:
-		http.Error(w, `scope must be "all" or "since"`, http.StatusBadRequest)
-		return "", false
-	}
+func scopeParam(p *h.Params) reviewapi.FileScope {
+	return p.QueryOr("scope", reviewapi.ScopeAll, h.OneOf(reviewapi.ScopeAll, reviewapi.ScopeSince))
 }
 
 // fileDiff returns file i's diff to show: the interdiff when asked for reviewapi.ScopeSince and the file has
@@ -380,46 +359,37 @@ func hunkLines(hunks []source.Hunk, side source.Side) func(line int) bool {
 
 // getContext returns the unchanged lines from..to, numbered by the new side, for context expansion.
 // The range must lie inside one gap; source.FileFacts.Gaps decides which files have any.
-func (s *Server) getContext(w http.ResponseWriter, r *http.Request, g *generation) {
-	q := r.URL.Query()
-	i, ok := g.fileIndex(w, q.Get("i"))
-	if !ok {
-		return
+func (s *Server) getContext(ctx context.Context, g *generation, r h.Request[h.Empty]) (reviewapi.ContextLines, error) {
+	var i, from, to int
+	var asked reviewapi.FileScope
+	if err := r.Parse(func(p *h.Params) {
+		i, asked = p.Query("i", g.fileIndex), scopeParam(p)
+		from, to = p.Query("from", lineNumber), p.Query("to", lineNumber)
+	}); err != nil {
+		return reviewapi.ContextLines{}, err
 	}
-	asked, ok := fileScope(w, q)
-	if !ok {
-		return
+	if to < from {
+		return reviewapi.ContextLines{}, refuse(http.StatusBadRequest, "to is before from")
 	}
-	from, errFrom := strconv.Atoi(q.Get("from"))
-	to, errTo := strconv.Atoi(q.Get("to"))
-	if errFrom != nil || errTo != nil || from < 1 || to < from {
-		http.Error(w, "from and to must be line numbers with from <= to", http.StatusBadRequest)
-		return
+	if err := s.takeSlot(ctx); err != nil {
+		return reviewapi.ContextLines{}, err
 	}
-	if err := s.acquire(r.Context()); err != nil {
-		s.fail(w, r, err)
-		return
-	}
-	defer s.release()
-	d, scope, _, err := g.fileDiff(r.Context(), i, asked)
+	d, scope, _, err := g.fileDiff(ctx, i, asked)
 	if err != nil {
-		s.fail(w, r, err)
-		return
+		return reviewapi.ContextLines{}, err
 	}
 	if asked == reviewapi.ScopeSince && scope != reviewapi.ScopeSince {
 		// The interdiff the client expanded is gone, as when its blob was pruned since.
-		http.Error(w, "the file has no interdiff", http.StatusConflict)
-		return
+		return reviewapi.ContextLines{}, refuse(http.StatusConflict, "the file has no interdiff")
 	}
 	lines, err := d.Context(from, to)
 	if err != nil {
-		s.fail(w, r, err)
-		return
+		return reviewapi.ContextLines{}, err
 	}
 	out := reviewapi.ContextLines{Lines: make([]reviewapi.Line, 0, len(lines))}
 	var spans [][]highlight.Span
-	if h := s.highlighter(g, i); h.enabled() {
-		spans, err = h.lines(r.Context(), d.New, func(n int) bool { return n >= from && n <= to })
+	if hl := s.highlighter(g, i); hl.enabled() {
+		spans, err = hl.lines(ctx, d.New, func(n int) bool { return n >= from && n <= to })
 		out.Highlighted = err == nil
 	}
 	for _, l := range lines {
@@ -427,78 +397,75 @@ func (s *Server) getContext(w http.ResponseWriter, r *http.Request, g *generatio
 			Old: l.Old, New: l.New, Text: strings.ToValidUTF8(l.Text, "\uFFFD"), Spans: spansAt(spans, l.New),
 		})
 	}
-	s.writeJSON(w, out)
+	return out, nil
 }
 
 // putComment creates or edits a comment; the precondition says which. If-None-Match: * creates and
 // never overwrites. If-Match: "<version>" edits the body of the comment at that version, so an edit
 // never resurrects a deleted comment nor overwrites another writer's text. The server sends no ETag:
 // comments arrive in bulk, so the JSON version is the entity tag.
-func (s *Server) putComment(w http.ResponseWriter, r *http.Request) {
-	create := r.Header.Get("If-None-Match")
-	match := r.Header.Get("If-Match")
+func (s *Server) putComment(ctx context.Context, _ *generation, r h.Request[h.RawBody]) (reviewapi.Comment, error) {
+	create, match := r.HTTP().Header.Get("If-None-Match"), r.HTTP().Header.Get("If-Match")
+	var c review.Comment
+	var err error
 	switch {
 	case create == "" && match == "":
-		http.Error(w, `send If-None-Match: * to create or If-Match: "<version>" to edit`, http.StatusPreconditionRequired)
+		err = refuse(http.StatusPreconditionRequired, `send If-None-Match: * to create or If-Match: "<version>" to edit`)
 	case create != "" && match != "":
-		http.Error(w, "send one of If-None-Match and If-Match, not both", http.StatusBadRequest)
+		err = refuse(http.StatusBadRequest, "send one of If-None-Match and If-Match, not both")
+	case create == "*":
+		c, err = s.createComment(ctx, r)
 	case create != "":
-		s.createComment(w, r, create)
+		err = refuse(http.StatusBadRequest, "a create sends If-None-Match: *")
 	default:
-		s.editComment(w, r, match)
+		c, err = s.editComment(r, match)
 	}
+	if err != nil {
+		return reviewapi.Comment{}, err
+	}
+	return toCommentJSON(c), nil
 }
 
-func (s *Server) createComment(w http.ResponseWriter, r *http.Request, ifNoneMatch string) {
-	if ifNoneMatch != "*" {
-		http.Error(w, "a create sends If-None-Match: *", http.StatusBadRequest)
-		return
+// commentBody decodes the body of r, whose shape depends on the precondition.
+func commentBody[T any](r h.Request[h.RawBody]) (T, error) {
+	var body T
+	if err := json.UnmarshalRead(r.Body().Reader(), &body, json.RejectUnknownMembers(true)); err != nil {
+		return body, errors.Join(err, refuse(http.StatusBadRequest, "invalid JSON: "+err.Error()))
 	}
-	var req reviewapi.CreateComment
-	if !readJSON(w, r, &req) {
-		return
+	return body, nil
+}
+
+func (s *Server) createComment(ctx context.Context, r h.Request[h.RawBody]) (review.Comment, error) {
+	req, err := commentBody[reviewapi.CreateComment](r)
+	if err != nil {
+		return review.Comment{}, err
 	}
 	if req.Target == nil {
-		http.Error(w, "a create needs a target", http.StatusBadRequest)
-		return
+		return review.Comment{}, refuse(http.StatusBadRequest, "a create needs a target")
 	}
 	p, err := toPlacement(*req.Target)
 	if err != nil {
-		http.Error(w, err.Error(), http.StatusBadRequest)
-		return
+		return review.Comment{}, refuse(http.StatusBadRequest, err.Error())
 	}
 	if k := p.Kind(); k == review.TargetLine || k == review.TargetRange {
 		// Validating a line reads the file's diff, so it shares the file-view bound.
-		if err = s.acquire(r.Context()); err != nil {
-			s.fail(w, r, err)
-			return
+		if err = s.takeSlot(ctx); err != nil {
+			return review.Comment{}, err
 		}
-		defer s.release()
 	}
-	c, err := s.cfg.Session.CreateComment(r.Context(), r.PathValue("id"), p, req.Body)
-	if err != nil {
-		s.fail(w, r, err)
-		return
-	}
-	s.writeJSON(w, toCommentJSON(c))
+	return s.cfg.Session.CreateComment(ctx, r.HTTP().PathValue("id"), p, req.Body)
 }
 
-func (s *Server) editComment(w http.ResponseWriter, r *http.Request, ifMatch string) {
+func (s *Server) editComment(r h.Request[h.RawBody], ifMatch string) (review.Comment, error) {
 	version, ok := parseVersion(ifMatch)
 	if !ok {
-		http.Error(w, `an edit sends If-Match: "<version>", the comment's version in quotes`, http.StatusBadRequest)
-		return
+		return review.Comment{}, refuse(http.StatusBadRequest, `an edit sends If-Match: "<version>", the comment's version in quotes`)
 	}
-	var req reviewapi.EditComment
-	if !readJSON(w, r, &req) {
-		return
-	}
-	c, err := s.cfg.Session.EditComment(r.PathValue("id"), version, req.Body)
+	req, err := commentBody[reviewapi.EditComment](r)
 	if err != nil {
-		s.fail(w, r, err)
-		return
+		return review.Comment{}, err
 	}
-	s.writeJSON(w, toCommentJSON(c))
+	return s.cfg.Session.EditComment(r.HTTP().PathValue("id"), version, req.Body)
 }
 
 // parseVersion reads an If-Match entity tag: one comment version as a quoted decimal.
@@ -548,95 +515,81 @@ func toPlacement(j reviewapi.Placement) (review.Placement, error) {
 
 // deleteComment deletes the comment at the If-Match version, so a client that has not seen a newer
 // edit cannot discard it (412). An absent comment is already deleted (204).
-func (s *Server) deleteComment(w http.ResponseWriter, r *http.Request) {
-	match := r.Header.Get("If-Match")
+func (s *Server) deleteComment(_ context.Context, _ *generation, r h.Request[h.Empty]) (h.Empty, error) {
+	match := r.HTTP().Header.Get("If-Match")
 	if match == "" {
-		http.Error(w, `send If-Match: "<version>" to delete`, http.StatusPreconditionRequired)
-		return
+		return h.Empty{}, refuse(http.StatusPreconditionRequired, `send If-Match: "<version>" to delete`)
 	}
 	version, ok := parseVersion(match)
 	if !ok {
-		http.Error(w, `a delete sends If-Match: "<version>", the comment's version in quotes`, http.StatusBadRequest)
-		return
+		return h.Empty{}, refuse(http.StatusBadRequest, `a delete sends If-Match: "<version>", the comment's version in quotes`)
 	}
-	if err := s.cfg.Session.DeleteComment(r.PathValue("id"), version); err != nil {
-		s.fail(w, r, err)
-		return
-	}
-	w.WriteHeader(http.StatusNoContent)
+	return h.Empty{}, s.cfg.Session.DeleteComment(r.HTTP().PathValue("id"), version)
 }
 
 // deleteComments deletes the listed comments at the versions the client showed, all or none
 // (REQ-CMT-013).
-func (s *Server) deleteComments(w http.ResponseWriter, r *http.Request) {
-	var req reviewapi.DeleteComments
-	if !readJSON(w, r, &req) {
-		return
+func (s *Server) deleteComments(_ context.Context, _ *generation, r h.Request[reviewapi.DeleteComments]) (h.Empty, error) {
+	comments := r.Body().Comments
+	if len(comments) == 0 || len(comments) > review.MaxComments {
+		return h.Empty{}, refuse(http.StatusBadRequest, fmt.Sprintf("give 1 to %d comments", review.MaxComments))
 	}
-	if len(req.Comments) == 0 || len(req.Comments) > review.MaxComments {
-		http.Error(w, fmt.Sprintf("give 1 to %d comments", review.MaxComments), http.StatusBadRequest)
-		return
-	}
-	at := make(map[string]int64, len(req.Comments))
-	for _, c := range req.Comments {
+	at := make(map[string]int64, len(comments))
+	for _, c := range comments {
 		if _, dup := at[c.ID]; dup {
-			http.Error(w, fmt.Sprintf("comment %q is listed twice", c.ID), http.StatusBadRequest)
-			return
+			return h.Empty{}, refuse(http.StatusBadRequest, fmt.Sprintf("comment %q is listed twice", c.ID))
 		}
 		at[c.ID] = c.Version
 	}
-	if err := s.cfg.Session.DeleteComments(at); err != nil {
-		s.fail(w, r, err)
-		return
-	}
-	w.WriteHeader(http.StatusNoContent)
+	return h.Empty{}, s.cfg.Session.DeleteComments(at)
 }
 
-func (s *Server) putSummary(w http.ResponseWriter, r *http.Request) {
-	var req reviewapi.SetSummary
-	if !readJSON(w, r, &req) {
-		return
-	}
-	if err := s.cfg.Session.SetSummary(req.Summary); err != nil {
-		s.fail(w, r, err)
-		return
-	}
-	w.WriteHeader(http.StatusNoContent)
+func (s *Server) putSummary(_ context.Context, _ *generation, r h.Request[reviewapi.SetSummary]) (h.Empty, error) {
+	return h.Empty{}, s.cfg.Session.SetSummary(r.Body().Summary)
 }
 
 // maxQuoteIDs bounds one quotes request.
 const maxQuoteIDs = 128
 
+// quoteIndexes reads the name parameters of a quotes request: 1 to maxQuoteIDs indexes below n, each of kind.
+func quoteIndexes(r h.Request[h.Empty], name, kind string, n int) ([]int, error) {
+	wrongCount := refuse(http.StatusBadRequest, fmt.Sprintf("give 1 to %d %s parameters", maxQuoteIDs, name))
+	if len(r.HTTP().URL.Query()[name]) > maxQuoteIDs {
+		return nil, wrongCount
+	}
+	var indexes []int
+	if err := r.Parse(func(p *h.Params) {
+		indexes = p.QueryAll(name, func(v string) (int, error) {
+			i, err := strconv.Atoi(v)
+			if err != nil || i < 0 || i >= n {
+				return 0, fmt.Errorf("%q is not %s index", v, kind)
+			}
+			return i, nil
+		})
+	}); err != nil {
+		return nil, err
+	}
+	if len(indexes) == 0 {
+		return nil, wrongCount
+	}
+	return indexes, nil
+}
+
 // getInterfaceQuotes returns, for each i parameter, the quoted lines of interface change i's
 // ranges, in request order (REQ-NAV-017).
-func (s *Server) getInterfaceQuotes(w http.ResponseWriter, r *http.Request) {
-	params := r.URL.Query()["i"]
-	if len(params) == 0 || len(params) > maxQuoteIDs {
-		http.Error(w, fmt.Sprintf("give 1 to %d i parameters", maxQuoteIDs), http.StatusBadRequest)
-		return
-	}
-	n := len(s.cfg.Session.InterfaceChanges())
-	indexes := make([]int, len(params))
-	for k, p := range params {
-		i, err := strconv.Atoi(p)
-		if err != nil || i < 0 || i >= n {
-			http.Error(w, fmt.Sprintf("i %q is not an interface change index", p), http.StatusBadRequest)
-			return
-		}
-		indexes[k] = i
-	}
-	// Quoting reads blobs, so it shares the file-view bound.
-	if err := s.acquire(r.Context()); err != nil {
-		s.fail(w, r, err)
-		return
-	}
-	defer s.release()
-	quotes, err := s.cfg.Session.InterfaceQuotes(r.Context(), indexes)
+func (s *Server) getInterfaceQuotes(ctx context.Context, _ *generation, r h.Request[h.Empty]) ([]reviewapi.InterfaceQuote, error) {
+	indexes, err := quoteIndexes(r, "i", "an interface change", len(s.cfg.Session.InterfaceChanges()))
 	if err != nil {
-		s.fail(w, r, err)
-		return
+		return nil, err
 	}
-	s.writeJSON(w, toInterfaceQuotesJSON(quotes))
+	if err = s.takeSlot(ctx); err != nil {
+		return nil, err
+	}
+	quotes, err := s.cfg.Session.InterfaceQuotes(ctx, indexes)
+	if err != nil {
+		return nil, err
+	}
+	return toInterfaceQuotesJSON(quotes), nil
 }
 
 func toInterfaceQuotesJSON(quotes []review.InterfaceQuote) []reviewapi.InterfaceQuote {
@@ -661,98 +614,83 @@ func toQuoteJSON(q *review.Quote) *reviewapi.Quote {
 }
 
 // getResult returns the Markdown result of the current draft for Copy.
-func (s *Server) getResult(w http.ResponseWriter, r *http.Request) {
-	// Rendering quotes every line and range comment, so it shares the file-view bound.
-	if err := s.acquire(r.Context()); err != nil {
-		s.fail(w, r, err)
-		return
+func (s *Server) getResult(ctx context.Context, _ *generation, _ h.Request[h.Empty]) (h.Stream, error) {
+	if err := s.takeSlot(ctx); err != nil {
+		return h.Stream{}, err
 	}
-	defer s.release()
-	res, err := s.cfg.Session.Result(r.Context())
+	res, err := s.cfg.Session.Result(ctx)
 	if err != nil {
-		s.fail(w, r, err)
-		return
+		return h.Stream{}, err
 	}
-	w.Header().Set("Content-Type", "text/markdown; charset=utf-8")
-	if _, err := w.Write(review.RenderMarkdown(res)); err != nil {
-		s.log.Warn("write response", "path", r.URL.Path, "err", err)
-	}
+	return h.NewStream("text/markdown; charset=utf-8", func(w *h.StreamWriter) error {
+		_, err := w.Write(review.RenderMarkdown(res))
+		return err
+	}), nil
 }
 
 // postFinish delivers the result and only then replies. A finish that reaches delivery ends the
-// session whether or not delivery succeeded; Run stops serving after this response.
-func (s *Server) postFinish(w http.ResponseWriter, r *http.Request) {
+// session whether or not delivery succeeded, once this reply is written.
+func (s *Server) postFinish(ctx context.Context, _ *generation, _ h.Request[h.Empty]) (reviewapi.Delivery, error) {
 	// Delivery must not depend on the client staying connected.
-	d, err := s.cfg.Session.Finish(context.WithoutCancel(r.Context()), s.cfg.Deliver)
+	d, err := s.cfg.Session.Finish(context.WithoutCancel(ctx), s.cfg.Deliver)
 	if deliveryErr, ok := errors.AsType[*review.DeliveryError](err); ok {
 		s.log.Error("review result not delivered", "err", deliveryErr)
-		s.writeJSON(w, reviewapi.Delivery{Error: "the review result was not delivered: " + deliveryErr.Err.Error()})
-		s.end(DeliveryFailed)
-		return
+		decide(ctx, DeliveryFailed)
+		return reviewapi.Delivery{Error: "the review result was not delivered: " + deliveryErr.Err.Error()}, nil
 	}
 	if err != nil {
-		s.fail(w, r, err)
-		return
+		return reviewapi.Delivery{}, err
 	}
 	if d.DraftErr != nil {
 		// The result was delivered; the draft expires later.
 		s.log.Warn("delete draft after delivery", "err", d.DraftErr)
 	}
-	s.writeJSON(w, reviewapi.Delivery{Delivered: true, Markdown: string(review.RenderMarkdown(d.Result))})
-	s.end(Finished)
+	decide(ctx, Finished)
+	return reviewapi.Delivery{Delivered: true, Markdown: string(review.RenderMarkdown(d.Result))}, nil
 }
 
-func (s *Server) postCancel(w http.ResponseWriter, r *http.Request) {
+func (s *Server) postCancel(ctx context.Context, _ h.Request[h.Empty]) (h.Response[h.Empty], error) {
 	err := s.cfg.Session.Cancel()
 	if errors.Is(err, review.ErrEnded) {
-		s.fail(w, r, err)
-		return
+		return h.Response[h.Empty]{}, err
 	}
 	if err != nil {
 		// The session has ended; a draft that could not be deleted expires later.
 		s.log.Warn("delete draft after cancel", "err", err)
 	}
-	w.WriteHeader(http.StatusNoContent)
-	s.end(Cancelled)
+	decide(ctx, Cancelled)
+	return h.NoContent[h.Empty](), nil
 }
 
 // getPresence replies with headers alone and holds the connection until the client goes or the session
 // ends, which ends the reply cleanly. A client may be killed, so only the lost connection tells
 // that it has gone.
-func (s *Server) getPresence(w http.ResponseWriter, r *http.Request) {
+func (s *Server) getPresence(w http.ResponseWriter, r *http.Request) error {
 	defer s.presence.hold()()
 	w.WriteHeader(http.StatusOK)
 	if err := http.NewResponseController(w).Flush(); err != nil {
-		return // the client has gone
+		return nil // the client has gone
 	}
 	<-r.Context().Done()
+	return nil
 }
 
 // getStatus reports the current generation's line counts found since index `since` and whether
 // the change under review has changed. With check=1 it may run the change
 // check first (REQ-SES-014). It is not bound to a generation: the reply names the current one,
 // and its facts are that generation's.
-func (s *Server) getStatus(w http.ResponseWriter, r *http.Request) {
-	q := r.URL.Query()
-	since := 0
-	if v := q.Get("since"); v != "" {
-		var err error
-		if since, err = strconv.Atoi(v); err != nil {
-			http.Error(w, "since must be an integer", http.StatusBadRequest)
-			return
-		}
-	}
-	wsKnown, ok := flag(w, q, "ws_known")
-	if !ok {
-		return
-	}
-	check, ok := flag(w, q, "check")
-	if !ok {
-		return
+func (s *Server) getStatus(ctx context.Context, r h.Request[h.Empty]) (h.Response[reviewapi.Status], error) {
+	var since int
+	var wsKnown, check bool
+	if err := r.Parse(func(p *h.Params) {
+		since = p.QueryOr("since", 0, integer)
+		wsKnown, check = p.QueryOr("ws_known", false, flag), p.QueryOr("check", false, flag)
+	}); err != nil {
+		return h.Response[reviewapi.Status]{}, err
 	}
 	g := s.gen.Load()
 	if check {
-		s.checkChanged(r.Context(), g)
+		s.checkChanged(ctx, g)
 	}
 	marks := wsMarksWanted
 	if wsKnown {
@@ -771,91 +709,42 @@ func (s *Server) getStatus(w http.ResponseWriter, r *http.Request) {
 	for k, fc := range v.counts {
 		out.Counts[k] = reviewapi.FileCount{I: fc.i, Added: fc.c.Added, Deleted: fc.c.Deleted, Binary: fc.c.Binary}
 	}
-	s.writeJSON(w, out)
+	return h.OK(out), nil
 }
 
-// flag reads query parameter name as "0" or "1"; absent is false.
-func flag(w http.ResponseWriter, q url.Values, name string) (set, ok bool) {
-	switch q.Get(name) {
-	case "", "0":
-		return false, true
+func flag(v string) (bool, error) {
+	switch v {
+	case "0":
+		return false, nil
 	case "1":
-		return true, true
+		return true, nil
 	default:
-		http.Error(w, name+` must be "0" or "1"`, http.StatusBadRequest)
-		return false, false
+		return false, fmt.Errorf(`%q is not "0" or "1"`, v)
 	}
 }
 
-func (g *generation) fileIndex(w http.ResponseWriter, v string) (int, bool) {
+func integer(v string) (int, error) {
+	n, err := strconv.Atoi(v)
+	if err != nil {
+		return 0, fmt.Errorf("%q is not an integer", v)
+	}
+	return n, nil
+}
+
+func lineNumber(v string) (int, error) {
+	n, err := strconv.Atoi(v)
+	if err != nil || n < 1 {
+		return 0, fmt.Errorf("%q is not a line number", v)
+	}
+	return n, nil
+}
+
+func (g *generation) fileIndex(v string) (int, error) {
 	i, err := strconv.Atoi(v)
 	if err != nil || i < 0 || i >= g.snap.FileCount() {
-		http.Error(w, "unknown file index", http.StatusNotFound)
-		return 0, false
+		return 0, refuse(http.StatusNotFound, "unknown file index")
 	}
-	return i, true
-}
-
-// fail maps a domain error to a status. Unexpected errors are logged in full and reported as
-// internal errors.
-func (s *Server) fail(w http.ResponseWriter, r *http.Request, err error) {
-	var invalid *review.InvalidError
-	switch {
-	case errors.As(err, &invalid):
-		http.Error(w, invalid.Reason, http.StatusUnprocessableEntity)
-	case errors.Is(err, review.ErrEnded):
-		http.Error(w, err.Error(), http.StatusGone)
-	case errors.Is(err, review.ErrRefreshed):
-		stale(w, s.gen.Load().id)
-	case errors.Is(err, review.ErrBusy):
-		http.Error(w, err.Error(), http.StatusConflict)
-	case isLocked(err):
-		// A refresh to a snapshot another rvw session is reviewing.
-		http.Error(w, err.Error(), http.StatusConflict)
-	case errors.Is(err, review.ErrCommentExists), errors.Is(err, review.ErrNoComment), errors.Is(err, review.ErrStale):
-		http.Error(w, err.Error(), http.StatusPreconditionFailed)
-	case errors.Is(err, source.ErrNoContext):
-		http.Error(w, err.Error(), http.StatusConflict)
-	case errors.Is(err, source.ErrOutsideGap):
-		http.Error(w, err.Error(), http.StatusUnprocessableEntity)
-	case r.Context().Err() != nil:
-		// The client went away, or the session ended and the server is stopping.
-		http.Error(w, "the request was cancelled", http.StatusServiceUnavailable)
-	default:
-		s.log.Error("request failed", "method", r.Method, "path", r.URL.Path, "err", err)
-		http.Error(w, err.Error(), http.StatusInternalServerError)
-	}
-}
-
-func isLocked(err error) bool {
-	_, ok := errors.AsType[*review.LockedError](err)
-	return ok
-}
-
-func readJSON(w http.ResponseWriter, r *http.Request, v any) bool {
-	if ct := r.Header.Get("Content-Type"); !strings.HasPrefix(ct, "application/json") {
-		http.Error(w, "Content-Type must be application/json", http.StatusUnsupportedMediaType)
-		return false
-	}
-	if err := json.UnmarshalRead(r.Body, v, json.RejectUnknownMembers(true)); err != nil {
-		if _, tooLarge := errors.AsType[*http.MaxBytesError](err); tooLarge {
-			http.Error(w, "request body too large", http.StatusRequestEntityTooLarge)
-			return false
-		}
-		http.Error(w, "invalid JSON: "+err.Error(), http.StatusBadRequest)
-		return false
-	}
-	return true
-}
-
-// writeJSON replies 200 with v. Repository content may hold invalid UTF-8; JSON carries it as
-// U+FFFD.
-func (s *Server) writeJSON(w http.ResponseWriter, v any) {
-	w.Header().Set("Content-Type", "application/json")
-	if err := json.MarshalWrite(w, v, jsontext.AllowInvalidUTF8(true)); err != nil {
-		// The status is sent; the client sees a truncated body that fails to parse.
-		s.log.Warn("encode response", "err", err)
-	}
+	return i, nil
 }
 
 func toDiagramJSON(d review.Diagram) reviewapi.Diagram {

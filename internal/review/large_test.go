@@ -6,8 +6,10 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/jacoelho/rvw/internal/gittest"
 	"github.com/jacoelho/rvw/internal/review"
 	"github.com/jacoelho/rvw/internal/source"
+	"github.com/jacoelho/rvw/internal/source/sourcetest"
 )
 
 // Large-file fixture paths. Each file has more than 20,000 lines, so it is large, and git's patch
@@ -25,30 +27,23 @@ const (
 
 func newLargeFixture(t *testing.T) *fixture {
 	t.Helper()
-	dir := t.TempDir()
-	git(t, dir, "init", "-q", "-b", "main")
+	r := gittest.NewRepo(t)
 	bigOld := numbered("big", 30_000)
 	appendOld := numbered("append", 20_001)
-	write(t, dir, pathBig, bigOld)
-	write(t, dir, pathAppend, appendOld)
-	git(t, dir, "add", "-A")
-	git(t, dir, "commit", "-q", "-m", "one")
+	write(r, pathBig, bigOld)
+	write(r, pathAppend, appendOld)
+	r.Commit("one")
 
 	bigNew := slices.Concat(bigOld[:99], []string{"big 100 a", "big 100 b"}, bigOld[100:24_999], []string{"big 25000 changed"}, bigOld[25_000:])
-	write(t, dir, pathBig, bigNew)
-	write(t, dir, pathAppend, slices.Concat(appendOld, []string{"tail 1", "tail 2"}))
-	write(t, dir, pathBigAdded, numbered("added", 20_001))
-	git(t, dir, "add", "-A")
-	git(t, dir, "commit", "-q", "-m", "two")
+	write(r, pathBig, bigNew)
+	write(r, pathAppend, slices.Concat(appendOld, []string{"tail 1", "tail 2"}))
+	write(r, pathBigAdded, numbered("added", 20_001))
+	r.Commit("two")
 
-	repo, err := source.Open(t.Context(), dir)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = repo.Close() })
-	fx := &fixture{repo: repo, dir: dir, last: resolve(t, repo, source.Last())}
+	repo := sourcetest.Open(t, r.Dir)
+	fx := &fixture{repo: repo, git: r, last: sourcetest.Resolve(t, repo, source.Last())}
 	for _, path := range []string{pathBig, pathAppend, pathBigAdded} {
-		facts, err := fx.last.Facts(t.Context(), fx.fileIndex(t, path))
+		facts, err := fx.last.Facts(t.Context(), sourcetest.FileIndex(t, fx.last, path))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -100,7 +95,7 @@ func TestLargeFileCommentsStayInsideHunks(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
-			st := openStore(t, t.TempDir(), fx.key(fx.last))
+			st := openStore(t, t.TempDir(), review.DraftKey(fx.last))
 			s, _, err := review.Start(t.Context(), st, fx.last, review.Fresh{Seed: review.NewSeed(review.SeedComment{Target: tt.target, Body: "seeded"})})
 			if tt.valid != (err == nil) {
 				t.Fatalf("Start with the comment as a seed: err = %v; want valid = %v", err, tt.valid)

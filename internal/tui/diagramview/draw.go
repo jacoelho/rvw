@@ -54,8 +54,8 @@ func signStyle(t theme.Theme, sign string) lipgloss.Style {
 	return t.Text
 }
 
-// FileCount is a number of files in words.
-func FileCount(n int) string {
+// fileCount is a number of files in words.
+func fileCount(n int) string {
 	if n == 1 {
 		return "1 file"
 	}

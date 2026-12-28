@@ -1,8 +1,9 @@
 package server
 
 import (
-	"net/http"
+	"context"
 
+	"github.com/jacoelho/h"
 	"github.com/jacoelho/rvw/internal/arrangement"
 	"github.com/jacoelho/rvw/internal/review"
 	"github.com/jacoelho/rvw/internal/reviewapi"
@@ -34,44 +35,43 @@ func (s *Server) newPrior(snap *source.Snapshot) *round.Prior {
 	return round.NewPrior(snap, s.cfg.Ledger, s.cfg.Session.Draft().Outdated)
 }
 
-func (s *Server) getArrangement(w http.ResponseWriter, r *http.Request, g *generation) {
-	q := r.URL.Query()
-	steps, ok := s.orderSteps(reviewapi.Order(q.Get("order")))
-	if !ok {
-		http.Error(w, orderRefusal, http.StatusBadRequest)
-		return
+func (s *Server) getArrangement(_ context.Context, g *generation, r h.Request[h.Empty]) (reviewapi.Arrangement, error) {
+	var order reviewapi.Order
+	var filter string
+	if err := r.Parse(func(p *h.Params) {
+		order, filter = p.Query("order", orderNamed), p.QueryOr("filter", "", h.String)
+	}); err != nil {
+		return reviewapi.Arrangement{}, err
 	}
+	steps := s.orderSteps(order)
 	// The version is read before the facts: a fact that lands in between is in the reply, and the
 	// higher counter in the next status only makes the client ask again.
 	out := reviewapi.Arrangement{Version: s.arranged.Load()}
 	files := s.arrangementFiles(g)
 	rows := arrangement.Arrange(files, steps, "")
 	out.Order = arrangement.Order(rows)
-	if filter := q.Get("filter"); filter != "" {
+	if filter != "" {
 		rows = arrangement.Arrange(files, steps, filter)
 	}
 	out.Rows = make([]reviewapi.ArrangementRow, len(rows))
 	for k, row := range rows {
 		out.Rows[k] = toRowJSON(row)
 	}
-	s.writeJSON(w, out)
+	return out, nil
 }
 
-const orderRefusal = `order must be "agent" or "tree"`
+var orderNamed = h.OneOf(reviewapi.OrderAgent, reviewapi.OrderTree)
 
-// orderSteps returns the steps that order puts first, and false for an unknown order.
-func (s *Server) orderSteps(order reviewapi.Order) (steps []arrangement.Step, ok bool) {
-	switch order {
-	case reviewapi.OrderAgent:
-		for _, st := range s.cfg.Session.Steps() {
-			steps = append(steps, arrangement.Step{Title: st.Title, Files: st.Files})
-		}
-		return steps, true
-	case reviewapi.OrderTree:
-		return nil, true
-	default:
-		return nil, false
+// orderSteps returns the steps that order puts first.
+func (s *Server) orderSteps(order reviewapi.Order) []arrangement.Step {
+	if order == reviewapi.OrderTree {
+		return nil
 	}
+	var steps []arrangement.Step
+	for _, st := range s.cfg.Session.Steps() {
+		steps = append(steps, arrangement.Step{Title: st.Title, Files: st.Files})
+	}
+	return steps
 }
 
 // rankLimit bounds the files of one file search.
@@ -79,24 +79,21 @@ const rankLimit = 50
 
 // getFiles serves the file search. Equal matches keep the shown order; a request that names no
 // order gets the agent's.
-func (s *Server) getFiles(w http.ResponseWriter, r *http.Request, g *generation) {
-	q := r.URL.Query()
-	order := reviewapi.OrderAgent
-	if q.Has("order") {
-		order = reviewapi.Order(q.Get("order"))
-	}
-	steps, ok := s.orderSteps(order)
-	if !ok {
-		http.Error(w, orderRefusal, http.StatusBadRequest)
-		return
+func (s *Server) getFiles(_ context.Context, g *generation, r h.Request[h.Empty]) (reviewapi.Files, error) {
+	var order reviewapi.Order
+	var query string
+	if err := r.Parse(func(p *h.Params) {
+		order, query = p.QueryOr("order", reviewapi.OrderAgent, orderNamed), p.QueryOr("q", "", h.String)
+	}); err != nil {
+		return reviewapi.Files{}, err
 	}
 	files := s.arrangementFiles(g)
-	ranked := arrangement.Rank(files, arrangement.Order(arrangement.Arrange(files, steps, "")), q.Get("q"), rankLimit)
+	ranked := arrangement.Rank(files, arrangement.Order(arrangement.Arrange(files, s.orderSteps(order), "")), query, rankLimit)
 	out := reviewapi.Files{Files: make([]reviewapi.RankedFile, len(ranked))}
 	for k, m := range ranked {
 		out.Files[k] = reviewapi.RankedFile{File: m.File, Old: m.OnOldPath, Ranges: m.Ranges}
 	}
-	s.writeJSON(w, out)
+	return out, nil
 }
 
 func (s *Server) arrangementFiles(g *generation) []arrangement.File {

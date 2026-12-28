@@ -264,7 +264,7 @@ func Open(ctx context.Context, dir string) (*Repo, error) {
 	if err != nil {
 		// Only git's own "not a git repository" is a user error; a refusal such as dubious
 		// ownership, or a cancellation, is reported as it is.
-		if ge, ok := errors.AsType[*gitError](err); ok && ge.exitCode() == 128 && strings.Contains(ge.Stderr, "not a git repository") {
+		if ge, ok := errors.AsType[*gitError](err); ok && exitedWith(err, 128) && strings.Contains(ge.Stderr, "not a git repository") {
 			return nil, errors.New("not inside a Git worktree")
 		}
 		return nil, fmt.Errorf("find the Git worktree: %w", err)
@@ -331,15 +331,7 @@ func (r *Repo) forget(x *privateIndex) {
 
 // headCommit returns the commit HEAD resolves to, or "" when HEAD is unborn.
 func (r *Repo) headCommit(ctx context.Context) (string, error) {
-	out, err := r.run.output(ctx, 4<<10, nil, "rev-parse", "--verify", "--quiet", "HEAD^{commit}")
-	if err != nil {
-		var ge *gitError
-		if errors.As(err, &ge) && ge.exitCode() == 1 {
-			return "", nil
-		}
-		return "", err
-	}
-	return strings.TrimSpace(string(out)), nil
+	return r.commit(ctx, "HEAD")
 }
 
 // ErrOriginHeadUnset reports that refs/remotes/origin/HEAD does not exist or is not a symbolic ref.
@@ -353,7 +345,7 @@ func (r *Repo) OriginHead(ctx context.Context) (string, error) {
 	ref, err := r.run.line(ctx, "symbolic-ref", "--quiet", "--short", "refs/remotes/origin/HEAD")
 	if err != nil {
 		// --quiet exits 1, silently, exactly when the ref is missing or not symbolic.
-		if ge, ok := errors.AsType[*gitError](err); ok && ge.exitCode() == 1 {
+		if exitedWith(err, 1) {
 			return "", ErrOriginHeadUnset
 		}
 		return "", fmt.Errorf("find origin/HEAD: %w", err)
@@ -419,15 +411,14 @@ func (r *Repo) Resolve(ctx context.Context, progress *slog.Logger, src Source) (
 func (r *Repo) base(ctx context.Context, src Source, head string) (baseCommit, tree string, err error) {
 	switch src.kind {
 	case KindLast:
-		parent, err := r.run.output(ctx, 4<<10, nil, "rev-parse", "--verify", "--quiet", head+"^1^{commit}")
+		parent, err := r.commit(ctx, head+"^1")
 		if err != nil {
-			var ge *gitError
-			if errors.As(err, &ge) && ge.exitCode() == 1 {
-				return "", r.emptyTree, nil // root commit
-			}
 			return "", "", err
 		}
-		tree, err := r.treeOf(ctx, strings.TrimSpace(string(parent)))
+		if parent == "" { // root commit
+			return "", r.emptyTree, nil
+		}
+		tree, err := r.treeOf(ctx, parent)
 		return "", tree, err
 	case KindUncommitted:
 		if head == "" {
@@ -445,8 +436,7 @@ func (r *Repo) base(ctx context.Context, src Source, head string) (baseCommit, t
 		}
 		mb, err := r.run.line(ctx, "merge-base", base, head)
 		if err != nil {
-			var ge *gitError
-			if errors.As(err, &ge) && ge.exitCode() == 1 {
+			if exitedWith(err, 1) {
 				return "", "", fmt.Errorf("no merge base between %q and HEAD", src.baseRef)
 			}
 			return "", "", err
@@ -460,15 +450,21 @@ func (r *Repo) base(ctx context.Context, src Source, head string) (baseCommit, t
 
 // commitOf returns the commit ref resolves to, or "" when it resolves to none.
 func (r *Repo) commitOf(ctx context.Context, ref string) (string, error) {
-	c, err := r.run.line(ctx, "rev-parse", "--verify", "--quiet", "--end-of-options", ref+"^{commit}")
+	c, err := r.commit(ctx, ref)
 	if err != nil {
-		// --verify --quiet exits 1, silently, exactly when the name does not resolve.
-		if ge, ok := errors.AsType[*gitError](err); ok && ge.exitCode() == 1 {
-			return "", nil
-		}
 		return "", fmt.Errorf("resolve base ref %q: %w", ref, err)
 	}
 	return c, nil
+}
+
+// commit returns the commit that rev-parse resolves rev to, or "" when it resolves to none.
+func (r *Repo) commit(ctx context.Context, rev string) (string, error) {
+	c, err := r.run.line(ctx, "rev-parse", "--verify", "--quiet", "--end-of-options", rev+"^{commit}")
+	// --verify --quiet exits 1, silently, exactly when the name does not resolve.
+	if exitedWith(err, 1) {
+		return "", nil
+	}
+	return c, err
 }
 
 func (r *Repo) treeOf(ctx context.Context, commit string) (string, error) {
@@ -588,7 +584,7 @@ func (x *privateIndex) changed(ctx context.Context, run runner) (bool, error) {
 		return false, err
 	}
 	if _, err := run.output(ctx, 4<<10, env, "diff-files", "--quiet", "--ignore-submodules=dirty"); err != nil {
-		if ge, ok := errors.AsType[*gitError](err); ok && ge.exitCode() == 1 {
+		if exitedWith(err, 1) {
 			return true, nil
 		}
 		return false, err

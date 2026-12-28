@@ -15,10 +15,6 @@ import (
 // character. Tabs and line feeds stay.
 func Text(text string) string { return Slice(text, 0, len(text)) }
 
-// Line is Text for one line of a file without its line feed: a final carriage return belongs to the
-// line break and stays.
-func Line(line string) string { return Slice(line+"\n", 0, len(line)) }
-
 // Slice returns text[from:to], marked as Text marks it within the whole of text. The offsets are bytes
 // on character boundaries.
 func Slice(text string, from, to int) string {

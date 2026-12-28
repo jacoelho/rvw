@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jacoelho/rvw/internal/gittest"
 	"github.com/jacoelho/rvw/internal/reviewapi"
 	"github.com/jacoelho/rvw/internal/source"
 )
@@ -48,14 +49,14 @@ func (f *fixture) derivedPackages() reviewapi.PackageGraph {
 	}
 }
 
-func packagesRepo(t *testing.T) *testRepo {
+func packagesRepo(t *testing.T) *gittest.Repo {
 	t.Helper()
-	r := newTestRepo(t)
-	r.write("go.mod", "module m\n")
-	r.write("a/a.go", "package a\n\nimport \"m/c\"\n")
-	r.write("b/b.go", "package b\n")
-	r.write("c/c.go", "package c\n")
-	r.commit("base")
+	r := gittest.NewRepo(t)
+	r.Write("go.mod", "module m\n")
+	r.Write("a/a.go", "package a\n\nimport \"m/c\"\n")
+	r.Write("b/b.go", "package b\n")
+	r.Write("c/c.go", "package c\n")
+	r.Commit("base")
 	return r
 }
 
@@ -63,8 +64,8 @@ func packagesRepo(t *testing.T) *testRepo {
 func TestPackageGraphFollowsARefresh(t *testing.T) {
 	t.Parallel()
 	r := packagesRepo(t)
-	r.write("a/a.go", "package a\n")
-	r.write("b/b.go", "package b\n\nimport \"m/c\"\n")
+	r.Write("a/a.go", "package a\n")
+	r.Write("b/b.go", "package b\n\nimport \"m/c\"\n")
 	f := newFixture(t, r, fixtureOptions{src: source.Uncommitted()})
 	f.serveRun()
 	if g := f.packages(); g.State != reviewapi.PackagesRunning {
@@ -84,8 +85,8 @@ func TestPackageGraphFollowsARefresh(t *testing.T) {
 	if got := marks(g); g.State != reviewapi.PackagesComplete || got != "m/a>m/c removed, m/b>m/c added" || len(g.Start) != 3 {
 		t.Fatalf("graph %q %q starts with %v; want both marks and three packages", g.State, got, g.Start)
 	}
-	r.write("a/a.go", "package a\n\nimport \"m/c\"\n")
-	r.write("b/b.go", "package b\n\nvar B int\n")
+	r.Write("a/a.go", "package a\n\nimport \"m/c\"\n")
+	r.Write("b/b.go", "package b\n\nvar B int\n")
 	f.refresh()
 	g = f.derivedPackages()
 	if got := marks(g); got != "m/a>m/c " || len(g.Start) != 1 || g.Packages[g.Start[0]].Path != "m/b" {
@@ -96,10 +97,10 @@ func TestPackageGraphFollowsARefresh(t *testing.T) {
 func TestPackageGraphFailureGivesItsReason(t *testing.T) {
 	t.Parallel()
 	r := packagesRepo(t)
-	r.write("b/b.go", "package b\n\nvar B int\n")
-	r.commit("head")
+	r.Write("b/b.go", "package b\n\nvar B int\n")
+	r.Commit("head")
 	f := newFixture(t, r, fixtureOptions{})
-	r.removeBlob("HEAD", "c/c.go")
+	r.RemoveBlob("HEAD", "c/c.go")
 	f.serveRun()
 	f.loadSession()
 	if g := f.derivedPackages(); g.State != reviewapi.PackagesFailed || !strings.Contains(g.Error, "c/c.go") || len(g.Packages) != 0 {
@@ -110,13 +111,13 @@ func TestPackageGraphFailureGivesItsReason(t *testing.T) {
 func TestPackageGraphNeedsOnlyGoFiles(t *testing.T) {
 	t.Parallel()
 	r := packagesRepo(t)
-	r.write("README.md", "a file that the graph does not need\n")
-	r.write("b/b.go", "package b\n\nvar B int\n")
-	r.commit("head")
-	r.write("b/b.go", "package b\n\nvar B string\n")
-	r.commit("next")
+	r.Write("README.md", "a file that the graph does not need\n")
+	r.Write("b/b.go", "package b\n\nvar B int\n")
+	r.Commit("head")
+	r.Write("b/b.go", "package b\n\nvar B string\n")
+	r.Commit("next")
 	f := newFixture(t, r, fixtureOptions{})
-	r.removeBlob("HEAD", "README.md")
+	r.RemoveBlob("HEAD", "README.md")
 	f.serveRun()
 	f.loadSession()
 	if g := f.derivedPackages(); g.State != reviewapi.PackagesComplete {
@@ -127,8 +128,8 @@ func TestPackageGraphNeedsOnlyGoFiles(t *testing.T) {
 func TestNoGoPackageChangesOffersNoGraph(t *testing.T) {
 	t.Parallel()
 	r := packagesRepo(t)
-	r.write("b/b_test.go", "package b\n")
-	r.commit("head")
+	r.Write("b/b_test.go", "package b\n")
+	r.Commit("head")
 	f := newFixture(t, r, fixtureOptions{})
 	f.serveRun()
 	if f.offersPackages() {

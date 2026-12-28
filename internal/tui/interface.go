@@ -5,6 +5,7 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 
+	"github.com/jacoelho/rvw/internal/reviewapi"
 	"github.com/jacoelho/rvw/internal/tui/diffview"
 	"github.com/jacoelho/rvw/internal/tui/ifaceview"
 )
@@ -45,30 +46,24 @@ func (m *root) openChange(to ifaceview.Target) tea.Cmd {
 	return m.openAt(to.File, at)
 }
 
-func (m *root) pageLoaded(msg pageLoaded) tea.Cmd {
-	if !m.pageRead.ends(msg.request) {
-		return nil
-	}
-	if msg.err != nil {
+func (m *root) showPage(q ifaceview.Query, page reviewapi.ReportPage, err error) tea.Cmd {
+	if err != nil {
 		m.pageFailed = true
-		m.changes.Fail(msg.err.Error())
-		return m.readFailed(msg.err)
+		m.changes.Fail(err.Error())
+		return m.readFailed(err)
 	}
-	m.pageFailed, m.derivation = false, msg.page.State
-	m.changes.Show(msg.query, msg.page)
+	m.pageFailed, m.derivation = false, page.State
+	m.changes.Show(q, page)
 	return nil
 }
 
-func (m *root) quoteLoaded(msg quoteLoaded) tea.Cmd {
-	if !m.quoteRead.ends(msg.request) {
-		return nil
-	}
+func (m *root) showQuote(of ifaceview.QuoteOf, quote reviewapi.InterfaceQuote, err error) tea.Cmd {
 	failed := ""
-	if msg.err != nil {
-		failed = msg.err.Error()
+	if err != nil {
+		failed = err.Error()
 	}
-	m.changes.ShowQuote(msg.of, msg.quote, failed)
-	return m.readFailed(msg.err)
+	m.changes.ShowQuote(of, quote, failed)
+	return m.readFailed(err)
 }
 
 func (m *root) changesPanel(width int) string {

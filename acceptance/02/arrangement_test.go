@@ -96,9 +96,8 @@ func TestCommentedFileStaysReviewedUnchangedUntilRefresh(t *testing.T) {
 
 	const edited, kept, noted = 0, 1, 2
 	first := w.Start(binary, "branch", "main")
-	requireStatus(t, first, http.StatusNoContent, support.Request{Method: http.MethodPut, Path: "/api/viewed",
-		Body: fmt.Sprintf(`{"files":[%d,%d,%d],"viewed":true}`, edited, kept, noted)})
-	requireStatus(t, first, http.StatusOK, support.Request{Method: http.MethodPost, Path: "/api/finish"})
+	first.Must(http.MethodPut, "/api/viewed", fmt.Sprintf(`{"files":[%d,%d,%d],"viewed":true}`, edited, kept, noted), http.StatusNoContent)
+	first.Must(http.MethodPost, "/api/finish", "", http.StatusOK)
 	if code := first.WaitExit(); code != 0 {
 		t.Fatalf("the first review exited %d, want 0", code)
 	}
@@ -108,13 +107,12 @@ func TestCommentedFileStaysReviewedUnchangedUntilRefresh(t *testing.T) {
 	p := w.Start(binary, "branch", "main")
 	expectReviewed(t, p, "1", "before the comment", "kept.go", "noted.go")
 
-	requireStatus(t, p, http.StatusOK, support.Request{Method: http.MethodPut, Path: "/api/comments/why", Header: http.Header{"If-None-Match": {"*"}},
-		Body: fmt.Sprintf(`{"target":{"target":"line","file":%d,"side":"new","line":3},"body":"Why 1?"}`, noted)})
+	p.CreateComment("why", fmt.Sprintf(`{"target":{"target":"line","file":%d,"side":"new","line":3},"body":"Why 1?"}`, noted))
 	expectReviewed(t, p, "1", "after the comment", "kept.go", "noted.go")
 
 	w.Write("edited.go", "package x\n\nvar edited = 3\n")
 	w.Commit("edit during the second review")
-	requireStatus(t, p, http.StatusOK, support.Request{Method: http.MethodPost, Path: "/api/refresh"})
+	p.Must(http.MethodPost, "/api/refresh", "", http.StatusOK)
 	expectReviewed(t, p, "2", "after the refresh", "kept.go")
 }
 
@@ -133,13 +131,6 @@ func expectReviewed(t *testing.T, p *support.Process, generation, when string, w
 	}
 	if slices.Sort(reviewed); !slices.Equal(reviewed, want) {
 		t.Errorf("API, %s: files under Reviewed, unchanged = %q, want %q; all files %q", when, reviewed, want, got.files())
-	}
-}
-
-func requireStatus(t *testing.T, p *support.Process, want int, request support.Request) {
-	t.Helper()
-	if got := p.Do(request); got.Status != want {
-		t.Fatalf("%s %s: status %d, want %d; body %s", request.Method, request.Path, got.Status, want, got.Body)
 	}
 }
 

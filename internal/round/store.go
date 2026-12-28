@@ -266,9 +266,8 @@ func (s *Store) read() (Ledger, error) {
 	return decode(data)
 }
 
-// write replaces the ledger atomically: temp file, fsync, rename, then fsync the directory.
-// write replaces the ledger with data atomically. replaced reports whether the new file is in
-// place, so a failure syncing its directory afterwards is told apart from one that left the old.
+// write replaces the ledger with data atomically: temp file, fsync, rename, then fsync the
+// directory. replaced reports whether the new file is in place, so a failure syncing its directory afterwards is told apart from one that left the old.
 func (s *Store) write(data []byte) (replaced bool, err error) {
 	dir := filepath.Dir(s.path)
 	tmp, err := os.CreateTemp(dir, tempPrefix+"*")

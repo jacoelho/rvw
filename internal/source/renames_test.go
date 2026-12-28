@@ -50,9 +50,9 @@ func TestRenameLimitExceeded(t *testing.T) {
 	t.Parallel()
 	r := newRepo(t)
 	const n = 1001
-	r.gitInStdin(renameLimitStream(n), "fast-import", "--quiet")
+	r.GitStdin(renameLimitStream(n), "fast-import", "--quiet")
 
-	snap := resolve(t, r.dir, source.Last())
+	snap := resolve(t, r.Dir, source.Last())
 	if got := snap.RenameDetection(); got != source.RenameDetectionLimitExceeded {
 		t.Errorf("RenameDetection = %v; want RenameDetectionLimitExceeded", got)
 	}
@@ -74,8 +74,8 @@ func TestRenameLimitExceeded(t *testing.T) {
 func TestRenameLimitNotReached(t *testing.T) {
 	t.Parallel()
 	r := newRepo(t)
-	r.gitInStdin(renameLimitStream(1000), "fast-import", "--quiet")
-	if got := resolve(t, r.dir, source.Last()).RenameDetection(); got != source.RenameDetectionFull {
+	r.GitStdin(renameLimitStream(1000), "fast-import", "--quiet")
+	if got := resolve(t, r.Dir, source.Last()).RenameDetection(); got != source.RenameDetectionFull {
 		t.Errorf("RenameDetection = %v; want RenameDetectionFull", got)
 	}
 }

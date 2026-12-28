@@ -4,6 +4,7 @@ package support
 
 import (
 	"bytes"
+	"cmp"
 	"encoding/json/v2"
 	"errors"
 	"fmt"
@@ -29,6 +30,7 @@ type Process struct {
 	t      *testing.T
 	cmd    *exec.Cmd
 	client *http.Client
+	home   string
 	stdout *output
 	stderr *output
 	done   chan struct{}
@@ -73,8 +75,15 @@ func FindReview(home, stderr string) (address, token string, found bool) {
 	return "", "", false
 }
 
-// Start runs binary in the world's repository and waits until it serves the review. It runs as an agent runs it: in a session of its own, without a terminal. A process still
-// running when the test ends is interrupted, then killed.
+// LaunchOptions describe how a program starts.
+type LaunchOptions struct {
+	// Stdout is the program's standard output; nil collects it for Process.Stdout.
+	Stdout io.Writer
+	// Dir is the working directory; empty is the world's repository.
+	Dir string
+}
+
+// Start runs binary in the world's repository and waits until it serves the review.
 func (w *World) Start(binary string, args ...string) *Process {
 	w.t.Helper()
 	return w.StartIn(w.Repo, binary, args...)
@@ -83,8 +92,9 @@ func (w *World) Start(binary string, args ...string) *Process {
 // StartIn is Start in another directory, such as a linked worktree.
 func (w *World) StartIn(dir, binary string, args ...string) *Process {
 	w.t.Helper()
-	stdout := &output{}
-	return w.start(dir, stdout, stdout, binary, args...)
+	p := w.Launch(LaunchOptions{Dir: dir}, binary, args...)
+	p.WaitServing()
+	return p
 }
 
 // StartWithPipe is Start with a pipe as the process's standard output, as an agent reads it. The caller
@@ -104,10 +114,11 @@ func (w *World) StartWithPipe(binary string, args ...string) (*Process, *PipeRea
 	if err != nil {
 		w.t.Fatal(err)
 	}
-	p := w.start(w.Repo, write, &output{}, binary, args...)
+	p := w.Launch(LaunchOptions{Stdout: write}, binary, args...)
 	if err := write.Close(); err != nil {
 		w.t.Fatal(err)
 	}
+	p.WaitServing()
 	return p, &PipeReader{file: read}
 }
 
@@ -135,15 +146,19 @@ func (r *PipeReader) Close() error {
 	return fmt.Errorf("another process still reads %s", r.file.Name())
 }
 
-// start gives the process stdout as its standard output; Process.Stdout reads collected.
-func (w *World) start(dir string, stdout io.Writer, collected *output, binary string, args ...string) *Process {
+// Launch starts binary as an agent runs it: in a session of its own, without a terminal. A process still
+// running when the test ends is interrupted, then killed.
+func (w *World) Launch(options LaunchOptions, binary string, args ...string) *Process {
 	w.t.Helper()
 	p := &Process{
-		t: w.t, stdout: collected, stderr: &output{}, done: make(chan struct{}),
+		t: w.t, home: w.Home, stdout: &output{}, stderr: &output{}, done: make(chan struct{}),
 		client: &http.Client{Timeout: waitLimit, Transport: &http.Transport{}},
 	}
 	p.cmd = exec.CommandContext(w.t.Context(), binary, args...) //nolint:gosec // The tests build the binary and name the arguments.
-	p.cmd.Dir, p.cmd.Env, p.cmd.Stdout, p.cmd.Stderr = dir, w.environment(), stdout, p.stderr
+	p.cmd.Dir, p.cmd.Env, p.cmd.Stdout, p.cmd.Stderr = cmp.Or(options.Dir, w.Repo), w.environment(), options.Stdout, p.stderr
+	if options.Stdout == nil {
+		p.cmd.Stdout = p.stdout
+	}
 	p.cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
 	p.cmd.Cancel = func() error { return p.cmd.Process.Signal(os.Interrupt) }
 	p.cmd.WaitDelay = waitLimit
@@ -160,26 +175,38 @@ func (w *World) start(dir string, stdout io.Writer, collected *output, binary st
 		p.client.CloseIdleConnections()
 		<-p.done
 	})
-	p.waitAddress(w.Home)
 	return p
 }
 
-func (p *Process) waitAddress(home string) {
+// WaitServing waits until the process serves its review.
+func (p *Process) WaitServing() {
+	p.t.Helper()
+	p.WaitFor("it served the review", func() bool {
+		var found bool
+		p.Address, p.Token, found = FindReview(p.home, p.stderr.String())
+		return found
+	})
+}
+
+// WaitFor waits until condition holds. It fails the test after 30 s, or when the process has ended without it.
+func (p *Process) WaitFor(what string, condition func() bool) {
 	p.t.Helper()
 	deadline := time.NewTimer(waitLimit)
 	defer deadline.Stop()
 	tick := time.NewTicker(10 * time.Millisecond)
 	defer tick.Stop()
 	for {
-		if address, token, found := FindReview(home, p.stderr.String()); found {
-			p.Address, p.Token = address, token
+		ended := !p.Running()
+		if condition() {
 			return
+		}
+		if ended {
+			p.t.Fatalf("rvw ended before %s; stderr:\n%s", what, p.stderr)
 		}
 		select {
 		case <-p.done:
-			p.t.Fatalf("rvw ended before it served the review; stderr:\n%s", p.stderr)
 		case <-deadline.C:
-			p.t.Fatalf("rvw did not serve the review within %v; stderr:\n%s", waitLimit, p.stderr)
+			p.t.Fatalf("%v passed before %s; stderr:\n%s", waitLimit, what, p.stderr)
 		case <-tick.C:
 		}
 	}
@@ -262,6 +289,25 @@ func (p *Process) Do(request Request) Reply {
 	return Reply{Header: resp.Header, Body: string(body), Status: resp.StatusCode}
 }
 
+// Must sends a request as Do does, fails the test unless rvw answers with status want, and returns the body.
+func (p *Process) Must(method, path, body string, want int) string {
+	p.t.Helper()
+	reply := p.Do(Request{Method: method, Path: path, Body: body})
+	if reply.Status != want {
+		p.t.Fatalf("%s %s: status %d, want %d; body %s", method, path, reply.Status, want, reply.Body)
+	}
+	return reply.Body
+}
+
+// Get decodes the JSON document at path into out.
+func (p *Process) Get(path string, out any) {
+	p.t.Helper()
+	body := p.Must(http.MethodGet, path, "", http.StatusOK)
+	if err := json.Unmarshal([]byte(body), out); err != nil {
+		p.t.Fatalf("GET %s: %v; body %s", path, err, body)
+	}
+}
+
 // output collects what a process writes while the test reads it.
 type output struct {
 	buffer bytes.Buffer
@@ -288,10 +334,10 @@ func (o *output) String() string {
 	return o.buffer.String()
 }
 
-// Signal sends the process a signal.
+// Signal sends the process a signal, which does nothing once the process has ended.
 func (p *Process) Signal(signal os.Signal) {
 	p.t.Helper()
-	if err := p.cmd.Process.Signal(signal); err != nil {
+	if err := p.cmd.Process.Signal(signal); err != nil && !errors.Is(err, os.ErrProcessDone) {
 		p.t.Fatal(err)
 	}
 }

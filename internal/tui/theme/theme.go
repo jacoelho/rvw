@@ -216,8 +216,7 @@ func (t Theme) Word(c Cursor, change Change) lipgloss.Style { return t.Row(c, t.
 
 // Runs cuts a line of code where its syntax or its changed words begin and end. Without spans, all of the text is
 // plain.
-func (t Theme) Runs(c Cursor, change Change, text string, spans []highlight.Span, words []worddiff.Range) []cells.Run {
-	changed := worddiff.Bytes(text, words)
+func (t Theme) Runs(c Cursor, change Change, text string, spans []highlight.Span, changed []worddiff.Range) []cells.Run {
 	if len(spans) == 0 {
 		spans = []highlight.Span{{Text: text}}
 	}

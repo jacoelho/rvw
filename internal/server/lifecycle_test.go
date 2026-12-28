@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jacoelho/rvw/internal/gittest"
 	"github.com/jacoelho/rvw/internal/review"
 	"github.com/jacoelho/rvw/internal/server"
 )
@@ -78,6 +79,23 @@ func TestFinishDeliversThenReplies(t *testing.T) {
 		t.Error("the draft survived a delivered finish")
 	}
 	assertStopped(t, f)
+}
+
+// TestSessionEndsAfterTheReply: Run stops only once the reply that ends the session is written.
+func TestSessionEndsAfterTheReply(t *testing.T) {
+	f := newFixture(t, smallRepo(t), fixtureOptions{})
+	done, _ := f.serveRun()
+	f.sendHooked(http.MethodPost, "/api/finish", func(b []byte) (int, error) {
+		select {
+		case <-done:
+			t.Error("Run returned while the reply was written")
+		case <-time.After(500 * time.Millisecond):
+		}
+		return len(b), nil
+	}).Expect(t, http.StatusOK)
+	if r := waitRun(t, done); r.err != nil || r.outcome != server.Finished {
+		t.Errorf("Run returned %v, %v; want finished", r.outcome, r.err)
+	}
 }
 
 // TestFinishEmptyReview: a review with no comments and no summary finishes, and its result is the
@@ -551,11 +569,11 @@ func TestServeFailureEndsWithDraftKept(t *testing.T) {
 // large-file limit is cut to the quote limit, and the result states every byte not shown.
 func TestQuoteStatesBytesCutFromAHugeLine(t *testing.T) {
 	t.Parallel()
-	repo := newTestRepo(t)
-	repo.commit("base")
+	repo := gittest.NewRepo(t)
+	repo.Commit("base")
 	huge := 3 << 20
-	repo.write("huge.txt", strings.Repeat("x", huge)+"\ny\n")
-	repo.commit("head")
+	repo.Write("huge.txt", strings.Repeat("x", huge)+"\ny\n")
+	repo.Commit("head")
 	f := newFixture(t, repo, fixtureOptions{})
 	f.serveHandler()
 	f.mustStatus(f.createComment("c1", targetDTO{Target: "line", Path: "huge.txt", Side: "new", Line: 1}, "long"), http.StatusOK, "comment")

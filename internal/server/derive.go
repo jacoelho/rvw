@@ -8,6 +8,7 @@ import (
 	"strconv"
 	"sync/atomic"
 
+	"github.com/jacoelho/h"
 	"github.com/jacoelho/rvw/internal/iface"
 	"github.com/jacoelho/rvw/internal/review"
 	"github.com/jacoelho/rvw/internal/reviewapi"
@@ -71,17 +72,15 @@ func selection(raw string) (iface.Selection, error) {
 	return sel, nil
 }
 
-func (s *Server) getDerived(w http.ResponseWriter, r *http.Request, g *generation) {
+func (s *Server) getDerived(_ context.Context, g *generation, r h.Request[h.Empty]) (reviewapi.ReportPage, error) {
 	v := g.reads.derived.report.Load()
-	q, err := selection(r.URL.RawQuery)
+	q, err := selection(r.HTTP().URL.RawQuery)
 	if err != nil {
-		http.Error(w, err.Error(), http.StatusBadRequest)
-		return
+		return reviewapi.ReportPage{}, refuse(http.StatusBadRequest, err.Error())
 	}
 	page, err := v.Page(q)
 	if err != nil {
-		http.Error(w, err.Error(), http.StatusBadRequest)
-		return
+		return reviewapi.ReportPage{}, refuse(http.StatusBadRequest, err.Error())
 	}
 	out := reviewapi.ReportPage{State: reviewapi.DerivationState(v.State), Error: v.Error, Scope: v.Scope, Compared: v.Compared, Unchecked: len(v.Unchecked), Excluded: len(v.Excluded),
 		Symbols: len(v.Symbols), Diagnostics: len(v.Diagnostics), Agent: v.AgentCount(), BreakingSymbols: v.BreakingSymbols, Breaking: v.Breaking, All: v.All,
@@ -99,36 +98,27 @@ func (s *Server) getDerived(w http.ResponseWriter, r *http.Request, g *generatio
 	if next := q.Offset + len(out.Rows); next < page.Total {
 		out.Next = &next
 	}
-	s.writeJSON(w, out)
+	return out, nil
 }
 
 // getDerivedQuotes returns, for each d parameter, the quoted lines of derived change d's ranges in
 // changed files, in request order; a range in a file the change does not touch is absent.
-func (s *Server) getDerivedQuotes(w http.ResponseWriter, r *http.Request, g *generation) {
-	params := r.URL.Query()["d"]
-	if len(params) == 0 || len(params) > maxQuoteIDs {
-		http.Error(w, fmt.Sprintf("give 1 to %d d parameters", maxQuoteIDs), http.StatusBadRequest)
-		return
-	}
+func (s *Server) getDerivedQuotes(ctx context.Context, g *generation, r h.Request[h.Empty]) ([]reviewapi.InterfaceQuote, error) {
 	derived := g.reads.derived.report.Load().Symbols
-	asked := make([]iface.Derived, 0, len(params))
-	for _, p := range params {
-		k, err := strconv.Atoi(p)
-		if err != nil || k < 0 || k >= len(derived) {
-			http.Error(w, fmt.Sprintf("d %q is not a derived change index", p), http.StatusBadRequest)
-			return
-		}
-		asked = append(asked, derived[k])
-	}
-	if err := s.acquire(r.Context()); err != nil {
-		s.fail(w, r, err)
-		return
-	}
-	defer s.release()
-	quotes, err := review.QuoteDerived(r.Context(), g.snap, asked)
+	indexes, err := quoteIndexes(r, "d", "a derived change", len(derived))
 	if err != nil {
-		s.fail(w, r, err)
-		return
+		return nil, err
 	}
-	s.writeJSON(w, toInterfaceQuotesJSON(quotes))
+	if err = s.takeSlot(ctx); err != nil {
+		return nil, err
+	}
+	asked := make([]iface.Derived, len(indexes))
+	for k, i := range indexes {
+		asked[k] = derived[i]
+	}
+	quotes, err := review.QuoteDerived(ctx, g.snap, asked)
+	if err != nil {
+		return nil, err
+	}
+	return toInterfaceQuotesJSON(quotes), nil
 }

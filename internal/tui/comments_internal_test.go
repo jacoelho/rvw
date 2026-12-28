@@ -18,15 +18,22 @@ func onFile(id string, file int, version int64, body string) reviewapi.Comment {
 	}
 }
 
-func draftWith(draft uint64, comments ...reviewapi.Comment) draftLoaded {
-	return draftLoaded{generation: 1, draft: reviewapi.Draft{Draft: draft, Comments: comments}}
+// finished gives the message of a finished change to m.
+func finished(m *root, show func() tea.Cmd) { m.Update(written{show: show}) }
+
+func draftOf(m *root, d reviewapi.Draft) written {
+	return written{show: func() tea.Cmd { return m.showDraft(1, d, nil) }}
+}
+
+func draftWith(m *root, draft uint64, comments ...reviewapi.Comment) written {
+	return draftOf(m, reviewapi.Draft{Draft: draft, Comments: comments})
 }
 
 // reading returns a root with the cursor in the diff of the first file.
 func reading(t *testing.T, paths ...string) *root {
 	t.Helper()
 	m := started(t, 120, 24, paths...)
-	m.Update(fileLoaded{request: m.fileRead.number, diff: diffOf("line")})
+	loadShown(m, diffOf("line"))
 	press(m, tea.KeyTab)
 	return m
 }
@@ -61,7 +68,7 @@ func save(m *root) { send(m, tea.KeyPressMsg{Code: 's', Mod: tea.ModCtrl}) }
 func TestFailedSaveKeepsTheText(t *testing.T) {
 	t.Parallel()
 	m := reading(t, "a.go")
-	m.Update(draftWith(1, onFile("a", 0, 3, "first")))
+	m.Update(draftWith(m, 1, onFile("a", 0, 3, "first")))
 	for name, c := range map[string]struct {
 		err  error
 		want string
@@ -71,7 +78,7 @@ func TestFailedSaveKeepsTheText(t *testing.T) {
 	} {
 		press(m, ']', tea.KeyEnter, '!')
 		save(m)
-		m.Update(commentSaved{err: c.err, generation: 1})
+		finished(m, func() tea.Cmd { return m.commentSaved(1, reviewapi.Comment{}, c.err) })
 		if got := shownText(m); !strings.Contains(got, "first!") || !strings.Contains(got, c.want) {
 			t.Errorf("%s: after the failure the screen is\n%s", name, got)
 		}
@@ -82,11 +89,11 @@ func TestFailedSaveKeepsTheText(t *testing.T) {
 func TestSaveOverAnotherClientsEditAsksAgain(t *testing.T) {
 	t.Parallel()
 	m := reading(t, "a.go")
-	m.Update(draftWith(1, onFile("a", 0, 3, "first")))
+	m.Update(draftWith(m, 1, onFile("a", 0, 3, "first")))
 	press(m, ']', tea.KeyEnter, '!')
 	save(m)
-	m.Update(commentSaved{err: reviewclient.ErrStaleEdit, generation: 1})
-	m.Update(draftWith(2, onFile("a", 0, 4, "theirs")))
+	finished(m, func() tea.Cmd { return m.commentSaved(1, reviewapi.Comment{}, reviewclient.ErrStaleEdit) })
+	m.Update(draftWith(m, 2, onFile("a", 0, 4, "theirs")))
 	if got := shownText(m); !strings.Contains(got, "first!") || !strings.Contains(got, "changed elsewhere") {
 		t.Fatalf("after the stale edit the screen is\n%s", got)
 	}
@@ -98,11 +105,11 @@ func TestSaveOverAnotherClientsEditAsksAgain(t *testing.T) {
 func TestSaveOfACommentDeletedElsewhereAddsIt(t *testing.T) {
 	t.Parallel()
 	m := reading(t, "a.go")
-	m.Update(draftWith(1, onFile("a", 0, 3, "first")))
+	m.Update(draftWith(m, 1, onFile("a", 0, 3, "first")))
 	press(m, ']', tea.KeyEnter, '!')
 	save(m)
-	m.Update(commentSaved{err: reviewclient.ErrStaleEdit, generation: 1})
-	m.Update(draftWith(2))
+	finished(m, func() tea.Cmd { return m.commentSaved(1, reviewapi.Comment{}, reviewclient.ErrStaleEdit) })
+	m.Update(draftWith(m, 2))
 	if got := shownText(m); !strings.Contains(got, "first!") || !strings.Contains(got, "deleted elsewhere") {
 		t.Fatalf("after the deletion the screen is\n%s", got)
 	}
@@ -115,12 +122,12 @@ func TestOpenEditorSurvivesChangesFromElsewhere(t *testing.T) {
 	t.Parallel()
 	m := reading(t, "a.go", "b.go")
 	press(m, 'c', 'h', 'i')
-	m.Update(draftWith(5, onFile("a", 0, 1, "theirs")))
+	m.Update(draftWith(m, 5, onFile("a", 0, 1, "theirs")))
 	if got := shownText(m); !strings.Contains(got, "hi") || !strings.Contains(got, "theirs") {
 		t.Errorf("after another client's comment the screen is\n%s", got)
 	}
 	m.Update(review(2, "0.go", "a.go", "b.go"))
-	m.Update(fileLoaded{request: m.fileRead.number, diff: diffOf("line")})
+	loadShown(m, diffOf("line"))
 	if got := shownText(m); m.shown != 1 || !strings.Contains(got, "hi") || !strings.Contains(got, "ctrl+s save") {
 		t.Errorf("after a new snapshot the screen is\n%s", got)
 	}
@@ -129,12 +136,12 @@ func TestOpenEditorSurvivesChangesFromElsewhere(t *testing.T) {
 func TestCommentKeysReachOtherFiles(t *testing.T) {
 	t.Parallel()
 	m := reading(t, "a.go", "b.go", "c.go")
-	m.Update(draftWith(1, onFile("a", 0, 1, "in a"), onFile("c1", 2, 1, "first in c"), onFile("c2", 2, 1, "last in c")))
+	m.Update(draftWith(m, 1, onFile("a", 0, 1, "in a"), onFile("c1", 2, 1, "first in c"), onFile("c2", 2, 1, "last in c")))
 	at := func() string {
 		c, _ := m.diff.Comment()
 		return c.ID
 	}
-	load := func() { m.Update(fileLoaded{request: m.fileRead.number, diff: diffOf("line")}) }
+	load := func() { loadShown(m, diffOf("line")) }
 	press(m, ']', ']')
 	load()
 	if got := at(); m.shown != 2 || got != "c1" {
@@ -164,7 +171,7 @@ func TestStatusReadsAChangedDraftOnce(t *testing.T) {
 	if !m.draftAsked {
 		t.Fatal("a changed draft is not read")
 	}
-	m.Update(draftWith(4))
+	m.Update(draftWith(m, 4))
 	m.Update(status)
 	if m.draftAsked {
 		t.Error("a draft that is shown is read again")
@@ -209,7 +216,7 @@ func TestNewCommentAfterARefreshIsAboutTheFile(t *testing.T) {
 func TestEditedCommentFollowsARefresh(t *testing.T) {
 	t.Parallel()
 	m := reading(t, "a.go")
-	m.Update(draftWith(1, onFile("a", 0, 3, "first")))
+	m.Update(draftWith(m, 1, onFile("a", 0, 3, "first")))
 	press(m, ']', tea.KeyEnter, '!')
 	refreshed, moved := review(2, "a.go"), onFile("a", 0, 1, "first")
 	moved.Target.Line = 7
@@ -231,7 +238,7 @@ func TestNewCommentSaysThatItsFileLeft(t *testing.T) {
 func TestEditedCommentStaysOverItsFileAfterARefresh(t *testing.T) {
 	t.Parallel()
 	m := reading(t, "a.go", "b.go")
-	m.Update(draftWith(1, onFile("a", 0, 3, "first")))
+	m.Update(draftWith(m, 1, onFile("a", 0, 3, "first")))
 	press(m, ']', tea.KeyEnter, '!')
 	next, moved := review(2, "b.go", "renamed.go"), onFile("a", 1, 1, "first")
 	moved.Target.Path = "renamed.go"

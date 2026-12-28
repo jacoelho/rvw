@@ -13,6 +13,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jacoelho/h/htest"
+	"github.com/jacoelho/rvw/internal/gittest"
 	"github.com/jacoelho/rvw/internal/iface"
 	"github.com/jacoelho/rvw/internal/language/go/interfaces"
 	"github.com/jacoelho/rvw/internal/server"
@@ -92,14 +94,14 @@ func waitDerived(t *testing.T, f *fixture) derivationDTO {
 
 func TestDerivedInterface(t *testing.T) {
 	t.Parallel()
-	r := newTestRepo(t)
-	r.write("go.mod", "module m\n")
-	r.write("a.go", "package m\n\nfunc F() {}\n")
-	r.write("notes.txt", "x\n")
-	r.commit("base")
-	r.write("a.go", "package m\n\nfunc F(int) {}\n")
-	r.write("notes.txt", "y\n")
-	r.commit("head")
+	r := gittest.NewRepo(t)
+	r.Write("go.mod", "module m\n")
+	r.Write("a.go", "package m\n\nfunc F() {}\n")
+	r.Write("notes.txt", "x\n")
+	r.Commit("base")
+	r.Write("a.go", "package m\n\nfunc F(int) {}\n")
+	r.Write("notes.txt", "y\n")
+	r.Commit("head")
 	release := make(chan struct{})
 	asked := make(chan []string, 2)
 	ex := extractFunc(func(ctx context.Context, req iface.Request) (iface.Outcome, error) {
@@ -197,11 +199,11 @@ func TestDerivedInterface(t *testing.T) {
 func TestDerivedNothingEligible(t *testing.T) {
 	for _, name := range []string{"notes.txt", "p/p_test.go", "go.mod", "p/X.GO"} {
 		t.Run(name, func(t *testing.T) {
-			r := newTestRepo(t)
-			r.write(name, "before\n")
-			r.commit("base")
-			r.write(name, "after\n")
-			r.commit("head")
+			r := gittest.NewRepo(t)
+			r.Write(name, "before\n")
+			r.Commit("base")
+			r.Write(name, "after\n")
+			r.Commit("head")
 			f := newFixture(t, r, fixtureOptions{extractor: extractFunc(func(context.Context, iface.Request) (iface.Outcome, error) {
 				t.Error("unexpected load")
 				return iface.Outcome{}, nil
@@ -218,22 +220,22 @@ func TestDerivedNothingEligible(t *testing.T) {
 
 // spreadRepo is a change to a Go file at the root, a test-only Go package p, and a Go file in q
 // renamed to a text file in r.
-func spreadRepo(t *testing.T) *testRepo {
+func spreadRepo(t *testing.T) *gittest.Repo {
 	t.Helper()
-	r := newTestRepo(t)
-	r.write("go.mod", "module m\n")
-	r.write("a.go", "package m\n\nfunc F() {}\n")
-	r.write("p/p_test.go", "package p\n\nfunc helper() {}\n")
-	r.write("q/x.go", "package q\n\n// X is long enough for git to pair the rename.\nfunc X() {}\n")
-	r.write("go.sum", "")
-	r.write("vendor/v/v.go", "package v\n")
-	r.commit("base")
-	r.write("vendor/v/v.go", "package v\n\nfunc V() {}\n")
-	r.write("a.go", "package m\n\nfunc F(int) {}\n")
-	r.write("p/p_test.go", "package p\n\nfunc helper(int) {}\n")
-	r.remove("q/x.go")
-	r.write("r/x.txt", "package q\n\n// X is long enough for git to pair the rename.\nfunc X() {}\n")
-	r.commit("head")
+	r := gittest.NewRepo(t)
+	r.Write("go.mod", "module m\n")
+	r.Write("a.go", "package m\n\nfunc F() {}\n")
+	r.Write("p/p_test.go", "package p\n\nfunc helper() {}\n")
+	r.Write("q/x.go", "package q\n\n// X is long enough for git to pair the rename.\nfunc X() {}\n")
+	r.Write("go.sum", "")
+	r.Write("vendor/v/v.go", "package v\n")
+	r.Commit("base")
+	r.Write("vendor/v/v.go", "package v\n\nfunc V() {}\n")
+	r.Write("a.go", "package m\n\nfunc F(int) {}\n")
+	r.Write("p/p_test.go", "package p\n\nfunc helper(int) {}\n")
+	r.Remove("q/x.go")
+	r.Write("r/x.txt", "package q\n\n// X is long enough for git to pair the rename.\nfunc X() {}\n")
+	r.Commit("head")
 	return r
 }
 
@@ -265,10 +267,10 @@ func TestDerivedFailed(t *testing.T) {
 }
 
 func TestRefreshStopsDerivation(t *testing.T) {
-	r := newTestRepo(t)
-	r.write("a.go", "package m\n")
-	r.commit("base")
-	r.write("a.go", "package m\nfunc F() {}\n")
+	r := gittest.NewRepo(t)
+	r.Write("a.go", "package m\n")
+	r.Commit("base")
+	r.Write("a.go", "package m\nfunc F() {}\n")
 	asked := make(chan []string, 5)
 	stopped := make(chan struct{})
 	release := make(chan struct{})
@@ -309,7 +311,7 @@ func TestRefreshStopsDerivation(t *testing.T) {
 	}
 	f.loadSession()
 	for _, path := range []string{"b/b.go", "c/c.go"} {
-		r.write(path, "package m\n")
+		r.Write(path, "package m\n")
 		if f.refresh().Unchanged {
 			t.Fatal("no replacement")
 		}
@@ -386,9 +388,25 @@ func TestManyUncheckedDirectories(t *testing.T) {
 	}
 }
 
-type brokenResponse struct{ *httptest.ResponseRecorder }
+// writeHook is a reply whose body goes to write.
+type writeHook struct {
+	http.ResponseWriter
+	write func([]byte) (int, error)
+}
 
-func (brokenResponse) Write([]byte) (int, error) { return 0, io.ErrClosedPipe }
+func (w writeHook) Write(b []byte) (int, error) { return w.write(b) }
+
+// sendHooked serves one request in process and gives the reply's body to write.
+func (f *fixture) sendHooked(method, path string, write func([]byte) (int, error)) *htest.Response {
+	f.t.Helper()
+	req := httptest.NewRequestWithContext(f.t.Context(), method, "http://"+f.addr+path, nil)
+	req.Header.Set("Authorization", "Bearer "+f.token)
+	req.Header.Set("Rvw-Generation", fmt.Sprint(f.gen))
+	handler := f.srv.HandlerForTest(f.addr)
+	return htest.ForHandler(f.t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		handler.ServeHTTP(writeHook{w, write}, r)
+	})).Send(req)
+}
 
 func TestSessionWriteFailureStillStartsAnalysis(t *testing.T) {
 	ex := extractFunc(func(_ context.Context, req iface.Request) (iface.Outcome, error) {
@@ -398,11 +416,8 @@ func TestSessionWriteFailureStillStartsAnalysis(t *testing.T) {
 	f := newFixture(t, spreadRepo(t), fixtureOptions{extractor: ex})
 	f.serveRun()
 	f.page("")
-	req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "http://"+f.addr+"/api/session", nil)
-	req.Header.Set("Authorization", "Bearer "+f.token)
-	w := brokenResponse{httptest.NewRecorder()}
-	f.srv.HandlerForTest(f.addr).ServeHTTP(w, req)
-	if w.Code != http.StatusOK || waitDerived(t, f).State != "complete" {
+	r := f.sendHooked(http.MethodGet, "/api/session", func([]byte) (int, error) { return 0, io.ErrClosedPipe })
+	if !r.Aborted || waitDerived(t, f).State != "complete" {
 		t.Fatal("analysis depends on a successful session write")
 	}
 }
@@ -437,12 +452,12 @@ func TestAbandonDoesNotWaitForAnalysis(t *testing.T) {
 }
 
 func TestReportWireBudgetWithFalseMarks(t *testing.T) {
-	r := newTestRepo(t)
+	r := gittest.NewRepo(t)
 	lines := "package p\n" + strings.Repeat("// unchanged\n", 20)
-	r.write("p.go", lines+"var V = 0\n")
-	r.commit("base")
-	r.write("p.go", lines+"var V = 1\n")
-	r.commit("head")
+	r.Write("p.go", lines+"var V = 0\n")
+	r.Commit("base")
+	r.Write("p.go", lines+"var V = 1\n")
+	r.Commit("head")
 	ex := extractFunc(func(_ context.Context, req iface.Request) (iface.Outcome, error) {
 		site := &iface.Site{Path: "p.go", Lines: source.LineRange{Start: 1, End: 20}}
 		rows := make([]iface.Extracted, 100)

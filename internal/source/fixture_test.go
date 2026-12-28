@@ -3,110 +3,59 @@ package source_test
 import (
 	"bytes"
 	"context"
-	"errors"
 	"fmt"
-	"io"
 	"log/slog"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
-	"syscall"
 	"testing"
 
 	"github.com/jacoelho/rvw/internal/gittest"
 	"github.com/jacoelho/rvw/internal/source"
+	"github.com/jacoelho/rvw/internal/source/sourcetest"
 )
 
 // emptyTree is Git's well-known empty tree ID (SHA-1 repositories).
 const emptyTree = "4b825dc642cb6eb9a060e54bf8d69288fbee4904"
 
-// cleanEnv is the environment of the test's own git commands: an allowlist, so variables a test
-// sets with t.Setenv to attack the code under test never reach the oracle.
-var cleanEnv []string
+func TestMain(m *testing.M) { gittest.Main(m) }
 
-// TestMain isolates every git command, including those the package runs, from the user's
-// configuration, attributes and ignore files.
-func TestMain(m *testing.M) {
-	if err := gittest.Setenv(); err != nil {
-		fmt.Fprintln(os.Stderr, err)
-		os.Exit(1)
-	}
-	cleanEnv = append(gittest.Environ(), "PATH="+os.Getenv("PATH"), "TMPDIR="+os.TempDir())
-	os.Exit(m.Run())
-}
-
-// repo is a fixture repository driven by the real git executable.
-type repo struct {
-	t   testing.TB
-	dir string
-}
+// repo is a fixture repository that also answers what the tests compare snapshots with.
+type repo struct{ *gittest.Repo }
 
 func newRepo(tb testing.TB) *repo {
 	tb.Helper()
-	dir, err := filepath.EvalSymlinks(tb.TempDir())
-	if err != nil {
-		tb.Fatal(err)
-	}
-	r := &repo{t: tb, dir: dir}
-	r.git("init", "-q", "-b", "main")
-	return r
-}
-
-// git runs git in the fixture's worktree and returns stdout without the final newline.
-func (r *repo) git(args ...string) string {
-	r.t.Helper()
-	return strings.TrimSuffix(string(r.gitIn(r.dir, nil, args...)), "\n")
-}
-
-// gitIn runs git in dir with the clean environment plus extra and returns raw stdout.
-func (r *repo) gitIn(dir string, extra []string, args ...string) []byte {
-	r.t.Helper()
-	out, err := gitOutput(r.t.Context(), dir, extra, nil, args...)
-	if err != nil {
-		r.t.Fatal(err)
-	}
-	return out
-}
-
-// gitInStdin runs git in the fixture's worktree with stdin and returns raw stdout.
-func (r *repo) gitInStdin(stdin string, args ...string) []byte {
-	r.t.Helper()
-	out, err := gitOutput(r.t.Context(), r.dir, nil, strings.NewReader(stdin), args...)
-	if err != nil {
-		r.t.Fatal(err)
-	}
-	return out
-}
-
-func gitOutput(ctx context.Context, dir string, extra []string, stdin io.Reader, args ...string) ([]byte, error) {
-	cmd := exec.CommandContext(ctx, "git", args...)
-	cmd.Dir = dir
-	cmd.Stdin = stdin
-	cmd.Env = append(slices.Clone(cleanEnv), extra...)
-	var stdout, stderr bytes.Buffer
-	cmd.Stdout, cmd.Stderr = &stdout, &stderr
-	if err := cmd.Run(); err != nil {
-		return nil, fmt.Errorf("git %s in %s: %w: %s", strings.Join(args, " "), dir, err, stderr.String())
-	}
-	return stdout.Bytes(), nil
+	return &repo{gittest.NewRepo(tb)}
 }
 
 // on returns the fixture bound to t, for use from a subtest.
 func (r *repo) on(t *testing.T) *repo {
 	t.Helper()
-	return &repo{t: t, dir: r.dir}
+	return &repo{r.On(t)}
 }
 
-func (r *repo) path(rel string) string { return filepath.Join(r.dir, filepath.FromSlash(rel)) }
-
-func (r *repo) write(rel, content string) {
-	r.t.Helper()
-	if err := writeFile(r.path(rel), content); err != nil {
-		r.t.Fatal(err)
+// uncommittedTree computes the worktree's uncommitted tree independently of any index stat
+// cache: a fresh private index loaded from HEAD (or empty when HEAD is unborn) has no stat data,
+// so git add -A hashes every file and the tree reflects the worktree's content exactly.
+func (r *repo) uncommittedTree(worktree string) string {
+	r.TB.Helper()
+	wt := r.At(worktree)
+	env := []string{"GIT_INDEX_FILE=" + filepath.Join(r.TB.TempDir(), "index")}
+	from := "HEAD"
+	if !wt.Succeeds("rev-parse", "--verify", "--quiet", "HEAD") {
+		from = "--empty"
 	}
+	wt.Raw(env, "read-tree", from)
+	wt.Raw(env, "add", "-A")
+	return strings.TrimSpace(string(wt.Raw(env, "write-tree")))
+}
+
+// resolve opens dir and resolves src in it.
+func resolve(t *testing.T, dir string, src source.Source) *source.Snapshot {
+	t.Helper()
+	return sourcetest.Resolve(t, sourcetest.Open(t, dir), src)
 }
 
 func writeFile(p, content string) error {
@@ -116,45 +65,15 @@ func writeFile(p, content string) error {
 	return os.WriteFile(p, []byte(content), 0o644)
 }
 
-func (r *repo) remove(rel string) {
-	r.t.Helper()
-	if err := os.Remove(r.path(rel)); err != nil {
-		r.t.Fatal(err)
-	}
-}
-
-// commit stages everything and commits, returning the commit ID.
-func (r *repo) commit(msg string) string {
-	r.t.Helper()
-	r.git("add", "-A")
-	r.git("commit", "-q", "--allow-empty", "--no-verify", "-m", msg)
-	return r.git("rev-parse", "HEAD")
-}
-
 func (r *repo) tree(rev string) string {
-	r.t.Helper()
-	return r.git("rev-parse", "--verify", rev+"^{tree}")
-}
-
-// uncommittedTree computes the worktree's uncommitted tree independently of any index stat
-// cache: a fresh private index loaded from HEAD (or empty when HEAD is unborn) has no stat data,
-// so git add -A hashes every file and the tree reflects the worktree's content exactly.
-func (r *repo) uncommittedTree(worktree string) string {
-	r.t.Helper()
-	env := []string{"GIT_INDEX_FILE=" + filepath.Join(r.t.TempDir(), "index")}
-	if _, err := gitOutput(r.t.Context(), worktree, nil, nil, "rev-parse", "--verify", "--quiet", "HEAD"); err == nil {
-		r.gitIn(worktree, env, "read-tree", "HEAD")
-	} else {
-		r.gitIn(worktree, env, "read-tree", "--empty")
-	}
-	r.gitIn(worktree, env, "add", "-A")
-	return strings.TrimSpace(string(r.gitIn(worktree, env, "write-tree")))
+	r.TB.Helper()
+	return r.Git("rev-parse", "--verify", rev+"^{tree}")
 }
 
 // treePaths lists the paths in a tree.
 func (r *repo) treePaths(tree string) []string {
-	r.t.Helper()
-	out := r.gitIn(r.dir, nil, "ls-tree", "-r", "-z", "--name-only", tree)
+	r.TB.Helper()
+	out := r.Raw(nil, "ls-tree", "-r", "-z", "--name-only", tree)
 	return splitZ(out)
 }
 
@@ -166,31 +85,7 @@ func splitZ(out []byte) []string {
 	return strings.Split(s, "\x00")
 }
 
-// open opens dir with the package under test and closes it at cleanup.
-func open(t *testing.T, dir string) *source.Repo {
-	t.Helper()
-	repo, err := source.Open(t.Context(), dir)
-	if err != nil {
-		t.Fatalf("Open(%s): %v", dir, err)
-	}
-	t.Cleanup(func() {
-		if err := repo.Close(); err != nil {
-			t.Errorf("Close: %v", err)
-		}
-	})
-	return repo
-}
-
 var quiet = slog.New(slog.DiscardHandler)
-
-func resolve(t *testing.T, dir string, src source.Source) *source.Snapshot {
-	t.Helper()
-	snap, err := open(t, dir).Resolve(t.Context(), quiet, src)
-	if err != nil {
-		t.Fatalf("Resolve(%s) in %s: %v", src, dir, err)
-	}
-	return snap
-}
 
 // change is one changed file as git's name-status output reports it.
 type change struct {
@@ -204,8 +99,8 @@ func (c change) String() string { return fmt.Sprintf("%c %q -> %q", c.Status, c.
 // gitChanges is the oracle for a snapshot's changed files: git diff-tree with the rename
 // options of the snapshot diff command, in git's order.
 func (r *repo) gitChanges(base, head string) []change {
-	r.t.Helper()
-	fields := splitZ(r.gitIn(r.dir, nil, "diff-tree", "-r", "-z", "-M", "-l1000", "--name-status", base, head))
+	r.TB.Helper()
+	fields := splitZ(r.Raw(nil, "diff-tree", "-r", "-z", "-M", "-l1000", "--name-status", base, head))
 	var out []change
 	for i := 0; i < len(fields); {
 		st := fields[i][0]
@@ -238,24 +133,24 @@ func snapshotChanges(snap *source.Snapshot) []change {
 
 // checkSnapshot compares a snapshot's trees and changed files with git's.
 func (r *repo) checkSnapshot(snap *source.Snapshot, wantBase, wantHead string) {
-	r.t.Helper()
+	r.TB.Helper()
 	if snap.BaseTree() != wantBase {
-		r.t.Errorf("base tree = %s, want %s", snap.BaseTree(), wantBase)
+		r.TB.Errorf("base tree = %s, want %s", snap.BaseTree(), wantBase)
 	}
 	if snap.HeadTree() != wantHead {
-		r.t.Errorf("head tree = %s, want %s", snap.HeadTree(), wantHead)
+		r.TB.Errorf("head tree = %s, want %s", snap.HeadTree(), wantHead)
 	}
 	got, want := snapshotChanges(snap), r.gitChanges(wantBase, wantHead)
 	if !slices.Equal(got, want) {
-		r.t.Errorf("changed files:\n got %v\nwant %v", got, want)
+		r.TB.Errorf("changed files:\n got %v\nwant %v", got, want)
 	}
 }
 
 // numstat is git's line counts keyed by "old\x00new", with the unrenamed side's path filled in
 // from the changed-file list.
 func (r *repo) numstat(base, head string) map[string]source.LineCount {
-	r.t.Helper()
-	out := string(r.gitIn(r.dir, nil, "diff-tree", "-r", "-z", "-M", "-l1000", "--numstat", base, head))
+	r.TB.Helper()
+	out := string(r.Raw(nil, "diff-tree", "-r", "-z", "-M", "-l1000", "--numstat", base, head))
 	byPath := map[string]change{}
 	for _, c := range r.gitChanges(base, head) {
 		if c.Status != 'R' {
@@ -298,20 +193,15 @@ func blobLines(data []byte) []string {
 	return strings.Split(strings.TrimSuffix(s, "\n"), "\n")
 }
 
-func (r *repo) blob(rev, path string) []byte {
-	r.t.Helper()
-	return r.gitIn(r.dir, nil, "cat-file", "blob", rev+":"+path)
-}
-
 func (r *repo) objectID(rev, path string) string {
-	r.t.Helper()
-	return r.git("rev-parse", "--verify", rev+":"+path)
+	r.TB.Helper()
+	return r.Git("rev-parse", "--verify", rev+":"+path)
 }
 
 // mode returns the tree entry mode of path at rev.
 func (r *repo) mode(rev, path string) source.FileMode {
-	r.t.Helper()
-	out := r.gitIn(r.dir, nil, "ls-tree", "-z", rev, "--", path)
+	r.TB.Helper()
+	out := r.Raw(nil, "ls-tree", "-z", rev, "--", path)
 	mode, _, _ := strings.Cut(string(out), " ")
 	return source.FileMode(mode)
 }
@@ -375,18 +265,6 @@ func checkSideRange(t *testing.T, name string, hi int, side, lines []string, sta
 	}
 }
 
-// fileIndex finds the snapshot index of the changed file with display path p.
-func fileIndex(t *testing.T, snap *source.Snapshot, p string) int {
-	t.Helper()
-	for i := range snap.FileCount() {
-		if f := snap.File(i); f.Path() == p {
-			return i
-		}
-	}
-	t.Fatalf("no changed file %q in snapshot", p)
-	return -1
-}
-
 // linesOf returns the texts of snap.Lines, keeping up to LargeBytes of each line.
 func linesOf(ctx context.Context, snap *source.Snapshot, i int, side source.Side, from, to int) ([]string, error) {
 	quotes, err := snap.Lines(ctx, i, side, []source.LineRange{{Start: from, End: to}}, source.LargeBytes)
@@ -399,55 +277,4 @@ func linesOf(ctx context.Context, snap *source.Snapshot, i int, side source.Side
 		texts[k] = l.Text
 	}
 	return texts, err
-}
-
-// branchSource is source.Branch for a base ref the test knows is valid.
-func branchSource(tb testing.TB, baseRef string, head source.Head) source.Source {
-	tb.Helper()
-	src, err := source.Branch(baseRef, head)
-	if err != nil {
-		tb.Fatal(err)
-	}
-	return src
-}
-
-// logGitPIDs makes each git command the package runs whose arguments match pattern, a sh case
-// pattern over " $* ", append its process ID to the returned log first. The shim then execs git,
-// which keeps the ID, so the logged ID is git's own. Not for parallel tests: it changes PATH.
-func logGitPIDs(t *testing.T, pattern string) string {
-	t.Helper()
-	return shimGit(t, pattern+`) echo $$ >> "$LOG";;`)
-}
-
-// readPIDs returns the process IDs logged at path. Finding none fails the test, so a check over
-// them cannot pass on an empty list.
-func readPIDs(t *testing.T, path string) []int {
-	t.Helper()
-	data, err := os.ReadFile(path)
-	if err != nil && !errors.Is(err, os.ErrNotExist) {
-		t.Fatal(err)
-	}
-	var pids []int
-	for f := range strings.FieldsSeq(string(data)) {
-		pid, err := strconv.Atoi(f)
-		if err != nil {
-			t.Fatalf("PID log %s: %v", path, err)
-		}
-		pids = append(pids, pid)
-	}
-	if len(pids) == 0 {
-		t.Fatal("no git process was logged; the check would prove nothing")
-	}
-	return pids
-}
-
-// processesGone fails the test for each of pids that still exists. A child that exited but was
-// never waited for is a zombie, which still exists, so this also checks that each was reaped.
-func processesGone(t *testing.T, pids []int) {
-	t.Helper()
-	for _, pid := range pids {
-		if err := syscall.Kill(pid, 0); !errors.Is(err, syscall.ESRCH) {
-			t.Errorf("git process %d still exists (kill 0: %v)", pid, err)
-		}
-	}
 }

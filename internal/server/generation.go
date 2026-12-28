@@ -2,13 +2,14 @@ package server
 
 import (
 	"context"
-	"fmt"
 	"net/http"
 	"strconv"
 	"sync"
 	"sync/atomic"
 	"time"
 
+	"github.com/jacoelho/h"
+	"github.com/jacoelho/h/problem"
 	"github.com/jacoelho/rvw/internal/review"
 	"github.com/jacoelho/rvw/internal/reviewapi"
 	"github.com/jacoelho/rvw/internal/round"
@@ -37,72 +38,16 @@ type generation struct {
 	logged    bool
 }
 
-// bound serves h for the current generation, if the request names it. Holding refreshMu shared,
-// no refresh runs until h returns.
-func (s *Server) bound(h func(http.ResponseWriter, *http.Request, *generation)) http.HandlerFunc {
-	return func(w http.ResponseWriter, r *http.Request) {
-		s.refreshMu.RLock()
-		defer s.refreshMu.RUnlock()
-		g := s.gen.Load()
-		if !s.sameGeneration(w, r, g) {
-			return
-		}
-		h(w, r, g)
-	}
-}
-
-// asking serves h, which asks a language server, for the generation the client names. A server can take
-// minutes, so neither a refresh nor the file slots wait for it: h has a slot of its own and can answer about
-// a generation that a refresh replaced, whose snapshot still reads.
-func (s *Server) asking(h func(http.ResponseWriter, *http.Request, *generation)) http.HandlerFunc {
-	return func(w http.ResponseWriter, r *http.Request) {
-		g := s.gen.Load()
-		if !s.sameGeneration(w, r, g) {
-			return
-		}
-		select {
-		case s.questions <- struct{}{}:
-			defer func() { <-s.questions }()
-			h(w, r, g)
-		case <-r.Context().Done():
-			s.fail(w, r, fmt.Errorf("wait for a language server: %w", context.Cause(r.Context())))
-		}
-	}
-}
-
-// loading serves h, the session document, for the current generation: a client loads whichever is
-// current, so it names none.
-func (s *Server) loading(h func(http.ResponseWriter, *http.Request, *generation)) http.HandlerFunc {
-	return func(w http.ResponseWriter, r *http.Request) {
-		s.refreshMu.RLock()
-		defer s.refreshMu.RUnlock()
-		h(w, r, s.gen.Load())
-	}
-}
-
-// draftOnly adapts a handler that uses the session but no generation's facts to bound.
-func draftOnly(h http.HandlerFunc) func(http.ResponseWriter, *http.Request, *generation) {
-	return func(w http.ResponseWriter, r *http.Request, _ *generation) { h(w, r) }
-}
-
-// sameGeneration reports whether r names g. Otherwise it replies: 400 when r names none, 409 with
-// the current generation when r names another.
-func (s *Server) sameGeneration(w http.ResponseWriter, r *http.Request, g *generation) bool {
+// namedBy reports whether r names g, or why not: 400 when r names no generation, 409 with g's id when it names another.
+func (g *generation) namedBy(r *http.Request) (refusal problem.Problem, ok bool) {
 	v := r.Header.Get(reviewapi.GenerationHeader)
 	if v == "" {
-		http.Error(w, "send "+reviewapi.GenerationHeader+", the generation the client shows", http.StatusBadRequest)
-		return false
+		return problem.Problem{Status: http.StatusBadRequest, Title: "send " + reviewapi.GenerationHeader + ", the generation the client shows"}, false
 	}
-	if id, err := strconv.ParseUint(v, 10, 64); err == nil && id == g.id {
-		return true
+	if id, err := strconv.ParseUint(v, 10, 64); err != nil || id != g.id {
+		return stale(g.id), false
 	}
-	stale(w, g.id)
-	return false
-}
-
-func stale(w http.ResponseWriter, current uint64) {
-	w.Header().Set(reviewapi.GenerationHeader, strconv.FormatUint(current, 10))
-	http.Error(w, "the review moved to a new snapshot; reload", http.StatusConflict)
+	return problem.Problem{}, true
 }
 
 func toMovedJSON(moved []review.Moved) []reviewapi.Moved {
@@ -117,22 +62,24 @@ func toMovedJSON(moved []review.Moved) []reviewapi.Moved {
 // It holds refreshMu exclusively, so it waits for the bound requests in progress and holds new
 // ones until the new generation is current. Its own request names the generation it refreshes, so
 // two clients refresh once.
-func (s *Server) postRefresh(w http.ResponseWriter, r *http.Request) {
+func (s *Server) postRefresh(ctx context.Context, r h.Request[h.Empty]) (h.Response[reviewapi.Refresh], error) {
+	var none h.Response[reviewapi.Refresh]
 	if s.cfg.Refresh == nil {
-		http.Error(w, "this review cannot be refreshed", http.StatusNotImplemented)
-		return
+		return none, refuse(http.StatusNotImplemented, "this review cannot be refreshed")
 	}
+	stopOld := func() {}
 	s.refreshMu.Lock()
+	defer func() {
+		s.refreshMu.Unlock()
+		stopOld()
+	}()
 	old := s.gen.Load()
-	if !s.sameGeneration(w, r, old) {
-		s.refreshMu.Unlock()
-		return
+	if refusal, ok := old.namedBy(r.HTTP()); !ok {
+		return none, problem.Error(refusal)
 	}
-	res, err := s.cfg.Refresh(r.Context())
+	res, err := s.cfg.Refresh(ctx)
 	if err != nil {
-		s.refreshMu.Unlock()
-		s.fail(w, r, err)
-		return
+		return none, s.unlessEnded(ctx, err)
 	}
 	snap := res.Snapshot
 	var next *generation
@@ -142,14 +89,11 @@ func (s *Server) postRefresh(w http.ResponseWriter, r *http.Request) {
 	} else {
 		next = s.newGeneration(old.id+1, snap, s.newPrior(snap), s.newReads(snap), res.Moved)
 		s.startReads(next) //nolint:contextcheck // The reads outlive the request, under Run's context.
+		stopOld = old.reads.stop
 	}
 	s.gen.Store(next)
 	s.arranged.Add(1)
-	s.refreshMu.Unlock()
-	if !res.Unchanged {
-		old.reads.stop()
-	}
-	s.writeJSON(w, reviewapi.Refresh{Unchanged: res.Unchanged, Generation: next.id, Moved: toMovedJSON(res.Moved)})
+	return h.OK(reviewapi.Refresh{Unchanged: res.Unchanged, Generation: next.id, Moved: toMovedJSON(res.Moved)}), nil
 }
 
 // checkChanged runs g's change check unless one is running, a refresh is, g is no longer current,

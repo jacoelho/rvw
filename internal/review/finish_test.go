@@ -5,14 +5,12 @@ import (
 	"errors"
 	"io/fs"
 	"os"
-	"os/exec"
-	"path/filepath"
 	"reflect"
-	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
 
+	"github.com/jacoelho/rvw/internal/gittest"
 	"github.com/jacoelho/rvw/internal/review"
 )
 
@@ -62,7 +60,7 @@ func TestFailedBuildReopensTheSession(t *testing.T) {
 	t.Run("quote error", func(t *testing.T) {
 		t.Parallel()
 		s, st, fx := startQuoting(t)
-		restore := fx.hideBlob(t, "HEAD:"+pathA)
+		restore := fx.git.HideBlob("HEAD", pathA)
 		var d counter
 		if err := second(s.Finish(t.Context(), d.deliver)); err == nil {
 			t.Fatal("Finish with the quoted blob missing = nil; want an error")
@@ -152,73 +150,8 @@ func TestDeliveringRejectsMutations(t *testing.T) {
 	}
 }
 
-// gatedGit puts a git shim first on PATH. While the gate file exists, every patch command (one
-// with a standalone -p) and every cat-file start appends a line to the log and waits until the
-// gate is removed; every other command runs the real git at once. The gate starts open; hold
-// creates it.
-//
-// It sets PATH for the whole process, so its tests cannot run in parallel.
-type gatedGit struct {
-	t         *testing.T
-	gate, log string
-}
-
-func newGatedGit(t *testing.T) *gatedGit {
-	t.Helper()
-	gitPath, err := exec.LookPath("git")
-	if err != nil {
-		t.Fatal(err)
-	}
-	dir := t.TempDir()
-	g := &gatedGit{t: t, gate: filepath.Join(dir, "gate"), log: filepath.Join(dir, "log")}
-	script := "#!/bin/sh\n" +
-		"case \" $* \" in *\" -p \"*|*\" cat-file \"*)\n" +
-		"  if [ -e '" + g.gate + "' ]; then\n" +
-		"    echo x >> '" + g.log + "'\n" +
-		"    while [ -e '" + g.gate + "' ]; do sleep 0.05; done\n" +
-		"  fi;;\n" +
-		"esac\n" +
-		"exec '" + gitPath + "' \"$@\"\n"
-	if err := os.WriteFile(filepath.Join(dir, "git"), []byte(script), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
-	t.Cleanup(g.release)
-	return g
-}
-
-func (g *gatedGit) hold() {
-	g.t.Helper()
-	if err := os.WriteFile(g.gate, nil, 0o600); err != nil {
-		g.t.Fatal(err)
-	}
-}
-
-func (g *gatedGit) release() {
-	if err := os.Remove(g.gate); err != nil && !os.IsNotExist(err) {
-		g.t.Error(err)
-	}
-}
-
-// waitHeld waits until n patch commands have reached the gate.
-func (g *gatedGit) waitHeld(n int) {
-	g.t.Helper()
-	deadline := time.Now().Add(wait)
-	for {
-		data, err := os.ReadFile(g.log)
-		if err != nil && !os.IsNotExist(err) {
-			g.t.Fatal(err)
-		}
-		held := strings.Count(string(data), "\n")
-		if held >= n {
-			return
-		}
-		if time.Now().After(deadline) {
-			g.t.Fatalf("%d patch commands reached the gate; want %d", held, n)
-		}
-		time.Sleep(10 * time.Millisecond)
-	}
-}
+// reviewGit matches the git commands that read a patch or a blob.
+const reviewGit = `*" -p "*|*" cat-file "*`
 
 // within runs fn and fails the test if it does not return in time, naming the call that blocked.
 func within[T any](t *testing.T, name string, fn func() T) T {
@@ -232,18 +165,18 @@ func within[T any](t *testing.T, name string, fn func() T) T {
 // it runs without the session lock; other mutations, View and End answer meanwhile, and a
 // validation that outlasts the session does not commit.
 //
-// Not parallel: gatedGit sets PATH for the process.
+// Not parallel: the gate sets PATH for the process.
 func TestValidationDoesNotHoldTheSession(t *testing.T) {
-	g := newGatedGit(t)
+	g := gittest.NewGate(t, reviewGit)
 	fx := newFixture(t)
 	s, st := fx.start(t, t.TempDir(), review.NewSeed())
-	g.hold()
+	g.Hold()
 	held := make(chan error, 1)
 	go func() {
 		_, err := s.CreateComment(t.Context(), "held", on(t, s, line(pathA, review.New, 2)), "late")
 		held <- err
 	}()
-	g.waitHeld(1)
+	g.WaitHeld(1)
 
 	// None of these runs a patch command, so none waits at the gate unless it waits for the lock.
 	if err := within(t, "SetSummary", func() error { return s.SetSummary("sum") }); err != nil {
@@ -263,7 +196,7 @@ func TestValidationDoesNotHoldTheSession(t *testing.T) {
 		t.Errorf("End = %v; want EndedByEnd", got)
 	}
 
-	g.release()
+	g.Release()
 	if err := recv(t, held, "the held CreateComment"); !errors.Is(err, review.ErrEnded) {
 		t.Errorf("CreateComment whose validation outlasted the session = %v; want ErrEnded", err)
 	}
@@ -387,26 +320,26 @@ func TestAbandonAnOpenSession(t *testing.T) {
 // session ends as interrupted. The gate holds the build's first blob read, so Abandon lands in
 // that window deterministically.
 //
-// Not parallel: gatedGit sets PATH for the process.
+// Not parallel: the gate sets PATH for the process.
 func TestAbandonWhileTheResultIsBuilt(t *testing.T) {
-	g := newGatedGit(t)
+	g := gittest.NewGate(t, reviewGit)
 	s, st, fx := startQuoting(t)
 	// A failed blob read discards the object reader, so the build below starts a fresh cat-file,
 	// which the gate holds.
-	restore := fx.hideBlob(t, "HEAD:"+pathA)
+	restore := fx.git.HideBlob("HEAD", pathA)
 	if _, err := s.Result(t.Context()); err == nil {
 		t.Fatal("Result with the quoted blob missing = nil; want an error")
 	}
 	restore()
 	draft := readFile(t, st.Path())
-	g.hold()
+	g.Hold()
 	var d counter
 	finished := make(chan error, 1)
 	go func() { finished <- second(s.Finish(t.Context(), d.deliver)) }()
-	g.waitHeld(1)
+	g.WaitHeld(1)
 
 	abandonTwice(t, s, review.FateInterrupted)
-	g.release()
+	g.Release()
 	if err := recv(t, finished, "Finish"); !errors.Is(err, review.ErrEnded) {
 		t.Errorf("Finish whose build was abandoned = %v; want ErrEnded", err)
 	}

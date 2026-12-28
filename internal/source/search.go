@@ -99,36 +99,15 @@ func (s *Snapshot) Search(ctx context.Context, n SearchText) (SearchResult, erro
 	if n.text == "" {
 		return SearchResult{}, fmt.Errorf("%w: empty", ErrInvalidSearchText)
 	}
-	paths := map[string][]string{}
-	index := map[string]map[string]int{s.headTree: {}, s.baseTree: {}}
-	for i, f := range s.files {
-		if f.Missing || f.Submodule() || f.modeOnly() {
-			continue
-		}
-		tree, path, blob := s.headTree, f.NewPath, f.NewBlob
-		if path == "" {
-			tree, path, blob = s.baseTree, f.OldPath, f.OldBlob
-		}
-		if s.sizes[blob] > LargeBytes {
-			continue
-		}
-		paths[tree] = append(paths[tree], path)
-		index[tree][path] = i
-	}
-
 	searchCtx, cancel := context.WithTimeoutCause(ctx, searchBudget, errSearchBudget)
 	defer cancel()
 	var res SearchResult
 	var used int64
-	var err error
-	for _, tree := range []string{s.headTree, s.baseTree} {
-		err = pathspecBatches(paths[tree], func(batch []string) error {
-			return s.grepText(searchCtx, n, tree, batch, index[tree], &res.Matches, &used)
-		})
-		if err != nil {
-			break
-		}
-	}
+	err := s.displayedBatches(func(_ int, f ChangedFile) bool {
+		return !f.Missing && !f.Submodule() && !f.modeOnly() && s.sizes[f.SideBlob(f.displayedSide()).ID] <= LargeBytes
+	}, func(tree string, paths []string, index map[string]int) error {
+		return s.grepText(searchCtx, n, tree, paths, index, &res.Matches, &used)
+	})
 	if err != nil {
 		switch {
 		case ctx.Err() != nil:
@@ -178,7 +157,7 @@ func (s *Snapshot) grepText(ctx context.Context, n SearchText, tree string, path
 			return nil
 		})
 	}, args...)
-	if ge, ok := errors.AsType[*gitError](err); ok && ge.exitCode() == 1 {
+	if exitedWith(err, 1) {
 		return nil // no line matched in any file
 	}
 	return err

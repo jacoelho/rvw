@@ -1,7 +1,7 @@
 package tui
 
 import (
-	"slices"
+	"net/http"
 	"strings"
 	"testing"
 	"time"
@@ -28,8 +28,20 @@ func lacks(t *testing.T, m *root, step, unwanted string) {
 	}
 }
 
+// replyTo returns the message of a reply to the last request of a read.
+func replyTo[T any](r *read, show func(T, error) tea.Cmd, v T, err error) replied {
+	return replied{to: r, number: r.number, show: func() tea.Cmd { return show(v, err) }}
+}
+
+// runSlow gives the message that follows when the read that cmd starts takes long.
+func runSlow(m *root, cmd tea.Cmd) {
+	if cmds, ok := cmd().(tea.BatchMsg); ok {
+		m.Update(cmds[1]())
+	}
+}
+
 func loadShown(m *root, diff reviewapi.FileDiff) {
-	m.Update(fileLoaded{request: m.fileRead.number, diff: diff})
+	m.Update(replyTo(&m.fileRead, m.showFile, diff, nil))
 }
 
 func TestViewedChangesOnlyAfterTheServerSaved(t *testing.T) {
@@ -37,9 +49,13 @@ func TestViewedChangesOnlyAfterTheServerSaved(t *testing.T) {
 	m := reading(t, "a.go", "b.go", "c.go")
 	press(m, 'v')
 	has(t, m, "before the reply", "0/3 viewed")
-	m.Update(viewedSaved{generation: 1, files: []int{0}, viewed: true, next: true, err: testError("disk full")})
+	finished(m, func() tea.Cmd {
+		return m.viewedSaved(viewedMark{generation: 1, files: []int{0}, viewed: true, next: true}, testError("disk full"))
+	})
 	has(t, m, "after a failure", "0/3 viewed", "Not saved: disk full")
-	m.Update(viewedSaved{generation: 1, files: []int{0}, viewed: true, next: true})
+	finished(m, func() tea.Cmd {
+		return m.viewedSaved(viewedMark{generation: 1, files: []int{0}, viewed: true, next: true}, nil)
+	})
 	has(t, m, "after the reply", "1/3 viewed")
 	if m.wanted != 1 || m.focus != panelDiff {
 		t.Errorf("after the reply file %d and panel %d have the human, want file 1 in the diff", m.wanted, m.focus)
@@ -50,11 +66,15 @@ func TestViewedReplyDoesNotMoveAHumanWhoWentOn(t *testing.T) {
 	t.Parallel()
 	m := reading(t, "a.go", "b.go", "c.go")
 	press(m, 'v', 'j', 'j')
-	m.Update(viewedSaved{generation: 1, files: []int{0}, viewed: true, next: true})
+	finished(m, func() tea.Cmd {
+		return m.viewedSaved(viewedMark{generation: 1, files: []int{0}, viewed: true, next: true}, nil)
+	})
 	if m.wanted != 2 {
 		t.Errorf("the late reply went to file %d, want to stay on 2", m.wanted)
 	}
-	m.Update(viewedSaved{generation: 9, files: []int{2}, viewed: true, next: true})
+	finished(m, func() tea.Cmd {
+		return m.viewedSaved(viewedMark{generation: 9, files: []int{2}, viewed: true, next: true}, nil)
+	})
 	has(t, m, "a reply for another snapshot", "1/3 viewed")
 }
 
@@ -84,7 +104,7 @@ func TestLastRoundIsSummedUpAndMarked(t *testing.T) {
 	has(t, m, "an unchanged file", "reviewed, unchanged")
 	next()
 	has(t, m, "a file reviewed with whitespace hidden", "reviewed with whitespace hidden")
-	m.Update(whitespaceSaved{generation: 1, hide: true})
+	finished(m, func() tea.Cmd { return m.whitespaceSaved(1, true, nil) })
 	has(t, m, "whitespace hidden again", "reviewed, unchanged")
 	next()
 	has(t, m, "a new file", "new since review")
@@ -108,10 +128,10 @@ func TestFilesChangedSinceTheyWereViewedInThisReview(t *testing.T) {
 	has(t, m, "the changed file", "since previous view, a: all")
 	m.Update(statusLoaded{status: reviewapi.Status{Generation: 1, CountsDone: true, Counts: []reviewapi.FileCount{{I: 0, Added: 3, Deleted: 2}}}})
 	has(t, m, "the counts of the shown changes", "+1 of +3 -2")
-	m.Update(viewedSaved{generation: 1, files: []int{0}, viewed: true})
+	finished(m, func() tea.Cmd { return m.viewedSaved(viewedMark{generation: 1, files: []int{0}, viewed: true}, nil) })
 	lacks(t, m, "the changed file viewed again", "since you viewed it")
 	has(t, m, "the changed file viewed again", "since previous view, a: all", "1/2 viewed")
-	m.Update(viewedSaved{generation: 1, files: []int{0}})
+	finished(m, func() tea.Cmd { return m.viewedSaved(viewedMark{generation: 1, files: []int{0}}, nil) })
 	has(t, m, "the mark removed", "1 file changed since you viewed it.")
 	press(m, tea.KeyEscape, 'j')
 	loadShown(m, diffOf("x"))
@@ -208,7 +228,7 @@ func TestCommentOnOldCodeIsShownAtItsLine(t *testing.T) {
 	loadShown(m, since)
 	old := onFile("o", 0, 1, "why gone")
 	old.Target.Side = reviewapi.Old
-	m.Update(draftWith(1, old))
+	m.Update(draftWith(m, 1, old))
 	press(m, tea.KeyTab, '[')
 	if got := m.scopeOf(0); got != reviewapi.ScopeAll || !m.fileRead.waiting {
 		t.Fatalf("[ on a comment about old code leaves scope %q, asked again: %v", got, m.fileRead.waiting)
@@ -255,12 +275,12 @@ func TestRefreshSaysWhenNothingChanged(t *testing.T) {
 	m := reading(t, "a.go")
 	press(m, 'r')
 	has(t, m, "while refreshing", "Refreshing…")
-	m.Update(refreshed{reply: reviewapi.Refresh{Generation: 1, Unchanged: true}})
+	finished(m, func() tea.Cmd { return m.refreshed(reviewapi.Refresh{Generation: 1, Unchanged: true}, nil) })
 	has(t, m, "the same change", "Nothing changed")
 	if m.reloading {
 		t.Error("an unchanged review is loaded again")
 	}
-	m.Update(refreshed{reply: reviewapi.Refresh{Generation: 2}})
+	finished(m, func() tea.Cmd { return m.refreshed(reviewapi.Refresh{Generation: 2}, nil) })
 	if !m.reloading {
 		t.Error("a new snapshot is not loaded")
 	}
@@ -282,10 +302,11 @@ func TestEarlierCommentIsCopiedOnce(t *testing.T) {
 	press(m, tea.KeyTab, tea.KeyDown)
 	has(t, m, "on the earlier comment", "rename this", "current  new 1", "enter still applies")
 	press(m, tea.KeyEnter)
-	m.Update(earlierCopied{generation: 1, comment: reviewapi.Comment{
+	copied := reviewapi.Comment{
 		ID: "n1", File: &file, Author: reviewapi.Human, Body: "rename this", CopiedFrom: "e1", Version: 1,
 		Target: reviewapi.Target{Kind: reviewapi.TargetLine, Path: "a.go", Side: reviewapi.New, Line: 1},
-	}})
+	}
+	finished(m, func() tea.Cmd { return m.earlierCopied(1, copied, nil) })
 	has(t, m, "after the copy", "Copied the comment", "current, copied", "1 comment")
 	press(m, tea.KeyEnter)
 	has(t, m, "a second copy", "in your review already")
@@ -314,19 +335,17 @@ func TestViewedOnAHeadingIsForAllItsFiles(t *testing.T) {
 	msg.arrangement.Rows[1].Depth, msg.arrangement.Rows[2].Depth = 1, 1
 	msg.session.Viewed = []int{0}
 	m.Update(msg)
+	asked := serving(t, m, func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusNoContent) })
 	press(m, tea.KeyUp)
-	for _, want := range []struct {
-		text   string
-		viewed bool
-	}{{"2/2 viewed", true}, {"0/2 viewed", false}} {
+	for _, want := range []struct{ text, request string }{
+		{"2/2 viewed", `PUT /api/viewed {"files":[0,1],"viewed":true}`},
+		{"0/2 viewed", `PUT /api/viewed {"files":[0,1],"viewed":false}`},
+	} {
 		press(m, 'v')
-		reply := m.writes.running()
-		saved, ok := reply.(viewedSaved)
-		if !ok || saved.viewed != want.viewed || !slices.Equal(saved.files, []int{0, 1}) {
-			t.Fatalf("v on the heading sends %+v, want both files with viewed %v", reply, want.viewed)
+		m.Update(m.writes.running())
+		if got := (*asked)[len(*asked)-1]; got != want.request {
+			t.Fatalf("v on the heading sends %s, want %s", got, want.request)
 		}
-		saved.err = nil
-		m.Update(written{saved})
 		has(t, m, "after the reply", want.text)
 	}
 }

@@ -16,7 +16,6 @@ import (
 	"github.com/jacoelho/rvw/internal/tui/lineedit"
 	"github.com/jacoelho/rvw/internal/tui/rows"
 	"github.com/jacoelho/rvw/internal/tui/theme"
-	"github.com/jacoelho/rvw/internal/worddiff"
 )
 
 // Ask is what the text needs from the server.
@@ -339,16 +338,12 @@ func (m *Model) draw(t theme.Theme, r *row, cursor theme.Cursor) string {
 	return t.Meter.Line(line, 0, m.width, quiet)
 }
 
-// marked cuts a path where its matched parts, in UTF-16 offsets, begin and end.
+// marked cuts a path where its matched parts, in bytes, begin and end.
 func marked(t theme.Theme, cursor theme.Cursor, text string, parts [][2]int) []cells.Run {
 	plain, strong := t.Row(cursor, t.Text), t.Row(cursor, t.Strong)
-	ranges := make([]worddiff.Range, len(parts))
-	for i, p := range parts {
-		ranges[i] = p
-	}
 	var out []cells.Run
 	at := 0
-	for _, b := range worddiff.Bytes(text, ranges) {
+	for _, b := range parts {
 		out = append(out, cells.Run{Text: text[at:b[0]], Style: plain}, cells.Run{Text: text[b[0]:b[1]], Style: strong})
 		at = b[1]
 	}

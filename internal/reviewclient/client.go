@@ -85,9 +85,7 @@ func New(reviewURL string) (*Client, error) {
 
 // Session returns the review as it is now.
 func (c *Client) Session(ctx context.Context) (reviewapi.Session, error) {
-	var s reviewapi.Session
-	err := c.do(ctx, call{method: http.MethodGet, path: "/api/session"}, &s)
-	return s, err
+	return fetch[reviewapi.Session](ctx, c, call{method: http.MethodGet, path: "/api/session"})
 }
 
 // StatusQuery says what a Status reply leaves out and what the server does for it.
@@ -104,7 +102,6 @@ type StatusQuery struct {
 
 // Status returns the review's progress.
 func (c *Client) Status(ctx context.Context, sq StatusQuery) (reviewapi.Status, error) {
-	var s reviewapi.Status
 	q := url.Values{"since": {strconv.Itoa(sq.Counts)}}
 	if sq.HasWhitespace {
 		q.Set("ws_known", "1")
@@ -112,8 +109,7 @@ func (c *Client) Status(ctx context.Context, sq StatusQuery) (reviewapi.Status, 
 	if sq.Check {
 		q.Set("check", "1")
 	}
-	err := c.do(ctx, call{method: http.MethodGet, path: "/api/status", query: q}, &s)
-	return s, err
+	return fetch[reviewapi.Status](ctx, c, call{method: http.MethodGet, path: "/api/status", query: q})
 }
 
 // Cancel discards the review and its draft, and ends it.
@@ -181,15 +177,18 @@ type Generation struct {
 // ID returns the generation's number.
 func (g Generation) ID() uint64 { return g.id }
 
-func (g Generation) get(ctx context.Context, path string, query url.Values, reply any) error {
-	return g.client.do(ctx, call{method: http.MethodGet, path: path, query: query, generation: g.id}, reply)
+func get[T any](ctx context.Context, g Generation, path string, query url.Values) (T, error) {
+	return fetch[T](ctx, g.client, call{method: http.MethodGet, path: path, query: query, generation: g.id})
+}
+
+// change makes a call that has a body and gets none.
+func (g Generation) change(ctx context.Context, method, path string, body any) error {
+	return g.client.do(ctx, call{method: method, path: path, generation: g.id, body: body}, nil)
 }
 
 // Arrangement returns the changed-file list in order o, with the rows that filter leaves.
 func (g Generation) Arrangement(ctx context.Context, o reviewapi.Order, filter string) (reviewapi.Arrangement, error) {
-	var a reviewapi.Arrangement
-	err := g.get(ctx, "/api/arrangement", url.Values{"order": {string(o)}, "filter": {filter}}, &a)
-	return a, err
+	return get[reviewapi.Arrangement](ctx, g, "/api/arrangement", url.Values{"order": {string(o)}, "filter": {filter}})
 }
 
 // FileQuery selects the diff of a file.
@@ -209,61 +208,47 @@ func shownFile(file int, scope reviewapi.FileScope) url.Values {
 
 // File returns the diff of a file.
 func (g Generation) File(ctx context.Context, fq FileQuery) (reviewapi.FileDiff, error) {
-	var d reviewapi.FileDiff
 	q := shownFile(fq.File, fq.Scope)
 	if fq.MarkWhitespace {
 		q.Set("ws", "1")
 	}
-	err := g.get(ctx, "/api/file", q, &d)
-	return d, err
+	return get[reviewapi.FileDiff](ctx, g, "/api/file", q)
 }
 
 // Context returns the lines from..to of a file, numbered on the new side, that the diff of that scope leaves
 // out.
 func (g Generation) Context(ctx context.Context, file int, scope reviewapi.FileScope, from, to int) (reviewapi.ContextLines, error) {
-	var lines reviewapi.ContextLines
 	q := shownFile(file, scope)
 	q.Set("from", strconv.Itoa(from))
 	q.Set("to", strconv.Itoa(to))
-	err := g.get(ctx, "/api/file/context", q, &lines)
-	return lines, err
+	return get[reviewapi.ContextLines](ctx, g, "/api/file/context", q)
 }
 
 // Symbols returns the changed declarations of a file as the diff of that scope shows it.
 func (g Generation) Symbols(ctx context.Context, file int, scope reviewapi.FileScope) (reviewapi.Symbols, error) {
-	var symbols reviewapi.Symbols
-	err := g.get(ctx, "/api/file/symbols", shownFile(file, scope), &symbols)
-	return symbols, err
+	return get[reviewapi.Symbols](ctx, g, "/api/file/symbols", shownFile(file, scope))
 }
 
 // Definitions returns what the names on a line of one side of a file mean. It may take the time a language
 // server needs to load the project; ending ctx stops the server.
 func (g Generation) Definitions(ctx context.Context, file int, side reviewapi.Side, line int) (reviewapi.Definitions, error) {
-	var found reviewapi.Definitions
 	q := url.Values{"i": {strconv.Itoa(file)}, "side": {string(side)}, "line": {strconv.Itoa(line)}}
-	err := g.get(ctx, "/api/file/definitions", q, &found)
-	return found, err
+	return get[reviewapi.Definitions](ctx, g, "/api/file/definitions", q)
 }
 
 // Code returns the lines of a whole file of one side of the snapshot, numbered as new lines.
 func (g Generation) Code(ctx context.Context, side reviewapi.Side, path string) (reviewapi.ContextLines, error) {
-	var code reviewapi.ContextLines
-	err := g.get(ctx, "/api/code", url.Values{"side": {string(side)}, "path": {path}}, &code)
-	return code, err
+	return get[reviewapi.ContextLines](ctx, g, "/api/code", url.Values{"side": {string(side)}, "path": {path}})
 }
 
 // Files returns the files whose path matches query, best first. Order o decides between equal matches.
 func (g Generation) Files(ctx context.Context, query string, o reviewapi.Order) (reviewapi.Files, error) {
-	var files reviewapi.Files
-	err := g.get(ctx, "/api/files", url.Values{"q": {query}, "order": {string(o)}}, &files)
-	return files, err
+	return get[reviewapi.Files](ctx, g, "/api/files", url.Values{"q": {query}, "order": {string(o)}})
 }
 
 // Search returns the lines of the changed files that hold text, which must keep to Session.Search.
 func (g Generation) Search(ctx context.Context, text string) (reviewapi.SearchResult, error) {
-	var found reviewapi.SearchResult
-	err := g.get(ctx, "/api/search", url.Values{"q": {text}}, &found)
-	return found, err
+	return get[reviewapi.SearchResult](ctx, g, "/api/search", url.Values{"q": {text}})
 }
 
 // ReportQuery selects rows of the report on interface changes. The zero value asks for the first rows of all.
@@ -296,9 +281,7 @@ func (g Generation) Report(ctx context.Context, rq ReportQuery) (reviewapi.Repor
 	if rq.Limit != 0 {
 		q.Set("limit", strconv.Itoa(rq.Limit))
 	}
-	var page reviewapi.ReportPage
-	err := g.get(ctx, "/api/interface/derived", q, &page)
-	return page, err
+	return get[reviewapi.ReportPage](ctx, g, "/api/interface/derived", q)
 }
 
 // InterfaceQuote returns the code of one of the agent's interface changes, by its index in Session.Interface.
@@ -312,8 +295,8 @@ func (g Generation) DerivedQuote(ctx context.Context, change int) (reviewapi.Int
 }
 
 func (g Generation) quote(ctx context.Context, path, parameter string, change int) (reviewapi.InterfaceQuote, error) {
-	var quotes []reviewapi.InterfaceQuote
-	if err := g.get(ctx, path, url.Values{parameter: {strconv.Itoa(change)}}, &quotes); err != nil {
+	quotes, err := get[[]reviewapi.InterfaceQuote](ctx, g, path, url.Values{parameter: {strconv.Itoa(change)}})
+	if err != nil {
 		return reviewapi.InterfaceQuote{}, err
 	}
 	if len(quotes) != 1 {
@@ -324,38 +307,30 @@ func (g Generation) quote(ctx context.Context, path, parameter string, change in
 
 // Packages returns which Go packages of the repository import which.
 func (g Generation) Packages(ctx context.Context) (reviewapi.PackageGraph, error) {
-	var graph reviewapi.PackageGraph
-	err := g.get(ctx, "/api/packages", nil, &graph)
-	return graph, err
+	return get[reviewapi.PackageGraph](ctx, g, "/api/packages", nil)
 }
 
 // Draft returns the comments and the other parts of the review that its clients change.
 func (g Generation) Draft(ctx context.Context) (reviewapi.Draft, error) {
-	var d reviewapi.Draft
-	err := g.get(ctx, "/api/draft", nil, &d)
-	return d, err
+	return get[reviewapi.Draft](ctx, g, "/api/draft", nil)
 }
 
 // CreateComment adds a comment. The caller chooses the id, so that a call whose reply was lost can be made
 // again: the server then returns the comment that the first call made. ErrStaleEdit means that another
 // comment has the id.
 func (g Generation) CreateComment(ctx context.Context, id string, at reviewapi.Placement, body string) (reviewapi.Comment, error) {
-	var c reviewapi.Comment
-	err := g.client.do(ctx, call{
+	return fetch[reviewapi.Comment](ctx, g.client, call{
 		method: http.MethodPut, path: commentPath(id), generation: g.id,
 		body: reviewapi.CreateComment{Target: &at, Body: body}, condition: "If-None-Match", tag: "*",
-	}, &c)
-	return c, err
+	})
 }
 
 // UpdateComment replaces the body of a comment that the caller knows at version.
 func (g Generation) UpdateComment(ctx context.Context, id string, version int64, body string) (reviewapi.Comment, error) {
-	var c reviewapi.Comment
-	err := g.client.do(ctx, call{
+	return fetch[reviewapi.Comment](ctx, g.client, call{
 		method: http.MethodPut, path: commentPath(id), generation: g.id,
 		body: reviewapi.EditComment{Body: body}, condition: "If-Match", tag: versionTag(version),
-	}, &c)
-	return c, err
+	})
 }
 
 // DeleteComment removes a comment that the caller knows at version. A comment that is gone already is no
@@ -368,48 +343,36 @@ func (g Generation) DeleteComment(ctx context.Context, id string, version int64)
 
 // DeleteComments removes comments that the caller knows at these versions, all of them or none.
 func (g Generation) DeleteComments(ctx context.Context, comments []reviewapi.CommentVersion) error {
-	return g.client.do(ctx, call{
-		method: http.MethodPost, path: "/api/comments/delete", generation: g.id, body: reviewapi.DeleteComments{Comments: comments},
-	}, nil)
+	return g.change(ctx, http.MethodPost, "/api/comments/delete", reviewapi.DeleteComments{Comments: comments})
 }
 
 // SetViewed marks files viewed, or not viewed.
 func (g Generation) SetViewed(ctx context.Context, files []int, viewed bool) error {
-	return g.client.do(ctx, call{
-		method: http.MethodPut, path: "/api/viewed", generation: g.id, body: reviewapi.SetViewed{Files: files, Viewed: viewed},
-	}, nil)
+	return g.change(ctx, http.MethodPut, "/api/viewed", reviewapi.SetViewed{Files: files, Viewed: viewed})
 }
 
 // SetHideWhitespace sets whether the review hides changes that are only in whitespace.
 func (g Generation) SetHideWhitespace(ctx context.Context, hide bool) error {
-	return g.client.do(ctx, call{
-		method: http.MethodPut, path: "/api/hide-whitespace", generation: g.id, body: reviewapi.SetHideWhitespace{Hide: hide},
-	}, nil)
+	return g.change(ctx, http.MethodPut, "/api/hide-whitespace", reviewapi.SetHideWhitespace{Hide: hide})
 }
 
 // CopyEarlier adds a comment with the text of a comment of an earlier review. The caller chooses id, as for
 // CreateComment. A copy that exists already is returned instead.
 func (g Generation) CopyEarlier(ctx context.Context, earlier, id string) (reviewapi.Comment, error) {
-	var c reviewapi.Comment
-	err := g.client.do(ctx, call{
+	return fetch[reviewapi.Comment](ctx, g.client, call{
 		method: http.MethodPost, path: "/api/earlier/" + url.PathEscape(earlier) + "/copy", generation: g.id, body: reviewapi.CopyEarlier{ID: id},
-	}, &c)
-	return c, err
+	})
 }
 
 // Refresh has the server take a new snapshot of the change. Unless the reply says that nothing changed, the
 // review moves to another generation.
 func (g Generation) Refresh(ctx context.Context) (reviewapi.Refresh, error) {
-	var r reviewapi.Refresh
-	err := g.client.do(ctx, call{method: http.MethodPost, path: "/api/refresh", generation: g.id}, &r)
-	return r, err
+	return fetch[reviewapi.Refresh](ctx, g.client, call{method: http.MethodPost, path: "/api/refresh", generation: g.id})
 }
 
 // SetSummary replaces the summary of the review.
 func (g Generation) SetSummary(ctx context.Context, summary string) error {
-	return g.client.do(ctx, call{
-		method: http.MethodPut, path: "/api/summary", generation: g.id, body: reviewapi.SetSummary{Summary: summary},
-	}, nil)
+	return g.change(ctx, http.MethodPut, "/api/summary", reviewapi.SetSummary{Summary: summary})
 }
 
 // Result returns the review as Finish would send it now, as Markdown.
@@ -430,9 +393,7 @@ func (g Generation) Result(ctx context.Context) (text string, err error) {
 // Finish sends the review to the agent and ends it, also when the agent did not get it, which the reply
 // tells. An error other than ErrSuperseded, ErrEnded and *RefusedError leaves open whether it was sent.
 func (g Generation) Finish(ctx context.Context) (reviewapi.Delivery, error) {
-	var d reviewapi.Delivery
-	err := g.client.do(ctx, call{method: http.MethodPost, path: "/api/finish", generation: g.id}, &d)
-	return d, err
+	return fetch[reviewapi.Delivery](ctx, g.client, call{method: http.MethodPost, path: "/api/finish", generation: g.id})
 }
 
 func commentPath(id string) string { return "/api/comments/" + url.PathEscape(id) }
@@ -448,6 +409,12 @@ type call struct {
 	condition  string
 	tag        string
 	generation uint64
+}
+
+// fetch sends the call and returns its reply.
+func fetch[T any](ctx context.Context, c *Client, q call) (reply T, err error) {
+	err = c.do(ctx, q, &reply)
+	return reply, err
 }
 
 // do sends the call and decodes its reply into reply, a pointer, or nil for a reply without a body.

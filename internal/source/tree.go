@@ -13,7 +13,7 @@ import (
 	"strings"
 )
 
-// maxTreeListing bounds one recursive ls-tree's output.
+// maxTreeListing bounds one ls-tree's output.
 const maxTreeListing = 256 << 20
 
 // ErrTreeLimit is wrapped by the errors of Tree.Write and Snapshot.WorktreeDiffers when the files would exceed
@@ -43,7 +43,7 @@ func (t Tree) Exists(ctx context.Context, p string) (bool, error) {
 
 // blob returns the id of the regular file at p, or nothing when the tree has none.
 func (t Tree) blob(ctx context.Context, p string) (id string, err error) {
-	err = t.list(ctx, []string{p}, listNamed, func(e treeEntry) error {
+	err = t.list(ctx, []string{p}, listOptions{sizes: true}, func(e treeEntry) error {
 		if e.path == p && e.mode.regular() {
 			id = e.id
 		}
@@ -58,7 +58,7 @@ func (t Tree) Files(ctx context.Context, dir string) ([]string, error) {
 	if dir != "." && dir != "" {
 		paths = []string{dir + "/"}
 	}
-	err := t.list(ctx, paths, listNamed, func(e treeEntry) error {
+	err := t.list(ctx, paths, listOptions{sizes: true}, func(e treeEntry) error {
 		if e.mode.regular() && path.Dir(e.path) == path.Clean(dir) {
 			names = append(names, path.Base(e.path))
 		}
@@ -80,7 +80,7 @@ func (t Tree) Write(ctx context.Context, root, dir string, limit int64) (int64, 
 	}
 	var files []treeEntry
 	var total int64
-	err := t.list(ctx, pathspecs, listBelow, func(e treeEntry) error {
+	err := t.list(ctx, pathspecs, listOptions{recursive: true, sizes: true}, func(e treeEntry) error {
 		if !e.mode.regular() {
 			return nil
 		}
@@ -134,7 +134,7 @@ type TreeFile struct {
 // RegularFiles returns the regular files of the whole tree whose path keep accepts, in Git's order.
 func (t Tree) RegularFiles(ctx context.Context, keep func(path string) bool) ([]TreeFile, error) {
 	var files []TreeFile
-	err := t.list(ctx, nil, listBelowUnsized, func(e treeEntry) error {
+	err := t.list(ctx, nil, listOptions{recursive: true}, func(e treeEntry) error {
 		if e.mode.regular() && keep(e.path) {
 			files = append(files, TreeFile{Path: e.path, Blob: e.id})
 		}
@@ -149,22 +149,18 @@ type treeEntry struct {
 	size     int64
 }
 
-// listDepth is what list lists of a pathspec naming a directory.
-type listDepth uint8
-
-const (
-	listNamed        listDepth = iota // the entry itself
-	listBelow                         // every file below it
-	listBelowUnsized                  // the same without sizes, which git reads from each object
-)
+// listOptions is what list reports. Without recursive, a pathspec naming a directory lists the
+// directory itself, not the files below it. Git reads sizes from each object, so an absent blob
+// fails a list with sizes.
+type listOptions struct{ recursive, sizes bool }
 
 // list runs ls-tree over pathspecs from the tree's root.
-func (t Tree) list(ctx context.Context, pathspecs []string, depth listDepth, fn func(treeEntry) error) error {
+func (t Tree) list(ctx context.Context, pathspecs []string, opts listOptions, fn func(treeEntry) error) error {
 	args, columns := []string{"ls-tree", "-z", "--full-tree"}, 3
-	if depth != listNamed {
+	if opts.recursive {
 		args = append(args, "-r")
 	}
-	if depth != listBelowUnsized {
+	if opts.sizes {
 		args, columns = append(args, "-l"), 4
 	}
 	args = append(append(args, t.id, "--"), pathspecs...)

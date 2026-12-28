@@ -5,7 +5,6 @@ package main
 import (
 	"bytes"
 	"log/slog"
-	"path/filepath"
 	"strings"
 	"syscall"
 	"testing"
@@ -14,9 +13,9 @@ import (
 	"github.com/jacoelho/rvw/acceptance/support"
 )
 
-func terminalWorld(t *testing.T) *support.World {
+func terminalWorld(t *testing.T) *world {
 	t.Helper()
-	w := support.NewWorld(t)
+	w := newWorld(t)
 	w.Write("kettle.txt", "water\n")
 	w.Commit("base")
 	w.Write("kettle.txt", "tea\n")
@@ -152,13 +151,6 @@ func TestAttachWarnsWhenAChangeMayNotBeSaved(t *testing.T) {
 func TestDraftIsKeptUntilTheReviewIsPrinted(t *testing.T) {
 	t.Parallel()
 	w := terminalWorld(t)
-	drafts := func() []string {
-		names, err := filepath.Glob(filepath.Join(w.Home, "Library/Application Support/rvw/drafts/*.json"))
-		if err != nil {
-			t.Fatal(err)
-		}
-		return names
-	}
 	terminal := w.StartTerminal(support.TerminalOptions{}, rvwBin, "last")
 	terminal.WaitFor("the diff", func(s support.Screen) bool { return s.Contains("tea") })
 	terminal.Send(support.KeyTab + "C")
@@ -167,17 +159,17 @@ func TestDraftIsKeptUntilTheReviewIsPrinted(t *testing.T) {
 	terminal.WaitFor("the saved comment", func(s support.Screen) bool { return s.Contains("1 comment") })
 	terminal.Send(support.KeyCtrlS)
 	terminal.WaitFor("the Finish screen", func(s support.Screen) bool { return s.Contains("Finish review") })
-	if len(drafts()) != 1 {
-		t.Fatalf("drafts before the review is sent: %q, want one", drafts())
+	if len(w.drafts()) != 1 {
+		t.Fatalf("drafts before the review is sent: %q, want one", w.drafts())
 	}
 	terminal.Send(support.KeyCtrlS)
-	for terminal.Running() && len(drafts()) == 1 {
+	for terminal.Running() && len(w.drafts()) == 1 {
 		time.Sleep(time.Millisecond)
 	}
 	terminal.Kill()
 	terminal.WaitExit()
-	if len(drafts()) != 0 {
-		t.Errorf("a sent review leaves the draft %q", drafts())
+	if len(w.drafts()) != 0 {
+		t.Errorf("a sent review leaves the draft %q", w.drafts())
 	}
 	if _, printed, _ := strings.Cut(terminal.Raw(), "\x1b[?1049l"); !strings.Contains(printed, "precious") {
 		t.Error("the draft is gone and the review was not printed")

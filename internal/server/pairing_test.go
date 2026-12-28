@@ -6,27 +6,29 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/jacoelho/rvw/internal/gittest"
 )
 
 // pairingRepo moves foo/x unchanged to bar and adds a file foo with almost foo/x's content, and
 // replaces d/x with a file d of unrelated content. A diff restricted to foo also matches foo/x
 // and would pair it with foo.
-func pairingRepo(t *testing.T) *testRepo {
+func pairingRepo(t *testing.T) *gittest.Repo {
 	t.Helper()
-	repo := newTestRepo(t)
+	repo := gittest.NewRepo(t)
 	content := numberedLines("line", 200)
-	repo.write("foo/x", content)
-	repo.write("d/x", numberedLines("old d", 20))
-	repo.commit("base")
-	repo.git("mv", "foo/x", "bar")
+	repo.Write("foo/x", content)
+	repo.Write("d/x", numberedLines("old d", 20))
+	repo.Commit("base")
+	repo.Git("mv", "foo/x", "bar")
 	for _, dir := range []string{"foo", "d"} {
-		if err := os.RemoveAll(filepath.Join(repo.dir, dir)); err != nil {
+		if err := os.RemoveAll(filepath.Join(repo.Dir, dir)); err != nil {
 			t.Fatal(err)
 		}
 	}
-	repo.write("foo", strings.Replace(content, "line 100\n", "line one hundred\n", 1))
-	repo.write("d", "unrelated\n")
-	repo.commit("head")
+	repo.Write("foo", strings.Replace(content, "line 100\n", "line one hundred\n", 1))
+	repo.Write("d", "unrelated\n")
+	repo.Commit("head")
 	return repo
 }
 

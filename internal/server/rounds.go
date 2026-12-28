@@ -1,12 +1,14 @@
 package server
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"net/http"
 	"strings"
 	"time"
 
+	"github.com/jacoelho/h"
 	"github.com/jacoelho/rvw/internal/reviewapi"
 	"github.com/jacoelho/rvw/internal/round"
 )
@@ -119,66 +121,42 @@ func fallbackName(f round.Fallback) (reviewapi.SinceUnavailable, error) {
 }
 
 // putViewed sets or clears the viewed marks of several files at once (REQ-NAV-010), all or none.
-func (s *Server) putViewed(w http.ResponseWriter, r *http.Request, g *generation) {
-	var req reviewapi.SetViewed
-	if !readJSON(w, r, &req) {
-		return
+func (s *Server) putViewed(_ context.Context, g *generation, r h.Request[reviewapi.SetViewed]) (h.Empty, error) {
+	files := r.Body().Files
+	if len(files) == 0 || len(files) > g.snap.FileCount() {
+		return h.Empty{}, refuse(http.StatusBadRequest, fmt.Sprintf("give 1 to %d file indexes", g.snap.FileCount()))
 	}
-	if len(req.Files) == 0 || len(req.Files) > g.snap.FileCount() {
-		http.Error(w, fmt.Sprintf("give 1 to %d file indexes", g.snap.FileCount()), http.StatusBadRequest)
-		return
+	if r.Body().Viewed {
+		return h.Empty{}, s.cfg.Session.MarkViewed(files)
 	}
-	setViewed := s.cfg.Session.ClearViewed
-	if req.Viewed {
-		setViewed = s.cfg.Session.MarkViewed
-	}
-	if err := setViewed(req.Files); err != nil {
-		s.fail(w, r, err)
-		return
-	}
-	w.WriteHeader(http.StatusNoContent)
+	return h.Empty{}, s.cfg.Session.ClearViewed(files)
 }
 
-func (s *Server) putHideWhitespace(w http.ResponseWriter, r *http.Request) {
-	var req reviewapi.SetHideWhitespace
-	if !readJSON(w, r, &req) {
-		return
-	}
-	if err := s.cfg.Session.SetHideWhitespace(req.Hide); err != nil {
-		s.fail(w, r, err)
-		return
+func (s *Server) putHideWhitespace(_ context.Context, _ *generation, r h.Request[reviewapi.SetHideWhitespace]) (h.Empty, error) {
+	if err := s.cfg.Session.SetHideWhitespace(r.Body().Hide); err != nil {
+		return h.Empty{}, err
 	}
 	s.arranged.Add(1)
-	w.WriteHeader(http.StatusNoContent)
+	return h.Empty{}, nil
 }
 
 // postEarlierCopy copies earlier comment eid into the draft as comment id (REQ-CMT-011), at the
 // most specific target that still applies. Repeating it returns the comment already copied.
-func (s *Server) postEarlierCopy(w http.ResponseWriter, r *http.Request, g *generation) {
-	var req reviewapi.CopyEarlier
-	if !readJSON(w, r, &req) {
-		return
-	}
-	c, ok := g.prior.Find(r.PathValue("eid"))
+func (s *Server) postEarlierCopy(ctx context.Context, g *generation, r h.Request[reviewapi.CopyEarlier]) (reviewapi.Comment, error) {
+	c, ok := g.prior.Find(r.HTTP().PathValue("eid"))
 	if !ok {
-		http.Error(w, "unknown earlier comment", http.StatusNotFound)
-		return
+		return reviewapi.Comment{}, refuse(http.StatusNotFound, "unknown earlier comment")
 	}
-	// Placing and validating lines read the file, so the copy shares the file-view bound.
-	if err := s.acquire(r.Context()); err != nil {
-		s.fail(w, r, err)
-		return
+	if err := s.takeSlot(ctx); err != nil {
+		return reviewapi.Comment{}, err
 	}
-	defer s.release()
-	places, err := g.prior.StillApplies(r.Context(), c)
+	places, err := g.prior.StillApplies(ctx, c)
 	if err != nil {
-		s.fail(w, r, err)
-		return
+		return reviewapi.Comment{}, err
 	}
-	got, err := s.cfg.Session.CopyComment(r.Context(), req.ID, c.ID, c.Author, c.Body, places...)
+	got, err := s.cfg.Session.CopyComment(ctx, r.Body().ID, c.ID, c.Author, c.Body, places...)
 	if err != nil {
-		s.fail(w, r, err)
-		return
+		return reviewapi.Comment{}, err
 	}
-	s.writeJSON(w, toCommentJSON(got))
+	return toCommentJSON(got), nil
 }

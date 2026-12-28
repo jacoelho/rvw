@@ -4,6 +4,8 @@ import (
 	"net/http"
 	"slices"
 	"testing"
+
+	"github.com/jacoelho/rvw/internal/gittest"
 )
 
 type arrangementDTO struct {
@@ -45,13 +47,13 @@ func (f *fixture) arrangementVersion() uint64 {
 
 func TestHideWhitespaceRearrangesTheFiles(t *testing.T) {
 	t.Parallel()
-	repo := newTestRepo(t)
-	repo.write("a.txt", "one\ntwo\n")
-	repo.write("b.txt", "one\ntwo\n")
-	repo.commit("base")
-	repo.write("a.txt", "one\n  two\n")
-	repo.write("b.txt", "one\nthree\n")
-	repo.commit("head")
+	repo := gittest.NewRepo(t)
+	repo.Write("a.txt", "one\ntwo\n")
+	repo.Write("b.txt", "one\ntwo\n")
+	repo.Commit("base")
+	repo.Write("a.txt", "one\n  two\n")
+	repo.Write("b.txt", "one\nthree\n")
+	repo.Commit("head")
 	f := newFixture(t, repo, fixtureOptions{})
 	_, stop := f.serveRun()
 	defer stop()

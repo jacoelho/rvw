@@ -175,59 +175,22 @@ func (m *root) update(msg tea.Msg) tea.Cmd {
 	case tea.MouseMsg:
 		return m.mouse(msg)
 	case written:
-		return tea.Batch(m.writes.next(), m.update(msg.msg))
-	case draftLoaded:
-		return m.showDraft(msg)
-	case commentSaved:
-		return m.commentSaved(msg)
-	case commentDeleted:
-		return m.commentDeleted(msg)
-	case finishDone:
-		return m.finishDone(msg)
-	case allDeleted:
-		return m.allDeleted(msg)
-	case discarded:
-		return m.discarded(msg)
+		return tea.Batch(m.writes.next(), msg.show())
 	case lastCopied:
 		m.lastCopied(msg)
 	case holdEnded:
 		return m.end(msg.err)
 	case reviewLoaded:
 		return m.showReview(msg)
-	case arrangementLoaded:
-		return m.rowsLoaded(msg)
-	case fileLoaded:
-		return m.showFile(msg)
-	case loadingShown:
-		if m.fileRead.awaits(msg.request) {
-			m.showNoFile(loadingText)
+	case replied:
+		if msg.number == msg.to.number {
+			msg.to.stop()
+			return msg.show()
 		}
-	case contextLoaded:
-		return m.contextLoaded(msg)
-	case symbolsLoaded:
-		return m.symbolsLoaded(msg)
-	case definitionsLoaded, codeLoaded:
-		return m.readInDefinitions(msg)
-	case filesFound:
-		return m.filesFound(msg)
-	case matchesFound:
-		return m.matchesFound(msg)
-	case pageLoaded:
-		return m.pageLoaded(msg)
-	case quoteLoaded:
-		return m.quoteLoaded(msg)
-	case packagesLoaded:
-		return m.packagesLoaded(msg)
-	case drawingArranged, drawingLate:
-		m.followDrawing(msg)
-	case viewedSaved:
-		return m.viewedSaved(msg)
-	case whitespaceSaved:
-		return m.whitespaceSaved(msg)
-	case refreshed:
-		return m.refreshed(msg)
-	case earlierCopied:
-		return m.earlierCopied(msg)
+	case slow:
+		if msg.number == msg.to.number {
+			msg.show()
+		}
 	case statusDue:
 		return m.loadStatus()
 	case statusLoaded:
@@ -401,17 +364,14 @@ func (m *root) showNoFile(text string) {
 	}
 }
 
-func (m *root) showFile(msg fileLoaded) tea.Cmd {
-	if !m.fileRead.ends(msg.request) {
-		return nil
-	}
+func (m *root) showFile(diff reviewapi.FileDiff, err error) tea.Cmd {
 	m.dragging = false
-	if msg.err != nil {
-		m.showNoFile("This file could not be loaded: " + msg.err.Error())
-		return m.readFailed(msg.err)
+	if err != nil {
+		m.showNoFile("This file could not be loaded: " + err.Error())
+		return m.readFailed(err)
 	}
-	m.shown, m.file = m.wanted, msg.diff
-	m.diff.Show(m.session.Files[m.shown], msg.diff)
+	m.shown, m.file = m.wanted, diff
+	m.diff.Show(m.session.Files[m.shown], diff)
 	m.showComments()
 	arrived := m.arrive()
 	switch m.dialog {

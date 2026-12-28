@@ -1,7 +1,6 @@
 package server_test
 
 import (
-	"bytes"
 	"context"
 	"encoding/json/v2"
 	"errors"
@@ -11,9 +10,6 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
-	"os"
-	"os/exec"
-	"path/filepath"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -26,82 +22,10 @@ import (
 	"github.com/jacoelho/rvw/internal/round"
 	"github.com/jacoelho/rvw/internal/server"
 	"github.com/jacoelho/rvw/internal/source"
+	"github.com/jacoelho/rvw/internal/source/sourcetest"
 )
 
-func TestMain(m *testing.M) {
-	if err := gittest.Setenv(); err != nil {
-		fmt.Fprintln(os.Stderr, err)
-		os.Exit(1)
-	}
-	os.Exit(m.Run())
-}
-
-// testRepo is a temporary Git repository driven by the git executable.
-type testRepo struct {
-	t   *testing.T
-	dir string
-}
-
-func newTestRepo(t *testing.T) *testRepo {
-	t.Helper()
-	r := &testRepo{t: t, dir: t.TempDir()}
-	r.git("init", "-q", "-b", "main")
-	return r
-}
-
-func (r *testRepo) git(args ...string) string {
-	r.t.Helper()
-	out, err := r.gitBytes(args...)
-	if err != nil {
-		r.t.Fatal(err)
-	}
-	return strings.TrimRight(string(out), "\n")
-}
-
-func (r *testRepo) gitBytes(args ...string) ([]byte, error) {
-	cmd := exec.CommandContext(context.WithoutCancel(r.t.Context()), "git", append([]string{"-C", r.dir}, args...)...)
-	var stderr bytes.Buffer
-	cmd.Stderr = &stderr
-	out, err := cmd.Output()
-	if err != nil {
-		return nil, fmt.Errorf("git %s: %w: %s", strings.Join(args, " "), err, stderr.String())
-	}
-	return out, nil
-}
-
-func (r *testRepo) write(path string, data string) {
-	r.t.Helper()
-	full := filepath.Join(r.dir, path)
-	if err := os.MkdirAll(filepath.Dir(full), 0o755); err != nil {
-		r.t.Fatal(err)
-	}
-	if err := os.WriteFile(full, []byte(data), 0o644); err != nil {
-		r.t.Fatal(err)
-	}
-}
-
-func (r *testRepo) remove(path string) {
-	r.t.Helper()
-	if err := os.Remove(filepath.Join(r.dir, path)); err != nil {
-		r.t.Fatal(err)
-	}
-}
-
-func (r *testRepo) commit(msg string) {
-	r.t.Helper()
-	r.git("add", "-A")
-	r.git("commit", "-q", "--allow-empty", "-m", msg)
-}
-
-// blob returns the content git stores for rev:path.
-func (r *testRepo) blob(rev, path string) string {
-	r.t.Helper()
-	out, err := r.gitBytes("cat-file", "blob", rev+":"+path)
-	if err != nil {
-		r.t.Fatal(err)
-	}
-	return string(out)
-}
+func TestMain(m *testing.M) { gittest.Main(m) }
 
 // numberedLines returns "<prefix> 1\n" .. "<prefix> n\n".
 func numberedLines(prefix string, n int) string {
@@ -140,7 +64,7 @@ func (d *deliveries) count() int {
 // fixture is a server over a real snapshot and a real session whose draft lives in a temp dir.
 type fixture struct {
 	t    *testing.T
-	repo *testRepo
+	repo *gittest.Repo
 	git  *source.Repo // the session's repository, also the retention refs' writer
 	snap *source.Snapshot
 	sess *review.Session
@@ -193,26 +117,15 @@ func seedOf(tb testing.TB, doc string) review.Seed {
 	return seed
 }
 
-func newFixture(t *testing.T, repo *testRepo, opts fixtureOptions) *fixture {
+func newFixture(t *testing.T, repo *gittest.Repo, opts fixtureOptions) *fixture {
 	t.Helper()
 	ctx := t.Context()
-	r, err := source.Open(ctx, repo.dir)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() {
-		if err := r.Close(); err != nil {
-			t.Errorf("close repo: %v", err)
-		}
-	})
+	r := sourcetest.Open(t, repo.Dir)
 	src := opts.src
 	if src == (source.Source{}) {
 		src = source.Last()
 	}
-	snap, err := r.Resolve(ctx, slog.New(slog.DiscardHandler), src)
-	if err != nil {
-		t.Fatal(err)
-	}
+	snap := sourcetest.Resolve(t, r, src)
 	draftDir := t.TempDir()
 	store, err := review.OpenStore(draftDir, review.DraftKey(snap))
 	if err != nil {

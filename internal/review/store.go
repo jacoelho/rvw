@@ -351,21 +351,20 @@ func ExpireDrafts(dir string, now time.Time) error {
 	}
 	var errs []error
 	for _, e := range entries {
-		if strings.HasPrefix(e.Name(), tempDraftPrefix) {
+		var leftover string
+		switch {
+		case strings.HasPrefix(e.Name(), tempDraftPrefix):
 			// A live session's temporary file exists for milliseconds, so an old one is a leftover
 			// and needs no lock.
-			if info, err := e.Info(); err == nil && now.Sub(info.ModTime()) >= draftTTL {
-				if err := os.Remove(filepath.Join(dir, e.Name())); err != nil && !errors.Is(err, os.ErrNotExist) {
-					errs = append(errs, fmt.Errorf("expire temporary draft: %w", err))
-				}
-			}
-			continue
-		}
-		if strings.Contains(e.Name(), discardedMarker) {
+			leftover = "temporary"
+		case strings.Contains(e.Name(), discardedMarker):
 			// A moved-aside draft is never reopened, so it needs no lock.
+			leftover = "discarded"
+		}
+		if leftover != "" {
 			if info, err := e.Info(); err == nil && now.Sub(info.ModTime()) >= draftTTL {
 				if err := os.Remove(filepath.Join(dir, e.Name())); err != nil && !errors.Is(err, os.ErrNotExist) {
-					errs = append(errs, fmt.Errorf("expire discarded draft: %w", err))
+					errs = append(errs, fmt.Errorf("expire %s draft: %w", leftover, err))
 				}
 			}
 			continue

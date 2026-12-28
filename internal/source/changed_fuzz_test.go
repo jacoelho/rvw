@@ -12,7 +12,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jacoelho/rvw/internal/gittest"
 	"github.com/jacoelho/rvw/internal/source"
+	"github.com/jacoelho/rvw/internal/source/sourcetest"
 )
 
 // fuzzPaths collide on purpose: files that ignore rules match, and names used both as a file and
@@ -70,7 +72,7 @@ var indexOps = [][]string{{"add", "-A"}, {"add", "-f", "--"}, {"rm", "-r", "-q",
 // applyFuzzOps decodes two bytes per operation, each one of worktreeOps or of the git commands
 // index, applies them to r and returns their descriptions.
 // An operation the worktree's state does not allow changes nothing and is described with its error.
-func applyFuzzOps(r *repo, data []byte, index [][]string) []string {
+func applyFuzzOps(r *gittest.Repo, data []byte, index [][]string) []string {
 	kinds := len(worktreeOps) + len(index)
 	var done []string
 	for ; len(data) >= 2; data = data[2:] {
@@ -82,14 +84,14 @@ func applyFuzzOps(r *repo, data []byte, index [][]string) []string {
 			if op.only != "" {
 				rel = op.only
 			}
-			name, err = fmt.Sprintf("%s %s %d", op.name, rel, n), op.do(r.path(rel), n)
+			name, err = fmt.Sprintf("%s %s %d", op.name, rel, n), op.do(r.Path(rel), n)
 		} else {
 			args := index[kind-len(worktreeOps)]
 			if args[len(args)-1] == "--" {
 				args = append(slices.Clip(args), rel)
 			}
 			name = "git " + strings.Join(args, " ")
-			_, err = gitOutput(r.t.Context(), r.dir, nil, nil, args...)
+			_, err = r.Run(nil, "", args...)
 		}
 		if err != nil {
 			name += " (no effect: " + strings.TrimSpace(err.Error()) + ")"
@@ -106,12 +108,12 @@ func FuzzChangedAgreesWithResolve(f *testing.F) {
 	for p, text := range map[string]string{
 		"always.md": "one\n", ".gitignore": "*.log\n", "a.txt": "v0\n", "kept.log": "v0\n", "dir/x.txt": "v0\n", "dir/y.log": "v0\n", "real/z.txt": "v0\n",
 	} {
-		base.write(p, text)
+		base.Write(p, text)
 	}
-	base.git("add", "-A", "-f")
-	base.git("commit", "-q", "-m", "base")
+	base.Git("add", "-A", "-f")
+	base.Git("commit", "-q", "-m", "base")
 	// An uncommitted edit no operation touches, so there is always something to review.
-	base.write("always.md", "two\n")
+	base.Write("always.md", "two\n")
 
 	rng := rand.New(rand.NewPCG(1, 2))
 	for range 48 {
@@ -134,11 +136,11 @@ func FuzzChangedAgreesWithResolve(f *testing.F) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if err := os.CopyFS(dir, os.DirFS(base.dir)); err != nil {
+		if err := os.CopyFS(dir, os.DirFS(base.Dir)); err != nil {
 			t.Fatal(err)
 		}
-		r := &repo{t: t, dir: dir}
-		opened := open(t, dir)
+		r := &gittest.Repo{TB: t, Dir: dir}
+		opened := sourcetest.Open(t, dir)
 
 		beforeOps := applyFuzzOps(r, before, indexOps)
 		snap, err := opened.Resolve(t.Context(), quiet, source.Uncommitted())
@@ -159,7 +161,7 @@ func FuzzChangedAgreesWithResolve(f *testing.F) {
 		}
 		if again.BaseTree() != snap.BaseTree() || again.HeadTree() != snap.HeadTree() {
 			t.Errorf("Changed = false after %q, snapshot, %q, but resolving again gives other trees:\n%s",
-				beforeOps, afterOps, r.git("diff-tree", "-r", "--name-status", snap.HeadTree(), again.HeadTree()))
+				beforeOps, afterOps, r.Git("diff-tree", "-r", "--name-status", snap.HeadTree(), again.HeadTree()))
 		}
 	})
 }

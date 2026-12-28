@@ -11,9 +11,11 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jacoelho/rvw/internal/gittest"
 	"github.com/jacoelho/rvw/internal/review"
 	"github.com/jacoelho/rvw/internal/round"
 	"github.com/jacoelho/rvw/internal/source"
+	"github.com/jacoelho/rvw/internal/source/sourcetest"
 )
 
 // priorOf records view of first in a fresh ledger and derives second's round facts from it.
@@ -28,7 +30,7 @@ func comment(t *testing.T, snap *source.Snapshot, id string, tg review.Target) r
 	t.Helper()
 	file := -1
 	if tg.Kind() != review.TargetReview {
-		file = fileIndex(t, snap, tg.Path())
+		file = sourcetest.FileIndex(t, snap, tg.Path())
 	}
 	return review.Comment{ID: id, Author: review.Human, Body: "about " + id, Target: tg, File: file}
 }
@@ -37,11 +39,11 @@ func comment(t *testing.T, snap *source.Snapshot, id string, tg review.Target) r
 // (Definitions: earlier comment).
 func TestDeliveredEarlierIDs(t *testing.T) {
 	t.Parallel()
-	r := newRepo(t)
-	r.write("a.txt", "a\n")
-	r.commit("base")
-	r.write("a.txt", "b\n")
-	snap := r.uncommitted(r.open())
+	r := gittest.NewRepo(t)
+	r.Write("a.txt", "a\n")
+	r.Commit("base")
+	r.Write("a.txt", "b\n")
+	snap := uncommitted(t, sourcetest.Open(t, r.Dir))
 	at := time.Date(2026, 5, 6, 7, 8, 9, 10, time.UTC)
 	d := round.Delivered(snap, review.Draft{Comments: []review.Comment{comment(t, snap, "c1", review.ReviewTarget())}}, at)
 	sum := sha256.Sum256([]byte(strconv.FormatInt(at.UnixNano(), 10) + "\x00c1"))
@@ -57,42 +59,42 @@ func TestDeliveredEarlierIDs(t *testing.T) {
 // placeFixture is two uncommitted snapshots of one repository: round 1 with each file at version 1,
 // round 2 with each file edited as its name says. HEAD has h1..h3 in every file.
 type placeFixture struct {
-	r             *repo
+	r             *gittest.Repo
 	first, second *source.Snapshot
 }
 
 func newPlaceFixture(t *testing.T) placeFixture {
 	t.Helper()
-	r := newRepo(t)
+	r := gittest.NewRepo(t)
 	names := []string{
 		"shift.txt", "neighbour.txt", "deleted.txt", "boundary.txt", "rangein.txt", "rangeedge.txt", "same.txt",
 		"reverted.txt", "removed.txt", "adjacent.txt", "rangeshift.txt", "oldpend.txt",
 	}
 	for _, n := range names {
-		r.write(n, lines("h", 3))
+		r.Write(n, lines("h", 3))
 	}
-	r.commit("base")
+	r.Commit("base")
 	for _, n := range names {
-		r.write(n, lines("n", 10))
+		r.Write(n, lines("n", 10))
 	}
-	sr := r.open()
-	first := r.uncommitted(sr)
-	r.write("shift.txt", "x1\nx2\n"+lines("n", 10))
-	r.write("neighbour.txt", "n1\nn2\nn3\nedited\nn5\nn6\nn7\nn8\nn9\nn10\n")
-	r.write("deleted.txt", "n1\nn2\nn3\nn4\nn6\nn7\nn8\nn9\nn10\n")
-	r.write("boundary.txt", "n1\nn2\nn3\nn4\na\nn5\nb\nn6\nn7\nn8\nn9\nn10\n")
-	r.write("rangein.txt", "n1\nn2\nn3\nn4\na\nn5\nn6\nn7\nn8\nn9\nn10\n")
-	r.write("rangeedge.txt", "n1\nn2\nn3\na\nn4\nn5\nn6\nb\nn7\nn8\nn9\nn10\n")
-	r.write("reverted.txt", lines("h", 3))
-	r.write("removed.txt", "n3\nn4\nn5\nn6\nn7\nn8\nn9\nn10\n")
-	r.write("adjacent.txt", "n1\nn2\nn3\nn4\nn5\nn6\nedited\nn8\nn9\nn10\n")
-	r.write("rangeshift.txt", "x1\nx2\n"+lines("n", 10))
+	sr := sourcetest.Open(t, r.Dir)
+	first := uncommitted(t, sr)
+	r.Write("shift.txt", "x1\nx2\n"+lines("n", 10))
+	r.Write("neighbour.txt", "n1\nn2\nn3\nedited\nn5\nn6\nn7\nn8\nn9\nn10\n")
+	r.Write("deleted.txt", "n1\nn2\nn3\nn4\nn6\nn7\nn8\nn9\nn10\n")
+	r.Write("boundary.txt", "n1\nn2\nn3\nn4\na\nn5\nb\nn6\nn7\nn8\nn9\nn10\n")
+	r.Write("rangein.txt", "n1\nn2\nn3\nn4\na\nn5\nn6\nn7\nn8\nn9\nn10\n")
+	r.Write("rangeedge.txt", "n1\nn2\nn3\na\nn4\nn5\nn6\nb\nn7\nn8\nn9\nn10\n")
+	r.Write("reverted.txt", lines("h", 3))
+	r.Write("removed.txt", "n3\nn4\nn5\nn6\nn7\nn8\nn9\nn10\n")
+	r.Write("adjacent.txt", "n1\nn2\nn3\nn4\nn5\nn6\nedited\nn8\nn9\nn10\n")
+	r.Write("rangeshift.txt", "x1\nx2\n"+lines("n", 10))
 	// oldpend.txt's old side moves: HEAD gains a line above h2, the worktree keeps version 1.
-	r.write("oldpend.txt", "h0\n"+lines("h", 3))
-	r.git("add", "oldpend.txt")
-	r.git("commit", "-q", "--no-verify", "-m", "move oldpend base")
-	r.write("oldpend.txt", lines("n", 10))
-	return placeFixture{r: r, first: first, second: r.uncommitted(sr)}
+	r.Write("oldpend.txt", "h0\n"+lines("h", 3))
+	r.Git("add", "oldpend.txt")
+	r.Git("commit", "-q", "--no-verify", "-m", "move oldpend base")
+	r.Write("oldpend.txt", lines("n", 10))
+	return placeFixture{r: r, first: first, second: uncommitted(t, sr)}
 }
 
 // Earlier line and range comments are placed through the zero-context diff from their blob
@@ -169,7 +171,7 @@ func TestPlaceEarlierComments(t *testing.T) {
 	for name, c := range cases {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			placed, err := p.Place(t.Context(), fileIndex(t, f.second, c.file))
+			placed, err := p.Place(t.Context(), sourcetest.FileIndex(t, f.second, c.file))
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -214,7 +216,7 @@ func TestStillApplies(t *testing.T) {
 		comment(t, f.first, "reverted", tg(review.LineTarget("reverted.txt", review.New, 2))),
 	}
 	p := priorOf(t, f.first, review.Draft{Comments: cs}, t0, f.second)
-	idx := func(name string) int { return fileIndex(t, f.second, name) }
+	idx := func(name string) int { return sourcetest.FileIndex(t, f.second, name) }
 	want := map[string][]review.Placement{
 		"review":     nil,
 		"file":       {review.OnFile(idx("same.txt"))},
@@ -250,18 +252,18 @@ func equalStrings(a, b []string) bool {
 // A comment whose blob was pruned is pending at start, then unplaced (Definitions: unplaced).
 func TestPlacePrunedBlob(t *testing.T) {
 	t.Parallel()
-	r := newRepo(t)
-	r.write("f.txt", "base\n")
-	r.commit("base")
-	r.write("f.txt", "reviewed only once\n")
-	sr := r.open()
-	first := r.uncommitted(sr)
-	r.write("f.txt", "now\n")
-	second := r.uncommitted(sr)
+	r := gittest.NewRepo(t)
+	r.Write("f.txt", "base\n")
+	r.Commit("base")
+	r.Write("f.txt", "reviewed only once\n")
+	sr := sourcetest.Open(t, r.Dir)
+	first := uncommitted(t, sr)
+	r.Write("f.txt", "now\n")
+	second := uncommitted(t, sr)
 	// The index keeps the current blob; nothing keeps the reviewed one.
-	r.git("add", "f.txt")
-	r.git("gc", "-q", "--prune=now")
-	if r.gitOK("cat-file", "-e", first.File(0).NewBlob) {
+	r.Git("add", "f.txt")
+	r.Git("gc", "-q", "--prune=now")
+	if r.Succeeds("cat-file", "-e", first.File(0).NewBlob) {
 		t.Fatal("fixture: the reviewed blob survived gc")
 	}
 	tg := target(t)
@@ -286,7 +288,7 @@ func TestPlacePrunedBlob(t *testing.T) {
 // falling back to its file; a cancelled request fails the whole placement.
 func TestPlaceDegradesPerComment(t *testing.T) {
 	t.Parallel()
-	r := newRepo(t)
+	r := gittest.NewRepo(t)
 	lines := func(edit map[int]string) string {
 		var b strings.Builder
 		for n := 1; n <= 10; n++ {
@@ -298,13 +300,13 @@ func TestPlaceDegradesPerComment(t *testing.T) {
 		}
 		return b.String()
 	}
-	r.write("f.txt", lines(nil))
-	r.commit("base")
-	r.write("f.txt", lines(map[int]string{5: "line 5 round 1"}))
-	sr := r.open()
-	first := r.uncommitted(sr)
-	r.write("f.txt", lines(map[int]string{5: "line 5 round 1", 8: "line 8 round 2"}))
-	second := r.uncommitted(sr)
+	r.Write("f.txt", lines(nil))
+	r.Commit("base")
+	r.Write("f.txt", lines(map[int]string{5: "line 5 round 1"}))
+	sr := sourcetest.Open(t, r.Dir)
+	first := uncommitted(t, sr)
+	r.Write("f.txt", lines(map[int]string{5: "line 5 round 1", 8: "line 8 round 2"}))
+	second := uncommitted(t, sr)
 
 	tg := target(t)
 	d := round.Delivered(first, review.Draft{Comments: []review.Comment{
@@ -313,7 +315,7 @@ func TestPlaceDegradesPerComment(t *testing.T) {
 	}}, t0)
 	// A commit ID where a blob ID belongs makes git fail with something other than a missing or
 	// binary object.
-	d.Comments[0].Blob.ID = strings.TrimSpace(r.git("rev-parse", "HEAD"))
+	d.Comments[0].Blob.ID = r.Git("rev-parse", "HEAD")
 	s := openStore(t)
 	record(t, s, newFakeRefs(), d)
 	p := round.NewPrior(second, load(t, s, t0), nil)
@@ -353,30 +355,30 @@ func TestPlaceDegradesPerComment(t *testing.T) {
 // draft shows whitespace.
 func TestRoundStatesAndPresetMarks(t *testing.T) {
 	t.Parallel()
-	r := newRepo(t)
+	r := gittest.NewRepo(t)
 	names := []string{"same.txt", "samews.txt", "changed.txt", "base.txt", "both.txt", "unreviewed.txt"}
 	for _, n := range names {
-		r.write(n, "0 "+n+"\n")
+		r.Write(n, "0 "+n+"\n")
 	}
-	r.commit("round 0")
+	r.Commit("round 0")
 	for _, n := range names {
-		r.write(n, "1 "+n+"\n")
+		r.Write(n, "1 "+n+"\n")
 	}
-	sr := r.open()
-	first := r.uncommitted(sr)
+	sr := sourcetest.Open(t, r.Dir)
+	first := uncommitted(t, sr)
 	// Round 2: changed.txt's new side moves; base.txt's and both.txt's old side moves in HEAD.
-	r.write("base.txt", "X\n")
-	r.write("both.txt", "X\n")
-	r.git("add", "base.txt", "both.txt")
-	r.git("commit", "-q", "--no-verify", "-m", "move base")
-	r.write("base.txt", "1 base.txt\n")
-	r.write("both.txt", "2 both.txt\n")
-	r.write("changed.txt", "2 changed.txt\n")
-	second := r.uncommitted(sr)
+	r.Write("base.txt", "X\n")
+	r.Write("both.txt", "X\n")
+	r.Git("add", "base.txt", "both.txt")
+	r.Git("commit", "-q", "--no-verify", "-m", "move base")
+	r.Write("base.txt", "1 base.txt\n")
+	r.Write("both.txt", "2 both.txt\n")
+	r.Write("changed.txt", "2 changed.txt\n")
+	second := uncommitted(t, sr)
 
 	marks := []review.Mark{}
 	for _, n := range names[:5] {
-		marks = append(marks, review.Mark{File: fileIndex(t, first, n), Whitespace: n != "same.txt"})
+		marks = append(marks, review.Mark{File: sourcetest.FileIndex(t, first, n), Whitespace: n != "same.txt"})
 	}
 	wantState := map[string]round.State{
 		"same.txt": round.StateSame, "samews.txt": round.StateSame, "changed.txt": round.StateChanged,
@@ -388,7 +390,7 @@ func TestRoundStatesAndPresetMarks(t *testing.T) {
 			at := t0.Add(123 * time.Millisecond)
 			p := priorOf(t, first, review.Draft{Viewed: marks, HideWhitespace: hide}, at, second)
 			for n, want := range wantState {
-				st, rev := p.State(fileIndex(t, second, n))
+				st, rev := p.State(sourcetest.FileIndex(t, second, n))
 				if st != want {
 					t.Errorf("%s: state %v, want %v", n, st, want)
 				}
@@ -396,16 +398,16 @@ func TestRoundStatesAndPresetMarks(t *testing.T) {
 					t.Errorf("%s: reviewed at %v whitespace %v, want %v %v", n, rev.At, rev.Whitespace, at, n != "same.txt")
 				}
 			}
-			want := []review.Mark{{File: fileIndex(t, second, "same.txt")}}
+			want := []review.Mark{{File: sourcetest.FileIndex(t, second, "same.txt")}}
 			if hide {
-				want = append(want, review.Mark{File: fileIndex(t, second, "samews.txt"), Whitespace: true})
+				want = append(want, review.Mark{File: sourcetest.FileIndex(t, second, "samews.txt"), Whitespace: true})
 			}
 			slices.SortFunc(want, func(a, b review.Mark) int { return a.File - b.File })
 			if got := p.PresetMarks(); !slices.Equal(got, want) {
 				t.Errorf("PresetMarks = %v, want %v", got, want)
 			}
-			if p.HideWhitespace() != hide || !p.LastAt().Equal(at) || p.Empty() {
-				t.Errorf("HideWhitespace %v LastAt %v Empty %v", p.HideWhitespace(), p.LastAt(), p.Empty())
+			if p.HideWhitespace() != hide || !p.LastAt().Equal(at) {
+				t.Errorf("HideWhitespace %v LastAt %v", p.HideWhitespace(), p.LastAt())
 			}
 		})
 	}
@@ -414,12 +416,12 @@ func TestRoundStatesAndPresetMarks(t *testing.T) {
 // With an empty ledger every file is unreviewed and nothing is preset.
 func TestEmptyPrior(t *testing.T) {
 	t.Parallel()
-	r := newRepo(t)
-	r.write("a.txt", "a\n")
-	r.commit("base")
-	r.write("a.txt", "b\n")
-	p := round.NewPrior(r.uncommitted(r.open()), round.Ledger{}, nil)
-	if st, _ := p.State(0); st != round.StateUnreviewed || len(p.PresetMarks()) != 0 || len(p.Earlier()) != 0 || !p.Empty() {
-		t.Errorf("state %v marks %v earlier %v empty %v", st, p.PresetMarks(), p.Earlier(), p.Empty())
+	r := gittest.NewRepo(t)
+	r.Write("a.txt", "a\n")
+	r.Commit("base")
+	r.Write("a.txt", "b\n")
+	p := round.NewPrior(uncommitted(t, sourcetest.Open(t, r.Dir)), round.Ledger{}, nil)
+	if st, _ := p.State(0); st != round.StateUnreviewed || len(p.PresetMarks()) != 0 || len(p.Earlier()) != 0 || !p.LastAt().IsZero() {
+		t.Errorf("state %v marks %v earlier %v last at %v", st, p.PresetMarks(), p.Earlier(), p.LastAt())
 	}
 }

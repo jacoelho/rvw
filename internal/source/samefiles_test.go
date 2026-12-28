@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/jacoelho/rvw/internal/source"
+	"github.com/jacoelho/rvw/internal/source/sourcetest"
 )
 
 // listingRepo commits a.txt (20 lines) and c.txt (10 lines), then renames a.txt to b.txt with
@@ -22,13 +23,13 @@ func listingRepo(t *testing.T) *repo {
 		return b.String()
 	}
 	r := newRepo(t)
-	r.write("a.txt", lines("a", 20))
-	r.write("c.txt", lines("c", 10))
-	r.commit("one")
-	r.git("mv", "a.txt", "b.txt")
-	r.write("b.txt", strings.Replace(lines("a", 20), "a 7\n", "a 7 edited\n", 1))
-	r.write("c.txt", lines("c", 10)+"c extra\n")
-	r.commit("two")
+	r.Write("a.txt", lines("a", 20))
+	r.Write("c.txt", lines("c", 10))
+	r.Commit("one")
+	r.Git("mv", "a.txt", "b.txt")
+	r.Write("b.txt", strings.Replace(lines("a", 20), "a 7\n", "a 7 edited\n", 1))
+	r.Write("c.txt", lines("c", 10)+"c extra\n")
+	r.Commit("two")
 	return r
 }
 
@@ -41,11 +42,11 @@ func TestSameFiles(t *testing.T) {
 	t.Run("a blob arriving in a partial clone", func(t *testing.T) {
 		t.Parallel()
 		src := listingRepo(t)
-		src.git("config", "uploadpack.allowFilter", "true")
+		src.Git("config", "uploadpack.allowFilter", "true")
 		dst := t.TempDir()
-		src.gitIn(dst, nil, "clone", "-q", "--filter=blob:none", "--no-checkout", "file://"+src.dir, dst)
-		cl := &repo{t: t, dir: dst}
-		repo := open(t, dst)
+		src.Raw(nil, "clone", "-q", "--filter=blob:none", "--no-checkout", "file://"+src.Dir, dst)
+		cl := src.At(dst)
+		repo := sourcetest.Open(t, dst)
 		first, err := repo.Resolve(t.Context(), quiet, source.Last())
 		if err != nil {
 			t.Fatal(err)
@@ -65,7 +66,7 @@ func TestSameFiles(t *testing.T) {
 		}
 		// The test's own git fetches the blobs on demand; the source package's runner would not.
 		for _, rev := range []string{"HEAD~1:a.txt", "HEAD:b.txt", "HEAD~1:c.txt", "HEAD:c.txt"} {
-			cl.git("cat-file", "-p", rev)
+			cl.Git("cat-file", "-p", rev)
 		}
 		second, err := repo.Resolve(t.Context(), quiet, source.Last())
 		if err != nil {
@@ -74,7 +75,7 @@ func TestSameFiles(t *testing.T) {
 		if second.FileCount() != 2 {
 			t.Fatalf("after the fetch: %d files; want 2", second.FileCount())
 		}
-		if f := second.File(fileIndex(t, second, "b.txt")); f.Status != source.StatusRenamed || f.OldPath != "a.txt" {
+		if f := second.File(sourcetest.FileIndex(t, second, "b.txt")); f.Status != source.StatusRenamed || f.OldPath != "a.txt" {
 			t.Fatalf("b.txt = %+v; want renamed from a.txt", f)
 		}
 		if first.BaseTree() != second.BaseTree() || first.HeadTree() != second.HeadTree() {
@@ -95,9 +96,9 @@ func TestSameFiles(t *testing.T) {
 	t.Run("nothing changed", func(t *testing.T) {
 		t.Parallel()
 		r := listingRepo(t)
-		r.write("c.txt", "dirty\n")
+		r.Write("c.txt", "dirty\n")
 		for _, src := range []source.Source{source.Last(), source.Uncommitted()} {
-			repo := open(t, r.dir)
+			repo := sourcetest.Open(t, r.Dir)
 			a, err := repo.Resolve(t.Context(), quiet, src)
 			if err != nil {
 				t.Fatal(err)
@@ -115,15 +116,15 @@ func TestSameFiles(t *testing.T) {
 	t.Run("a subset of the missing blobs arriving", func(t *testing.T) {
 		t.Parallel()
 		r := listingRepo(t)
-		r.write("d.txt", "d one\n")
-		r.commit("three")
-		r.write("c.txt", "c changed\n")
-		r.write("d.txt", "d two\n")
-		r.commit("four")
+		r.Write("d.txt", "d one\n")
+		r.Commit("three")
+		r.Write("c.txt", "c changed\n")
+		r.Write("d.txt", "d two\n")
+		r.Commit("four")
 		// Keep the old blobs, restore one after the first resolve.
 		hideAt := func(rev, p string) (restore func()) {
 			id := r.objectID(rev, p)
-			obj := r.path(".git/objects/" + id[:2] + "/" + id[2:])
+			obj := r.Path(".git/objects/" + id[:2] + "/" + id[2:])
 			aside := obj + ".aside"
 			if err := os.Rename(obj, aside); err != nil {
 				t.Fatal(err)
@@ -137,7 +138,7 @@ func TestSameFiles(t *testing.T) {
 		hide := func(p string) (restore func()) { return hideAt("HEAD~1", p) }
 		restoreC := hide("c.txt")
 		hide("d.txt")
-		repo := open(t, r.dir)
+		repo := sourcetest.Open(t, r.Dir)
 		first, err := repo.Resolve(t.Context(), quiet, source.Last())
 		if err != nil {
 			t.Fatal(err)

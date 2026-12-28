@@ -43,15 +43,15 @@ func TestPairingFollowsTheFileList(t *testing.T) {
 	t.Parallel()
 	r := newRepo(t)
 	content := numberedFile("line", 200)
-	r.write("foo/x", content)
-	r.commit("base")
-	r.git("mv", "foo/x", "bar")
-	if err := os.RemoveAll(r.path("foo")); err != nil {
+	r.Write("foo/x", content)
+	r.Commit("base")
+	r.Git("mv", "foo/x", "bar")
+	if err := os.RemoveAll(r.Path("foo")); err != nil {
 		t.Fatal(err)
 	}
-	r.write("foo", strings.Replace(content, "line 100\n", "line one hundred\n", 1))
-	r.commit("head")
-	snap := resolve(t, r.dir, source.Last())
+	r.Write("foo", strings.Replace(content, "line 100\n", "line one hundred\n", 1))
+	r.Commit("head")
+	snap := resolve(t, r.Dir, source.Last())
 
 	added := changeIndex(t, snap, source.StatusAdded, "", "foo")
 	d, err := snap.Diff(t.Context(), added)
@@ -91,8 +91,8 @@ func TestPairingPastTheRenameLimit(t *testing.T) {
 	stream := renameLimitStreamWith(1001,
 		[][2]string{{"d/x", content}},
 		[][2]string{{"d", strings.Replace(content, "line 25\n", "line twenty-five\n", 1)}})
-	r.gitInStdin(stream, "fast-import", "--quiet")
-	snap := resolve(t, r.dir, source.Last())
+	r.GitStdin(stream, "fast-import", "--quiet")
+	snap := resolve(t, r.Dir, source.Last())
 	if got := snap.RenameDetection(); got != source.RenameDetectionLimitExceeded {
 		t.Fatalf("RenameDetection = %v; want RenameDetectionLimitExceeded", got)
 	}

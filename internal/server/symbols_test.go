@@ -8,21 +8,22 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/jacoelho/rvw/internal/gittest"
 	"github.com/jacoelho/rvw/internal/lsp/lsptest"
 )
 
 func TestSymbolsReply(t *testing.T) {
 	const declared = `[{"name":"run","kind":12,"range":{"start":{"line":1,"character":0},"end":{"line":3,"character":1}},"selectionRange":{"start":{"line":1,"character":3},"end":{"line":1,"character":6}}}]`
-	r := newTestRepo(t)
-	r.write("a.rs", "use b::c;\nfn run() {\n    old()\n}\n")
-	r.write("removed.rs", "use b::c;\nfn run() {\n    old()\n}\n")
-	r.write("a.txt", "a\n")
-	r.commit("base")
-	r.remove("removed.rs")
-	r.write("added.rs", "mod entirely::different::path;\nfn run() {\n    nothing_that_the_removed_file_has()\n}\n")
-	r.write("a.rs", "use b::c;\nfn run() {\n    new()\n}\n")
-	r.write("a.txt", "b\n")
-	r.commit("head")
+	r := gittest.NewRepo(t)
+	r.Write("a.rs", "use b::c;\nfn run() {\n    old()\n}\n")
+	r.Write("removed.rs", "use b::c;\nfn run() {\n    old()\n}\n")
+	r.Write("a.txt", "a\n")
+	r.Commit("base")
+	r.Remove("removed.rs")
+	r.Write("added.rs", "mod entirely::different::path;\nfn run() {\n    nothing_that_the_removed_file_has()\n}\n")
+	r.Write("a.rs", "use b::c;\nfn run() {\n    new()\n}\n")
+	r.Write("a.txt", "b\n")
+	r.Commit("head")
 	f := newFixture(t, r, fixtureOptions{})
 	f.serveHandler()
 	session := f.session()
@@ -49,11 +50,11 @@ func TestSymbolsReply(t *testing.T) {
 }
 
 func TestNoLanguageServers(t *testing.T) {
-	r := newTestRepo(t)
-	r.write("a.go", "package a\nfunc F() {}\n")
-	r.commit("base")
-	r.write("a.go", "package a\nfunc F() { F() }\n")
-	r.commit("head")
+	r := gittest.NewRepo(t)
+	r.Write("a.go", "package a\nfunc F() {}\n")
+	r.Commit("base")
+	r.Write("a.go", "package a\nfunc F() { F() }\n")
+	r.Commit("head")
 	f := newFixture(t, r, fixtureOptions{noLanguageServers: true})
 	f.serveHandler()
 	started := filepath.Join(t.TempDir(), "started")

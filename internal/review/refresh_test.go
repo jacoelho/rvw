@@ -5,67 +5,51 @@ import (
 	"errors"
 	"maps"
 	"os"
-	"path/filepath"
 	"reflect"
 	"slices"
 	"strings"
 	"testing"
 
+	"github.com/jacoelho/rvw/internal/gittest"
 	"github.com/jacoelho/rvw/internal/review"
 	"github.com/jacoelho/rvw/internal/source"
+	"github.com/jacoelho/rvw/internal/source/sourcetest"
 )
 
 // refreshRepo is a repository reviewed as uncommitted changes: a.txt, gone.txt, kept.txt and
 // old.txt are committed, then edited in the worktree.
 type refreshRepo struct {
 	repo *source.Repo
-	dir  string
+	git  *gittest.Repo
 }
 
 func newRefreshRepo(t *testing.T) *refreshRepo {
 	t.Helper()
-	dir := t.TempDir()
-	git(t, dir, "init", "-q", "-b", "main")
-	write(t, dir, "a.txt", numbered("a", 20))
-	write(t, dir, "gone.txt", numbered("gone", 5))
-	write(t, dir, "kept.txt", numbered("kept", 5))
-	write(t, dir, "old.txt", numbered("old", 20))
-	git(t, dir, "add", "-A")
-	git(t, dir, "commit", "-q", "-m", "one")
+	r := gittest.NewRepo(t)
+	write(r, "a.txt", numbered("a", 20))
+	write(r, "gone.txt", numbered("gone", 5))
+	write(r, "kept.txt", numbered("kept", 5))
+	write(r, "old.txt", numbered("old", 20))
+	r.Commit("one")
 	// The reviewed change: a.txt line 5 and 15 changed, gone.txt and kept.txt changed, old.txt
 	// changed at line 3.
 	a := numbered("a", 20)
 	a[4], a[14] = "a 5 changed", "a 15 changed"
-	write(t, dir, "a.txt", a)
-	write(t, dir, "gone.txt", append(numbered("gone", 5), "gone extra"))
-	write(t, dir, "kept.txt", append(numbered("kept", 5), "kept extra"))
+	write(r, "a.txt", a)
+	write(r, "gone.txt", append(numbered("gone", 5), "gone extra"))
+	write(r, "kept.txt", append(numbered("kept", 5), "kept extra"))
 	o := numbered("old", 20)
 	o[2] = "old 3 changed"
-	write(t, dir, "old.txt", o)
-	repo, err := source.Open(t.Context(), dir)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = repo.Close() })
-	return &refreshRepo{repo: repo, dir: dir}
+	write(r, "old.txt", o)
+	repo := sourcetest.Open(t, r.Dir)
+	return &refreshRepo{repo: repo, git: r}
 }
 
 func (r *refreshRepo) snapshot(t *testing.T) *source.Snapshot {
 	t.Helper()
-	snap := resolve(t, r.repo, source.Uncommitted())
+	snap := sourcetest.Resolve(t, r.repo, source.Uncommitted())
 	t.Cleanup(func() { _ = snap.Close() })
 	return snap
-}
-
-func indexOf(t *testing.T, snap *source.Snapshot, path string) int {
-	t.Helper()
-	for i := range snap.FileCount() {
-		if snap.File(i).Path() == path {
-			return i
-		}
-	}
-	t.Fatalf("%q is not a changed file", path)
-	return -1
 }
 
 func mustCreate(t *testing.T, s *review.Session, id string, target review.Target, body string) {
@@ -100,7 +84,7 @@ func TestRefreshCarriesTheDraftOver(t *testing.T) {
 	if err := s.SetSummary("the summary"); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.MarkViewed([]int{indexOf(t, snap, "a.txt"), indexOf(t, snap, "kept.txt")}); err != nil {
+	if err := s.MarkViewed([]int{sourcetest.FileIndex(t, snap, "a.txt"), sourcetest.FileIndex(t, snap, "kept.txt")}); err != nil {
 		t.Fatal(err)
 	}
 	before := commentsByID(s.Draft())
@@ -110,9 +94,9 @@ func TestRefreshCarriesTheDraftOver(t *testing.T) {
 	a := numbered("a", 20)
 	a[4], a[14] = "a 5 changed twice", "a 15 changed"
 	a = slices.Concat(a[:9], []string{"inserted 1", "inserted 2"}, a[9:])
-	write(t, r.dir, "a.txt", a)
-	write(t, r.dir, "gone.txt", numbered("gone", 5))
-	if err := os.Rename(filepath.Join(r.dir, "old.txt"), filepath.Join(r.dir, "new.txt")); err != nil {
+	write(r.git, "a.txt", a)
+	write(r.git, "gone.txt", numbered("gone", 5))
+	if err := os.Rename(r.git.Path("old.txt"), r.git.Path("new.txt")); err != nil {
 		t.Fatal(err)
 	}
 	next := r.snapshot(t)
@@ -171,7 +155,7 @@ func TestRefreshCarriesTheDraftOver(t *testing.T) {
 	if !reflect.DeepEqual(gotMoved, wantMoved) {
 		t.Errorf("Moved =\n%+v\nwant\n%+v", gotMoved, wantMoved)
 	}
-	if want := []review.Mark{{File: indexOf(t, next, "kept.txt")}}; !reflect.DeepEqual(d.Viewed, want) {
+	if want := []review.Mark{{File: sourcetest.FileIndex(t, next, "kept.txt")}}; !reflect.DeepEqual(d.Viewed, want) {
 		t.Errorf("viewed = %+v; want only kept.txt %+v", d.Viewed, want)
 	}
 	if d.Summary != "the summary" {
@@ -263,7 +247,7 @@ func TestRefreshRefusals(t *testing.T) {
 	}
 	mustCreate(t, s, "c", line("a.txt", review.New, 5), "body")
 	before := s.Draft()
-	write(t, r.dir, "kept.txt", numbered("kept", 5))
+	write(r.git, "kept.txt", numbered("kept", 5))
 	next := r.snapshot(t)
 	unchanged := func(what string) {
 		t.Helper()
@@ -327,7 +311,7 @@ func TestRefreshClosesTheOpenedStoreOnFailure(t *testing.T) {
 		t.Fatal(err)
 	}
 	mustCreate(t, s, "c", line("a.txt", review.New, 15), "body")
-	write(t, r.dir, "kept.txt", numbered("kept", 5))
+	write(r.git, "kept.txt", numbered("kept", 5))
 	next := r.snapshot(t)
 	key := review.DraftKey(next)
 
@@ -354,27 +338,20 @@ func TestRefreshClosesTheOpenedStoreOnFailure(t *testing.T) {
 // newListingRepo returns a repository whose last commit renames a.txt to b.txt with an edit and appends to
 // c.txt. With the old a.txt blob present the listing is [b.txt R, c.txt M]; without it git is not
 // asked for renames and it is [a.txt D, b.txt A, c.txt M].
-func newListingRepo(t *testing.T) (*source.Repo, string) {
+func newListingRepo(t *testing.T) (*source.Repo, *gittest.Repo) {
 	t.Helper()
-	dir := t.TempDir()
-	git(t, dir, "init", "-q", "-b", "main")
-	write(t, dir, "a.txt", numbered("a", 20))
-	write(t, dir, "c.txt", numbered("c", 10))
-	git(t, dir, "add", "-A")
-	git(t, dir, "commit", "-q", "-m", "one")
-	git(t, dir, "mv", "a.txt", "b.txt")
+	r := gittest.NewRepo(t)
+	write(r, "a.txt", numbered("a", 20))
+	write(r, "c.txt", numbered("c", 10))
+	r.Commit("one")
+	r.Git("mv", "a.txt", "b.txt")
 	b := numbered("a", 20)
 	b[6] = "a 7 edited"
-	write(t, dir, "b.txt", b)
-	write(t, dir, "c.txt", append(numbered("c", 10), "c extra"))
-	git(t, dir, "add", "-A")
-	git(t, dir, "commit", "-q", "-m", "two")
-	repo, err := source.Open(t.Context(), dir)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = repo.Close() })
-	return repo, dir
+	write(r, "b.txt", b)
+	write(r, "c.txt", append(numbered("c", 10), "c extra"))
+	r.Commit("two")
+	repo := sourcetest.Open(t, r.Dir)
+	return repo, r
 }
 
 // TestRefreshToTheSameTreesWithAnotherListing covers REQ-DRF-006 and the basis of REQ-SES-015
@@ -384,12 +361,12 @@ func newListingRepo(t *testing.T) (*source.Repo, string) {
 // Unchanged is false for the same draft key encodes contract revision 11.
 func TestRefreshToTheSameTreesWithAnotherListing(t *testing.T) {
 	t.Parallel()
-	repo, dir := newListingRepo(t)
-	restore := hideBlob(t, dir, "HEAD~1:a.txt")
-	first := resolve(t, repo, source.Last())
+	repo, r := newListingRepo(t)
+	restore := r.HideBlob("HEAD~1", "a.txt")
+	first := sourcetest.Resolve(t, repo, source.Last())
 	t.Cleanup(func() { _ = first.Close() })
 	restore()
-	next := resolve(t, repo, source.Last())
+	next := sourcetest.Resolve(t, repo, source.Last())
 	t.Cleanup(func() { _ = next.Close() })
 	if first.RenameDetection() != source.RenameDetectionMissingBlobs || first.FileCount() != 3 ||
 		next.RenameDetection() != source.RenameDetectionFull || next.FileCount() != 2 {
@@ -410,7 +387,7 @@ func TestRefreshToTheSameTreesWithAnotherListing(t *testing.T) {
 	mustCreate(t, s, "F", file("b.txt"), "on b")
 	mustCreate(t, s, "C", line("c.txt", review.New, 11), "on c 11")
 	mustCreate(t, s, "R", reviewTarget, "on the review")
-	if err := s.MarkViewed([]int{indexOf(t, first, "b.txt"), indexOf(t, first, "c.txt")}); err != nil {
+	if err := s.MarkViewed([]int{sourcetest.FileIndex(t, first, "b.txt"), sourcetest.FileIndex(t, first, "c.txt")}); err != nil {
 		t.Fatal(err)
 	}
 	before := commentsByID(s.Draft())
@@ -455,7 +432,7 @@ func TestRefreshToTheSameTreesWithAnotherListing(t *testing.T) {
 		}
 	}
 	// b.txt was added and is now a rename: its paths differ, so its mark is dropped.
-	if want := []review.Mark{{File: indexOf(t, next, "c.txt")}}; !reflect.DeepEqual(d.Viewed, want) {
+	if want := []review.Mark{{File: sourcetest.FileIndex(t, next, "c.txt")}}; !reflect.DeepEqual(d.Viewed, want) {
 		t.Errorf("viewed = %+v; want only c.txt %+v", d.Viewed, want)
 	}
 	if !fileExists(t, st.Path()) || s.DraftPath() != st.Path() {
@@ -481,7 +458,7 @@ func TestRefreshMovesAnExistingDraftAside(t *testing.T) {
 	t.Parallel()
 	r := newRefreshRepo(t)
 	dir := t.TempDir()
-	write(t, r.dir, "kept.txt", numbered("kept", 5))
+	write(r.git, "kept.txt", numbered("kept", 5))
 	later := r.snapshot(t)
 	earlier := openStore(t, dir, review.DraftKey(later))
 	s0, _, err := review.Start(t.Context(), earlier, later, review.Fresh{})
@@ -493,7 +470,7 @@ func TestRefreshMovesAnExistingDraftAside(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	write(t, r.dir, "kept.txt", append(numbered("kept", 5), "kept extra"))
+	write(r.git, "kept.txt", append(numbered("kept", 5), "kept extra"))
 	snap := r.snapshot(t)
 	st := openStore(t, dir, review.DraftKey(snap))
 	s, _, err := review.Start(t.Context(), st, snap, review.Fresh{})
@@ -501,7 +478,7 @@ func TestRefreshMovesAnExistingDraftAside(t *testing.T) {
 		t.Fatal(err)
 	}
 	mustCreate(t, s, "now", reviewTarget, "this session")
-	write(t, r.dir, "kept.txt", numbered("kept", 5))
+	write(r.git, "kept.txt", numbered("kept", 5))
 	next := r.snapshot(t)
 	nextStore := openStore(t, dir, review.DraftKey(next))
 	got, err := s.Refresh(t.Context(), next, returns(nextStore))
@@ -529,11 +506,11 @@ func TestRefreshKeepsTheVersionLastViewed(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := s.MarkViewed([]int{indexOf(t, first, "a.txt"), indexOf(t, first, "gone.txt"), indexOf(t, first, "kept.txt")}); err != nil {
+	if err := s.MarkViewed([]int{sourcetest.FileIndex(t, first, "a.txt"), sourcetest.FileIndex(t, first, "gone.txt"), sourcetest.FileIndex(t, first, "kept.txt")}); err != nil {
 		t.Fatal(err)
 	}
-	firstA := first.File(indexOf(t, first, "a.txt")).Version()
-	original, err := os.ReadFile(filepath.Join(r.dir, "a.txt"))
+	firstA := first.File(sourcetest.FileIndex(t, first, "a.txt")).Version()
+	original, err := os.ReadFile(r.git.Path("a.txt"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -549,7 +526,7 @@ func TestRefreshKeepsTheVersionLastViewed(t *testing.T) {
 		t.Helper()
 		marks := []review.Mark{}
 		for _, path := range viewed {
-			marks = append(marks, review.Mark{File: indexOf(t, snap, path), Whitespace: true})
+			marks = append(marks, review.Mark{File: sourcetest.FileIndex(t, snap, path), Whitespace: true})
 		}
 		d := s.Draft()
 		if !slices.Equal(d.Viewed, marks) || !slices.Equal(d.Outdated, outdated) {
@@ -557,19 +534,19 @@ func TestRefreshKeepsTheVersionLastViewed(t *testing.T) {
 		}
 	}
 	outdatedA := func(snap *source.Snapshot, v source.FileVersion) review.OutdatedMark {
-		return review.OutdatedMark{File: indexOf(t, snap, "a.txt"), Version: v, Whitespace: true}
+		return review.OutdatedMark{File: sourcetest.FileIndex(t, snap, "a.txt"), Version: v, Whitespace: true}
 	}
 
-	write(t, r.dir, "a.txt", numbered("second", 20))
-	write(t, r.dir, "gone.txt", numbered("gone", 5))
+	write(r.git, "a.txt", numbered("second", 20))
+	write(r.git, "gone.txt", numbered("gone", 5))
 	snap := refresh("after the first edit")
 	check("after the first edit", snap, []string{"kept.txt"}, outdatedA(snap, firstA))
 
-	write(t, r.dir, "a.txt", numbered("third", 20))
+	write(r.git, "a.txt", numbered("third", 20))
 	snap = refresh("after the second edit")
 	check("after the second edit", snap, []string{"kept.txt"}, outdatedA(snap, firstA))
 
-	if err := s.ClearViewed([]int{indexOf(t, snap, "a.txt")}); err != nil {
+	if err := s.ClearViewed([]int{sourcetest.FileIndex(t, snap, "a.txt")}); err != nil {
 		t.Fatal(err)
 	}
 	check("after clearing a file that is not viewed", snap, []string{"kept.txt"}, outdatedA(snap, firstA))
@@ -583,28 +560,28 @@ func TestRefreshKeepsTheVersionLastViewed(t *testing.T) {
 	}
 	check("after a restart", snap, []string{"kept.txt"}, outdatedA(snap, firstA))
 
-	write(t, r.dir, "a.txt", strings.Split(strings.TrimSuffix(string(original), "\n"), "\n"))
+	write(r.git, "a.txt", strings.Split(strings.TrimSuffix(string(original), "\n"), "\n"))
 	snap = refresh("back to the viewed version")
 	check("back to the viewed version", snap, []string{"a.txt", "kept.txt"})
 
-	write(t, r.dir, "a.txt", numbered("fourth", 20))
+	write(r.git, "a.txt", numbered("fourth", 20))
 	snap = refresh("after the third edit")
-	if err := s.MarkViewed([]int{indexOf(t, snap, "a.txt")}); err != nil {
+	if err := s.MarkViewed([]int{sourcetest.FileIndex(t, snap, "a.txt")}); err != nil {
 		t.Fatal(err)
 	}
 	check("marked anew", snap, []string{"a.txt", "kept.txt"})
-	fourthA := snap.File(indexOf(t, snap, "a.txt")).Version()
-	write(t, r.dir, "a.txt", numbered("fifth", 20))
+	fourthA := snap.File(sourcetest.FileIndex(t, snap, "a.txt")).Version()
+	write(r.git, "a.txt", numbered("fifth", 20))
 	snap = refresh("after the fourth edit")
 	check("after the fourth edit", snap, []string{"kept.txt"}, outdatedA(snap, fourthA))
 
-	if err := s.MarkViewed([]int{indexOf(t, snap, "a.txt")}); err != nil {
+	if err := s.MarkViewed([]int{sourcetest.FileIndex(t, snap, "a.txt")}); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.ClearViewed([]int{indexOf(t, snap, "a.txt")}); err != nil {
+	if err := s.ClearViewed([]int{sourcetest.FileIndex(t, snap, "a.txt")}); err != nil {
 		t.Fatal(err)
 	}
-	write(t, r.dir, "a.txt", numbered("sixth", 20))
+	write(r.git, "a.txt", numbered("sixth", 20))
 	snap = refresh("after a cleared mark")
 	check("after a cleared mark", snap, []string{"kept.txt"})
 }

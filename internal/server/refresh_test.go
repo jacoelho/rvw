@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jacoelho/rvw/internal/gittest"
 	"github.com/jacoelho/rvw/internal/source"
 )
 
@@ -54,12 +55,12 @@ type refreshDTO struct {
 
 // uncommittedRepo has a.txt committed as "line 1".."line 5" and edited in the worktree: line 3
 // is "line three".
-func uncommittedRepo(t *testing.T) *testRepo {
+func uncommittedRepo(t *testing.T) *gittest.Repo {
 	t.Helper()
-	r := newTestRepo(t)
-	r.write("a.txt", numberedLines("line", 5))
-	r.commit("base")
-	r.write("a.txt", strings.Replace(numberedLines("line", 5), "line 3\n", "line three\n", 1))
+	r := gittest.NewRepo(t)
+	r.Write("a.txt", numberedLines("line", 5))
+	r.Commit("base")
+	r.Write("a.txt", strings.Replace(numberedLines("line", 5), "line 3\n", "line three\n", 1))
 	return r
 }
 
@@ -74,7 +75,7 @@ func TestChangeNoticeAppears(t *testing.T) {
 	if st := f.checkStatus(); st.Changed || st.Generation != 1 {
 		t.Fatalf("before any change: changed %v, generation %d; want false, 1", st.Changed, st.Generation)
 	}
-	repo.write("b.txt", "new\n")
+	repo.Write("b.txt", "new\n")
 	time.Sleep(5 * time.Millisecond) // past the check interval
 	for k := range 3 {
 		if f.status().Changed {
@@ -88,7 +89,7 @@ func TestChangeNoticeAppears(t *testing.T) {
 		}
 		time.Sleep(5 * time.Millisecond)
 	}
-	repo.remove("b.txt")
+	repo.Remove("b.txt")
 	time.Sleep(5 * time.Millisecond)
 	if !f.checkStatus().Changed {
 		t.Error("changed went back to false after the change was undone; want it to stay reported")
@@ -103,7 +104,7 @@ func TestChangeCheckFailureKeepsStatusWorking(t *testing.T) {
 	var log syncBuffer
 	f := newFixture(t, repo, fixtureOptions{checkInterval: time.Millisecond, log: &log})
 	f.serveRun()
-	if err := os.WriteFile(filepath.Join(repo.dir, ".git", "HEAD"), []byte("garbage\n"), 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(repo.Dir, ".git", "HEAD"), []byte("garbage\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	for k := range 5 {
@@ -132,7 +133,7 @@ func TestRefreshCarriesTheDraftToANewGeneration(t *testing.T) {
 		http.StatusOK, "create c2")
 
 	// A new first line shifts every line by one; line 3 changes again.
-	repo.write("a.txt", "line 0\n"+strings.Replace(numberedLines("line", 5), "line 3\n", "line THREE\n", 1))
+	repo.Write("a.txt", "line 0\n"+strings.Replace(numberedLines("line", 5), "line 3\n", "line THREE\n", 1))
 	got := f.refresh()
 	if got.Unchanged || got.Generation != 2 {
 		t.Fatalf("refresh: unchanged %v, generation %d; want false, 2", got.Unchanged, got.Generation)
@@ -227,38 +228,21 @@ func TestRefreshToTheSameTrees(t *testing.T) {
 	}
 }
 
-// hideBlob moves the loose object of rev:path out of the object database and returns a func that
-// puts it back.
-func (r *testRepo) hideBlob(rev, path string) (restore func()) {
-	r.t.Helper()
-	id := r.git("rev-parse", rev+":"+path)
-	obj := filepath.Join(r.dir, ".git", "objects", id[:2], id[2:])
-	aside := filepath.Join(r.t.TempDir(), id)
-	if err := os.Rename(obj, aside); err != nil {
-		r.t.Fatal(err)
-	}
-	return func() {
-		if err := os.Rename(aside, obj); err != nil {
-			r.t.Fatal(err)
-		}
-	}
-}
-
 // TestRefreshToAnotherListingOfTheSameTrees covers REQ-DRF-006 and the basis of REQ-SES-015 (file
 // indices belong to one snapshot) over HTTP: a blob arriving changes the listing but not the
 // trees. That the refresh is not unchanged and advances the generation encodes contract revision
 // 11 (proposed); that comments keep their paths and files keep their own content does not.
 func TestRefreshToAnotherListingOfTheSameTrees(t *testing.T) {
 	t.Parallel()
-	repo := newTestRepo(t)
-	repo.write("a.txt", numberedLines("a", 20))
-	repo.write("c.txt", numberedLines("c", 10))
-	repo.commit("one")
-	repo.git("mv", "a.txt", "b.txt")
-	repo.write("b.txt", strings.Replace(numberedLines("a", 20), "a 7\n", "a 7 edited\n", 1))
-	repo.write("c.txt", numberedLines("c", 10)+"c extra\n")
-	repo.commit("two")
-	restore := repo.hideBlob("HEAD~1", "a.txt")
+	repo := gittest.NewRepo(t)
+	repo.Write("a.txt", numberedLines("a", 20))
+	repo.Write("c.txt", numberedLines("c", 10))
+	repo.Commit("one")
+	repo.Git("mv", "a.txt", "b.txt")
+	repo.Write("b.txt", strings.Replace(numberedLines("a", 20), "a 7\n", "a 7 edited\n", 1))
+	repo.Write("c.txt", numberedLines("c", 10)+"c extra\n")
+	repo.Commit("two")
+	restore := repo.HideBlob("HEAD~1", "a.txt")
 
 	f := newFixture(t, repo, fixtureOptions{src: source.Last()})
 	f.serveRun()
@@ -329,10 +313,14 @@ func TestRequestsNameTheirGeneration(t *testing.T) {
 	f.serveRun()
 	r := f.do(http.MethodGet, "/api/file?i=0", "", func(r *http.Request) { r.Header.Del("Rvw-Generation") })
 	f.mustStatus(r, http.StatusBadRequest, "GET /api/file naming no generation")
-	repo.write("b.txt", "new\n")
+	repo.Write("b.txt", "new\n")
 	r = f.do(http.MethodPost, "/api/refresh", "", withHeader("Rvw-Generation", "7"))
 	if r.status != http.StatusConflict || r.header.Get("Rvw-Generation") != "1" {
 		t.Errorf("refresh naming generation 7: status %d, Rvw-Generation %q; want 409, \"1\"", r.status, r.header.Get("Rvw-Generation"))
+	}
+	r = f.do(http.MethodPut, "/api/summary", `{"unknown":1}`, withHeader("Rvw-Generation", "7"))
+	if r.status != http.StatusConflict || r.header.Get("Rvw-Generation") != "1" {
+		t.Errorf("malformed write naming generation 7: status %d, Rvw-Generation %q; want 409, \"1\"", r.status, r.header.Get("Rvw-Generation"))
 	}
 	if s := f.session(); s.Generation != 1 || len(s.Files) != 1 {
 		t.Errorf("after the refused refresh: generation %d, %d files; want 1, 1", s.Generation, len(s.Files))
@@ -347,7 +335,7 @@ func TestRefreshAfterTheEnd(t *testing.T) {
 	f := newFixture(t, repo, fixtureOptions{src: source.Uncommitted()})
 	f.serveHandler()
 	f.mustStatus(f.do(http.MethodPost, "/api/cancel", ""), http.StatusNoContent, "cancel")
-	repo.write("b.txt", "new\n")
+	repo.Write("b.txt", "new\n")
 	f.mustStatus(f.do(http.MethodPost, "/api/refresh", ""), http.StatusGone, "refresh after cancel")
 }
 

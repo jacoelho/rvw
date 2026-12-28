@@ -118,9 +118,7 @@ func (x *shScanner) code(i int) int {
 	case c == '\\':
 		return escapeEnd(s, i)
 	case c == '#' && (i == 0 || isBlank(s[i-1]) || strings.IndexByte(";|&(", s[i-1]) >= 0):
-		e := lineEnd(s, i)
-		o.tok(i, e, ClassComment)
-		return e
+		return o.tok(i, lineEnd(s, i), ClassComment)
 	case c == '\'':
 		e := closeEnd(s, i+1, "'")
 		o.tok(i, e, ClassString)
@@ -224,8 +222,7 @@ func (x *shScanner) word(i int) int {
 	case isNumber(w):
 		class = ClassNumber
 	}
-	o.tok(i, e, class)
-	return e
+	return o.tok(i, e, class)
 }
 
 // isAssignment reports whether w starts with NAME=.
@@ -270,9 +267,7 @@ func (x *shScanner) dollar(a, d int) int {
 	}
 	switch c := s[d+1]; {
 	case c == '{':
-		e := braceEnd(s, d+2)
-		o.tok(a, e, ClassType)
-		return e
+		return o.tok(a, braceEnd(s, d+2), ClassType)
 	case c == '(':
 		e := d + 2
 		arith := e < len(s) && s[e] == '('
@@ -286,16 +281,13 @@ func (x *shScanner) dollar(a, d int) int {
 		}
 		return e
 	case c == '\'':
-		e := quoteEnd(s, d+1, '\'', spansLines)
-		o.tok(a, e, ClassString)
-		return e
+		return o.tok(a, quoteEnd(s, d+1, '\'', spansLines), ClassString)
 	case isIdentStart(c) && c < 0x80:
 		e := d + 1
 		for e < len(s) && isASCIIIdentByte(s[e]) {
 			e++
 		}
-		o.tok(a, e, ClassType)
-		return e
+		return o.tok(a, e, ClassType)
 	case shSpecial[c]:
 		o.tok(a, d+2, ClassType)
 		return d + 2

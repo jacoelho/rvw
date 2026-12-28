@@ -23,10 +23,8 @@ const (
 
 func TestSideBySideFollowsWidth(t *testing.T) {
 	t.Parallel()
-	w := support.NewWorld(t)
-	w.Write("kettle.txt", "tea\nboils slowly\nwhistles softly\ncups\n")
-	w.Commit("base")
-	w.Write("kettle.txt", "tea\nboils at once\nwhistles loudly\ncups\n")
+	w := support.NewChangedWorld(t, "kettle.txt",
+		"tea\nboils slowly\nwhistles softly\ncups\n", "tea\nboils at once\nwhistles loudly\ncups\n")
 	terminal := attach(t, w, support.TerminalOptions{Columns: 200})
 	changes := [][2]string{{"boils slowly", "boils at once"}, {"whistles softly", "whistles loudly"}}
 	sharedRows := func(want bool) func(support.Screen) bool {
@@ -41,7 +39,7 @@ func TestSideBySideFollowsWidth(t *testing.T) {
 			return true
 		}
 	}
-	focusDiff(terminal)
+	terminal.FocusDiff()
 	terminal.Send("s")
 	terminal.WaitFor("the old and new text of each changed line on one row at 200 columns", sharedRows(true))
 	terminal.Resize(90, 40)
@@ -100,11 +98,7 @@ var changedFile = struct{ before, after, removed, added string }{
 
 func changedWorld(t *testing.T) *support.World {
 	t.Helper()
-	w := support.NewWorld(t)
-	w.Write("brew.go", changedFile.before)
-	w.Commit("base")
-	w.Write("brew.go", changedFile.after)
-	return w
+	return support.NewChangedWorld(t, "brew.go", changedFile.before, changedFile.after)
 }
 
 func TestColoursMatchBackground(t *testing.T) {
@@ -213,7 +207,7 @@ func TestNoColourKeepsSignsAndCursor(t *testing.T) {
 		}
 	}
 
-	focusDiff(terminal)
+	terminal.FocusDiff()
 	var first int
 	terminal.WaitFor("a cursor line in the diff with a text style that its neighbours lack", func(s support.Screen) bool {
 		line, styled := cursorLine(s)
@@ -278,29 +272,20 @@ func TestBottomRowFollowsFocusAndWidth(t *testing.T) {
 	t.Parallel()
 	terminal := attach(t, changedWorld(t), support.TerminalOptions{Columns: 120})
 	terminal.WaitFor("a bottom row with the keys of the list", func(s support.Screen) bool {
-		row := bottomRow(s)
-		return strings.Contains(row, listHint) && !strings.Contains(row, diffHint)
+		return s.Offers(listHint) && !s.Offers(diffHint)
 	})
 	terminal.Send(support.KeyTab)
-	wide := hints(terminal.WaitFor("a bottom row with the keys of the diff", func(s support.Screen) bool {
-		row := bottomRow(s)
-		return strings.Contains(row, diffHint) && !strings.Contains(row, listHint)
-	}))
+	wide := terminal.WaitFor("a bottom row with the keys of the diff", func(s support.Screen) bool {
+		return s.Offers(diffHint) && !s.Offers(listHint)
+	}).Hints()
 	terminal.Resize(40, 40)
 	terminal.WaitFor("the first whole hints of "+strconv.Quote(strings.Join(wide, "  "))+" and then \"? keys\" at 40 columns",
 		func(s support.Screen) bool {
-			narrow := hints(s)
+			narrow := s.Hints()
 			last := len(narrow) - 1
 			return last > 0 && last <= len(wide) && narrow[last] == "? keys" && slices.Equal(narrow[:last], wide[:last])
 		})
 }
-
-func bottomRow(s support.Screen) string {
-	rows := s.Rows()
-	return rows[len(rows)-1]
-}
-
-func hints(s support.Screen) []string { return strings.Split(strings.TrimSpace(bottomRow(s)), "  ") }
 
 func startReview(t *testing.T, w *support.World) (binary string) {
 	t.Helper()
@@ -312,10 +297,4 @@ func startReview(t *testing.T, w *support.World) (binary string) {
 func attach(t *testing.T, w *support.World, options support.TerminalOptions) *support.Terminal {
 	t.Helper()
 	return w.StartTerminal(options, startReview(t, w), "attach")
-}
-
-func focusDiff(terminal *support.Terminal) {
-	terminal.WaitFor("the list with the focus", func(s support.Screen) bool { return strings.Contains(bottomRow(s), listHint) })
-	terminal.Send(support.KeyTab)
-	terminal.WaitFor("the diff with the focus", func(s support.Screen) bool { return strings.Contains(bottomRow(s), diffHint) })
 }

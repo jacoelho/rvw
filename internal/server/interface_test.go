@@ -5,6 +5,8 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+
+	"github.com/jacoelho/rvw/internal/gittest"
 )
 
 // TestInterfaceChanges covers REQ-NAV-017's data: the session lists each interface change with its
@@ -12,11 +14,11 @@ import (
 // lines in request order.
 func TestInterfaceChanges(t *testing.T) {
 	t.Parallel()
-	r := newTestRepo(t)
-	r.write("a.txt", numberedLines("line", 5))
-	r.commit("base")
-	r.write("a.txt", strings.Replace(numberedLines("line", 5), "line 3\n", "line three\n", 1)+"line 6\n")
-	r.commit("head")
+	r := gittest.NewRepo(t)
+	r.Write("a.txt", numberedLines("line", 5))
+	r.Commit("base")
+	r.Write("a.txt", strings.Replace(numberedLines("line", 5), "line 3\n", "line three\n", 1)+"line 6\n")
+	r.Commit("head")
 	f := newFixture(t, r, fixtureOptions{seed: `{"interface": [
 		{"name": "Six", "impact": "additive", "new": {"path": "a.txt", "start": 6, "end": 6}},
 		{"name": "Three", "impact": "breaking", "note": "renamed", "old": {"path": "a.txt", "start": 2, "end": 3}, "new": {"path": "a.txt", "start": 3, "end": 3}}
@@ -61,6 +63,10 @@ func TestInterfaceChanges(t *testing.T) {
 	type ifaceQuoteDTO struct {
 		Old *quoteDTO `json:"old"`
 		New *quoteDTO `json:"new"`
+	}
+	resp = f.do(http.MethodGet, "/api/interface/quotes?"+strings.Repeat("i=x&", 129), "")
+	if resp.status != http.StatusBadRequest || strings.TrimSpace(string(resp.body)) != "give 1 to 128 i parameters" {
+		t.Errorf("129 wrong indexes: status %d, body %q; want 400 that names the limit", resp.status, resp.body)
 	}
 	resp = f.do(http.MethodGet, "/api/interface/quotes?i=1&i=0", "")
 	f.mustStatus(resp, http.StatusOK, "interface quotes")

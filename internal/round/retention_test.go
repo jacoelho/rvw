@@ -11,26 +11,28 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jacoelho/rvw/internal/gittest"
 	"github.com/jacoelho/rvw/internal/review"
 	"github.com/jacoelho/rvw/internal/round"
 	"github.com/jacoelho/rvw/internal/source"
+	"github.com/jacoelho/rvw/internal/source/sourcetest"
 )
 
 // linkedWorktree returns a repository with one commit and a linked worktree at <tmp>/wt, holding
 // an untracked file whose blob nothing in Git references.
-func linkedWorktree(t *testing.T) (mainRepo, wt *repo) {
+func linkedWorktree(t *testing.T) (mainRepo, wt *gittest.Repo) {
 	t.Helper()
-	mainRepo = newRepo(t)
-	mainRepo.write("tracked.txt", "tracked\n")
-	mainRepo.commit("base")
+	mainRepo = gittest.NewRepo(t)
+	mainRepo.Write("tracked.txt", "tracked\n")
+	mainRepo.Commit("base")
 	parent, err := filepath.EvalSymlinks(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
 	}
 	dir := filepath.Join(parent, "wt")
-	mainRepo.git("worktree", "add", "-q", "-b", "wt", dir)
-	wt = mainRepo.at(dir)
-	wt.write("untracked.txt", "only in the linked worktree\n")
+	mainRepo.Git("worktree", "add", "-q", "-b", "wt", dir)
+	wt = mainRepo.At(dir)
+	wt.Write("untracked.txt", "only in the linked worktree\n")
 	return mainRepo, wt
 }
 
@@ -60,12 +62,12 @@ func TestRetentionRefKeepsSnapshot(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(hooks, "reference-transaction"), []byte(hook), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	commonDir := filepath.Join(mainRepo.dir, ".git")
+	commonDir := filepath.Join(mainRepo.Dir, ".git")
 	for _, kv := range [][2]string{
 		{"commit.gpgSign", "true"}, {"gpg.program", "false"},
 		{"core.logAllRefUpdates", "always"}, {"core.hooksPath", hooks},
 	} {
-		mainRepo.git("config", kv[0], kv[1])
+		mainRepo.Git("config", kv[0], kv[1])
 	}
 	t.Setenv("GIT_COMMITTER_DATE", "2001-02-03T04:05:06Z")
 	t.Setenv("GIT_AUTHOR_DATE", "2001-02-03T04:05:06Z")
@@ -79,7 +81,7 @@ func TestRetentionRefKeepsSnapshot(t *testing.T) {
 	}
 
 	state := func() string {
-		return mainRepo.git("for-each-ref", "--exclude=refs/rvw/") + "\n" +
+		return mainRepo.Git("for-each-ref", "--exclude=refs/rvw/") + "\n" +
 			string(readFile(t, filepath.Join(commonDir, "config"))) +
 			string(readFile(t, filepath.Join(commonDir, "index"))) +
 			string(readFile(t, filepath.Join(commonDir, "worktrees", "wt", "index")))
@@ -87,33 +89,33 @@ func TestRetentionRefKeepsSnapshot(t *testing.T) {
 	before := state()
 
 	ledgers := t.TempDir()
-	wtRepo := wt.open()
-	snap := wt.uncommitted(wtRepo)
-	if snap.TopLevel() != wt.dir {
-		t.Fatalf("fixture: top level %s, want %s", snap.TopLevel(), wt.dir)
+	wtRepo := sourcetest.Open(t, wt.Dir)
+	snap := uncommitted(t, wtRepo)
+	if snap.TopLevel() != wt.Dir {
+		t.Fatalf("fixture: top level %s, want %s", snap.TopLevel(), wt.Dir)
 	}
 	wtStore := openStoreIn(t, ledgers, snap.CommonDir(), snap.TopLevel())
 	at := t0.Add(250 * time.Millisecond)
 	deliver(t, wtStore, wtRepo, snap, at)
-	blob := snap.File(fileIndex(t, snap, "untracked.txt")).NewBlob
+	blob := snap.File(sourcetest.FileIndex(t, snap, "untracked.txt")).NewBlob
 
-	ref := "refs/rvw/" + worktreeID(wt.dir) + "/" + snap.BaseTree() + "-" + snap.HeadTree()
-	if got := mainRepo.git("for-each-ref", "--format=%(refname)", "refs/rvw/"); got != ref {
+	ref := "refs/rvw/" + worktreeID(wt.Dir) + "/" + snap.BaseTree() + "-" + snap.HeadTree()
+	if got := mainRepo.Git("for-each-ref", "--format=%(refname)", "refs/rvw/"); got != ref {
 		t.Fatalf("retention refs = %q, want %q", got, ref)
 	}
-	if got, want := snap.BaseTree(), wt.git("rev-parse", "HEAD^{tree}"); got != want {
+	if got, want := snap.BaseTree(), wt.Git("rev-parse", "HEAD^{tree}"); got != want {
 		t.Errorf("fixture: base tree %s, want HEAD's %s", got, want)
 	}
 	wantTree := "040000 tree " + snap.BaseTree() + "\tbase\n040000 tree " + snap.HeadTree() + "\thead"
-	if got := mainRepo.git("cat-file", "-p", ref+"^{tree}"); got != wantTree {
+	if got := mainRepo.Git("cat-file", "-p", ref+"^{tree}"); got != wantTree {
 		t.Errorf("retention commit tree:\n%s\nwant\n%s", got, wantTree)
 	}
 	unix := strconv.FormatInt(t0.Unix(), 10)
-	if got, want := mainRepo.git("log", "-1", "--format=%an|%ae|%at|%cn|%ce|%ct", ref),
+	if got, want := mainRepo.Git("log", "-1", "--format=%an|%ae|%at|%cn|%ce|%ct", ref),
 		"rvw|rvw@localhost|"+unix+"|rvw|rvw@localhost|"+unix; got != want {
 		t.Errorf("retention commit identity and dates %q, want %q", got, want)
 	}
-	if c := mainRepo.git("cat-file", "commit", ref); strings.Contains(c, "gpgsig") {
+	if c := mainRepo.Git("cat-file", "commit", ref); strings.Contains(c, "gpgsig") {
 		t.Errorf("retention commit is signed:\n%s", c)
 	}
 	if _, err := os.Stat(marker); !errors.Is(err, os.ErrNotExist) {
@@ -125,8 +127,8 @@ func TestRetentionRefKeepsSnapshot(t *testing.T) {
 	if got := state(); got != before {
 		t.Error("refs other than refs/rvw/, the config or an index changed")
 	}
-	mainRepo.git("gc", "-q", "--prune=now")
-	if !mainRepo.gitOK("cat-file", "-e", blob) {
+	mainRepo.Git("gc", "-q", "--prune=now")
+	if !mainRepo.Succeeds("cat-file", "-e", blob) {
 		t.Fatal("gc pruned the reviewed untracked blob despite the retention ref")
 	}
 	// gc packs refs, which runs the hook itself; only rvw's later ref updates are checked below.
@@ -135,19 +137,19 @@ func TestRetentionRefKeepsSnapshot(t *testing.T) {
 	}
 
 	// A round in the main worktree leaves the linked worktree's ref.
-	mainRepo.write("main-only.txt", "main\n")
-	mainSR := mainRepo.open()
-	mainSnap := mainRepo.uncommitted(mainSR)
+	mainRepo.Write("main-only.txt", "main\n")
+	mainSR := sourcetest.Open(t, mainRepo.Dir)
+	mainSnap := uncommitted(t, mainSR)
 	deliver(t, openStoreIn(t, ledgers, mainSnap.CommonDir(), mainSnap.TopLevel()), mainSR, mainSnap, t0.Add(day))
-	if !mainRepo.gitOK("rev-parse", "--verify", "-q", ref) {
+	if !mainRepo.Succeeds("rev-parse", "--verify", "-q", ref) {
 		t.Error("the main worktree's round deleted the linked worktree's ref")
 	}
 
 	// A later round reviewing the file again no longer names the first snapshot: its ref goes, and
 	// with it what kept the blob.
-	wt.write("untracked.txt", "edited\n")
-	deliver(t, wtStore, wtRepo, wt.uncommitted(wtRepo), t0.Add(2*day))
-	if mainRepo.gitOK("rev-parse", "--verify", "-q", ref) {
+	wt.Write("untracked.txt", "edited\n")
+	deliver(t, wtStore, wtRepo, uncommitted(t, wtRepo), t0.Add(2*day))
+	if mainRepo.Succeeds("rev-parse", "--verify", "-q", ref) {
 		t.Error("ref of a snapshot the ledger no longer names was kept")
 	}
 	// Deleting runs no hook and leaves no reflog either.
@@ -157,8 +159,8 @@ func TestRetentionRefKeepsSnapshot(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(commonDir, "logs", "refs", "rvw")); !errors.Is(err, os.ErrNotExist) {
 		t.Errorf("a reflog was written for a retention ref: %v", err)
 	}
-	mainRepo.git("gc", "-q", "--prune=now")
-	if mainRepo.gitOK("cat-file", "-e", blob) {
+	mainRepo.Git("gc", "-q", "--prune=now")
+	if mainRepo.Succeeds("cat-file", "-e", blob) {
 		t.Error("fixture: the old blob survived gc after its ref was deleted, so the ref proved nothing")
 	}
 }
@@ -168,25 +170,25 @@ func TestRetentionRefsAge(t *testing.T) {
 	t.Parallel()
 	mainRepo, wt := linkedWorktree(t)
 	ledgers := t.TempDir()
-	wtRepo := wt.open()
-	snap := wt.uncommitted(wtRepo)
+	wtRepo := sourcetest.Open(t, wt.Dir)
+	snap := uncommitted(t, wtRepo)
 	wtStore := openStoreIn(t, ledgers, snap.CommonDir(), snap.TopLevel())
-	ref := "refs/rvw/" + worktreeID(wt.dir) + "/" + snap.BaseTree() + "-" + snap.HeadTree()
+	ref := "refs/rvw/" + worktreeID(wt.Dir) + "/" + snap.BaseTree() + "-" + snap.HeadTree()
 
 	deliver(t, wtStore, wtRepo, snap, t0.Add(day))
 	// Delivering the same snapshot again re-dates its ref.
 	deliver(t, wtStore, wtRepo, snap, t0.Add(29*day))
 
-	mainRepo.write("main-only.txt", "main\n")
-	mainSR := mainRepo.open()
-	mainSnap := mainRepo.uncommitted(mainSR)
+	mainRepo.Write("main-only.txt", "main\n")
+	mainSR := sourcetest.Open(t, mainRepo.Dir)
+	mainSnap := uncommitted(t, mainSR)
 	mainStore := openStoreIn(t, ledgers, mainSnap.CommonDir(), mainSnap.TopLevel())
 	deliver(t, mainStore, mainSR, mainSnap, t0.Add(31*day))
-	if !mainRepo.gitOK("rev-parse", "--verify", "-q", ref) {
+	if !mainRepo.Succeeds("rev-parse", "--verify", "-q", ref) {
 		t.Fatal("ref delivered again on day 29 was deleted on day 31")
 	}
 	deliver(t, mainStore, mainSR, mainSnap, t0.Add(29*day+round.TTL+time.Second))
-	if mainRepo.gitOK("rev-parse", "--verify", "-q", ref) {
+	if mainRepo.Succeeds("rev-parse", "--verify", "-q", ref) {
 		t.Error("another worktree's ref older than TTL was kept")
 	}
 }

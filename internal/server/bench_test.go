@@ -6,15 +6,15 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
-	"os"
-	"os/exec"
-	"path/filepath"
 	"strings"
 	"testing"
 
+	"github.com/jacoelho/h/htest"
+	"github.com/jacoelho/rvw/internal/gittest"
 	"github.com/jacoelho/rvw/internal/review"
 	"github.com/jacoelho/rvw/internal/server"
 	"github.com/jacoelho/rvw/internal/source"
+	"github.com/jacoelho/rvw/internal/source/sourcetest"
 )
 
 // benchServer is a server over the last commit of a repository built once per benchmark.
@@ -30,44 +30,19 @@ const benchAddr = "127.0.0.1:1"
 // newBenchServer commits base then head (path to content) and serves the last commit with seed.
 func newBenchServer(b *testing.B, base, head map[string]string, seed string) *benchServer {
 	b.Helper()
-	dir := b.TempDir()
-	run := func(args ...string) {
-		cmd := exec.CommandContext(context.Background(), "git", append([]string{"-C", dir}, args...)...)
-		if out, err := cmd.CombinedOutput(); err != nil {
-			b.Fatalf("git %v: %v: %s", args, err, out)
-		}
-	}
-	commit := func(files map[string]string, msg string) {
+	r := gittest.NewRepo(b)
+	for _, files := range []map[string]string{base, head} {
 		for p, data := range files {
-			full := filepath.Join(dir, p)
-			if err := os.MkdirAll(filepath.Dir(full), 0o755); err != nil {
-				b.Fatal(err)
-			}
-			if err := os.WriteFile(full, []byte(data), 0o644); err != nil {
-				b.Fatal(err)
-			}
+			r.Write(p, data)
 		}
-		run("add", "-A")
-		run("commit", "-q", "--allow-empty", "-m", msg)
+		r.Commit("commit")
 	}
-	run("init", "-q", "-b", "main")
-	commit(base, "base")
-	commit(head, "head")
-	ctx := context.Background()
-	repo, err := source.Open(ctx, dir)
-	if err != nil {
-		b.Fatal(err)
-	}
-	b.Cleanup(func() { _ = repo.Close() })
-	snap, err := repo.Resolve(ctx, slog.New(slog.DiscardHandler), source.Last())
-	if err != nil {
-		b.Fatal(err)
-	}
+	snap := sourcetest.Resolve(b, sourcetest.Open(b, r.Dir), source.Last())
 	store, err := review.OpenStore(b.TempDir(), "bench")
 	if err != nil {
 		b.Fatal(err)
 	}
-	sess, _, err := review.Start(ctx, store, snap, review.Fresh{Seed: seedOf(b, seed)})
+	sess, _, err := review.Start(b.Context(), store, snap, review.Fresh{Seed: seedOf(b, seed)})
 	if err != nil {
 		b.Fatal(err)
 	}
@@ -85,12 +60,7 @@ func (s *benchServer) get(path string) []byte {
 	req := httptest.NewRequestWithContext(context.Background(), http.MethodGet, "http://"+benchAddr+path, nil)
 	req.Header.Set("Authorization", "Bearer "+testToken)
 	req.Header.Set("Rvw-Generation", "1")
-	rec := httptest.NewRecorder()
-	s.h.ServeHTTP(rec, req)
-	if rec.Code != http.StatusOK {
-		s.b.Fatalf("GET %s: status %d: %s", path, rec.Code, rec.Body.Bytes())
-	}
-	return rec.Body.Bytes()
+	return htest.ForHandler(s.b, s.h).Send(req).Expect(s.b, http.StatusOK).Body.Bytes()
 }
 
 // rewrittenLine is a ~1,000-char line whose words are unique to tag and n.

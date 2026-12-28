@@ -6,12 +6,12 @@ import (
 	"slices"
 	"strings"
 	"unicode"
-	"unicode/utf16"
+	"unicode/utf8"
 )
 
 // Ranked is one file that a query matches.
 type Ranked struct {
-	// Ranges are the matched parts of the path, or of the old path when OnOldPath is set: UTF-16
+	// Ranges are the matched parts of the path, or of the old path when OnOldPath is set: byte
 	// offsets, each a start and an exclusive end, in order and apart.
 	Ranges [][2]int
 	// File is the file index.
@@ -44,20 +44,21 @@ func Rank(files []File, order []int, query string, limit int) []Ranked {
 		return out
 	}
 	type scored struct {
+		path      string
 		positions []int
 		score     float64
 		file      int
 		old       bool
 	}
-	q := lowerUnits(utf16.Encode([]rune(query)))
+	q := lower([]rune(query))
 	var found []scored
 	for _, i := range order {
 		f := files[i]
 		positions, score, ok := match(f.Path, q)
-		best := scored{file: i, positions: positions, score: score}
+		best := scored{file: i, path: f.Path, positions: positions, score: score}
 		if f.OldPath != "" && f.OldPath != f.Path {
 			if oldPositions, oldScore, oldOK := match(f.OldPath, q); oldOK && (!ok || oldScore > score) {
-				best.positions, best.score, best.old, ok = oldPositions, oldScore, true, true
+				best.path, best.positions, best.score, best.old, ok = f.OldPath, oldPositions, oldScore, true, true
 			}
 		}
 		if ok {
@@ -67,12 +68,12 @@ func Rank(files []File, order []int, query string, limit int) []Ranked {
 	slices.SortStableFunc(found, func(a, b scored) int { return cmp.Compare(b.score, a.score) })
 	out := make([]Ranked, min(limit, len(found)))
 	for k := range out {
-		out[k] = Ranked{File: found[k].file, OnOldPath: found[k].old, Ranges: joinRuns(found[k].positions)}
+		out[k] = Ranked{File: found[k].file, OnOldPath: found[k].old, Ranges: joinRuns(found[k].path, found[k].positions)}
 	}
 	return out
 }
 
-func isSubsequence(q, s []uint16) bool {
+func isSubsequence(q, s []rune) bool {
 	for _, c := range s {
 		if len(q) > 0 && c == q[0] {
 			q = q[1:]
@@ -81,17 +82,17 @@ func isSubsequence(q, s []uint16) bool {
 	return len(q) == 0
 }
 
-// match returns the best-scoring placement of q as a subsequence of path. A gap's penalty is
+// match returns the best-scoring placement of q as a subsequence of path, as indexes of its characters. A gap's penalty is
 // linear in its length, so the best predecessor across a gap is a running maximum and the search
 // takes len(q) times len(path) steps.
-func match(path string, q []uint16) (positions []int, score float64, ok bool) {
-	s := utf16.Encode([]rune(path))
+func match(path string, q []rune) (positions []int, score float64, ok bool) {
+	s := []rune(path)
 	n := len(s)
 	if len(q) > n {
 		return nil, 0, false
 	}
-	lower := lowerUnits(s)
-	if !isSubsequence(q, lower) {
+	lowered := lower(s)
+	if !isSubsequence(q, lowered) {
 		return nil, 0, false
 	}
 	base := 0
@@ -124,7 +125,7 @@ func match(path string, q []uint16) (positions []int, score float64, ok bool) {
 			if k > 0 && j >= 2 && best[j-2] != unreachable && best[j-2]+j-2 > gapBest {
 				gapBest, gapAt = best[j-2]+j-2, j-2
 			}
-			if lower[j] != c {
+			if lowered[j] != c {
 				continue
 			}
 			if k == 0 {
@@ -158,35 +159,41 @@ func match(path string, q []uint16) (positions []int, score float64, ok bool) {
 	return positions, float64(best[end]) - float64(n)*lengthPenalty, true
 }
 
-func joinRuns(positions []int) [][2]int {
+// joinRuns returns the byte ranges of path that the characters at positions take.
+func joinRuns(path string, positions []int) [][2]int {
 	var runs [][2]int
-	for _, p := range positions {
-		if len(runs) > 0 && runs[len(runs)-1][1] == p {
-			runs[len(runs)-1][1]++
-			continue
+	char := 0
+	for at, r := range path {
+		if len(positions) == 0 {
+			break
 		}
-		runs = append(runs, [2]int{p, p + 1})
+		if char == positions[0] {
+			positions = positions[1:]
+			end := at + utf8.RuneLen(r)
+			if len(runs) > 0 && runs[len(runs)-1][1] == at {
+				runs[len(runs)-1][1] = end
+			} else {
+				runs = append(runs, [2]int{at, end})
+			}
+		}
+		char++
 	}
 	return runs
 }
 
-// lowerUnits lowercases each unit alone, so positions in the result index s. U+0130, whose
-// lowercase takes two units, stays as it is.
-func lowerUnits(s []uint16) []uint16 {
-	out := make([]uint16, len(s))
+// lower lowercases each character alone, so positions in the result index s.
+func lower(s []rune) []rune {
+	out := make([]rune, len(s))
 	for j, c := range s {
-		out[j] = c
-		if l := unicode.ToLower(rune(c)); c != 0x130 && l <= math.MaxUint16 {
-			out[j] = uint16(l) //nolint:gosec // The line above bounds l.
-		}
+		out[j] = unicode.ToLower(c)
 	}
 	return out
 }
 
 // startsWord reports whether s[j] is at the start, after a separator, or a capital after a small
 // letter.
-func startsWord(s []uint16, j int) bool {
-	if j == 0 || strings.ContainsRune(wordSeparators, rune(s[j-1])) {
+func startsWord(s []rune, j int) bool {
+	if j == 0 || strings.ContainsRune(wordSeparators, s[j-1]) {
 		return true
 	}
 	return s[j-1] >= 'a' && s[j-1] <= 'z' && s[j] >= 'A' && s[j] <= 'Z'

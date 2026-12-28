@@ -4,35 +4,16 @@ import (
 	"context"
 	"errors"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
 	"time"
 
+	"github.com/jacoelho/rvw/internal/gittest"
 	"github.com/jacoelho/rvw/internal/source"
+	"github.com/jacoelho/rvw/internal/source/sourcetest"
 )
-
-// shimGit puts a git on PATH that runs script's case arms before the real git. The script sees the
-// arguments as " $* "; $LOG names a file the arms may append to, and $REAL_GIT the real git, which
-// an arm may exec itself. It returns the log's path.
-// Callers cannot run in parallel: PATH is process-wide.
-func shimGit(t *testing.T, arms string) string {
-	t.Helper()
-	gitPath, err := exec.LookPath("git")
-	if err != nil {
-		t.Fatal(err)
-	}
-	dir := t.TempDir()
-	logPath := filepath.Join(dir, "log")
-	script := "#!/bin/sh\nLOG='" + logPath + "'\nREAL_GIT='" + gitPath + "'\ncase \" $* \" in\n" + arms + "\nesac\nexec \"$REAL_GIT\" \"$@\"\n"
-	if err := os.WriteFile(filepath.Join(dir, "git"), []byte(script), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
-	return logPath
-}
 
 func logLines(t *testing.T, path string) int {
 	t.Helper()
@@ -50,13 +31,13 @@ func logLines(t *testing.T, path string) int {
 // reported as the cancellation, not as "not inside a Git worktree".
 func TestOpenCancelledWhileLocating(t *testing.T) {
 	r := newRepo(t)
-	r.write("a.txt", "a\n")
-	r.commit("a")
+	r.Write("a.txt", "a\n")
+	r.Commit("a")
 	gate := filepath.Join(t.TempDir(), "gate")
 	if err := os.WriteFile(gate, nil, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	logPath := shimGit(t, `*" --show-toplevel "*) echo x >> "$LOG"; while [ -e '`+gate+`' ]; do sleep 0.05; done;;`)
+	logPath := gittest.Shim(t, `*" --show-toplevel "*) echo x >> "$LOG"; while [ -e '`+gate+`' ]; do sleep 0.05; done;;`)
 	t.Cleanup(func() { _ = os.Remove(gate) })
 
 	ctx, cancel := context.WithCancel(t.Context())
@@ -67,7 +48,7 @@ func TestOpenCancelledWhileLocating(t *testing.T) {
 	}
 	done := make(chan result, 1)
 	go func() {
-		repo, err := source.Open(ctx, r.dir)
+		repo, err := source.Open(ctx, r.Dir)
 		done <- result{repo, err}
 	}()
 	deadline := time.Now().Add(10 * time.Second)
@@ -91,12 +72,12 @@ func TestOpenCancelledWhileLocating(t *testing.T) {
 // with git's own message, not as a user error about the directory.
 func TestOpenKeepsGitRefusal(t *testing.T) {
 	r := newRepo(t)
-	r.write("a.txt", "a\n")
-	r.commit("a")
+	r.Write("a.txt", "a\n")
+	r.Commit("a")
 	const refusal = "fatal: detected dubious ownership in repository"
-	shimGit(t, `*" --show-toplevel "*) echo '`+refusal+`' >&2; exit 128;;`)
+	gittest.Shim(t, `*" --show-toplevel "*) echo '`+refusal+`' >&2; exit 128;;`)
 
-	repo, err := source.Open(t.Context(), r.dir)
+	repo, err := source.Open(t.Context(), r.Dir)
 	if repo != nil {
 		_ = repo.Close()
 	}
@@ -109,17 +90,17 @@ func TestOpenKeepsGitRefusal(t *testing.T) {
 // object reader.
 func TestCloseIsFinal(t *testing.T) {
 	r := newRepo(t)
-	r.write("a.txt", "one\ntwo\n")
-	r.commit("a")
-	r.write("a.txt", "one\nthree\n")
-	r.commit("b")
-	logPath := shimGit(t, `*" cat-file --batch-command "*) echo x >> "$LOG";;`)
-	repo := open(t, r.dir)
+	r.Write("a.txt", "one\ntwo\n")
+	r.Commit("a")
+	r.Write("a.txt", "one\nthree\n")
+	r.Commit("b")
+	logPath := gittest.Shim(t, `*" cat-file --batch-command "*) echo x >> "$LOG";;`)
+	repo := sourcetest.Open(t, r.Dir)
 	snap, err := repo.Resolve(t.Context(), quiet, source.Last())
 	if err != nil {
 		t.Fatal(err)
 	}
-	i := fileIndex(t, snap, "a.txt")
+	i := sourcetest.FileIndex(t, snap, "a.txt")
 	if _, err := snap.Diff(t.Context(), i); err != nil {
 		t.Fatalf("Diff before Close: %v", err)
 	}
@@ -143,14 +124,14 @@ func TestCloseIsFinal(t *testing.T) {
 func TestCloseDuringReads(t *testing.T) {
 	t.Parallel()
 	r := newRepo(t)
-	r.write("a.txt", numberedFile("line", 200))
-	r.commit("a")
-	repo := open(t, r.dir)
+	r.Write("a.txt", numberedFile("line", 200))
+	r.Commit("a")
+	repo := sourcetest.Open(t, r.Dir)
 	snap, err := repo.Resolve(t.Context(), quiet, source.Last())
 	if err != nil {
 		t.Fatal(err)
 	}
-	i := fileIndex(t, snap, "a.txt")
+	i := sourcetest.FileIndex(t, snap, "a.txt")
 
 	var wg sync.WaitGroup
 	for range 8 {
@@ -174,8 +155,8 @@ func TestCloseDuringReads(t *testing.T) {
 // included. Not parallel: the shim changes PATH.
 func TestOpenChecksGitVersion(t *testing.T) {
 	r := newRepo(t)
-	r.write("a.txt", "a\n")
-	r.commit("a")
+	r.Write("a.txt", "a\n")
+	r.Commit("a")
 	for _, tc := range []struct {
 		version string
 		ok      bool
@@ -185,8 +166,8 @@ func TestOpenChecksGitVersion(t *testing.T) {
 		{"git version 2.50.0 (Apple Git-155)", true},
 	} {
 		t.Run(tc.version, func(t *testing.T) {
-			shimGit(t, `*" version "*) echo '`+tc.version+`'; exit 0;;`)
-			repo, err := source.Open(t.Context(), r.dir)
+			gittest.Shim(t, `*" version "*) echo '`+tc.version+`'; exit 0;;`)
+			repo, err := source.Open(t.Context(), r.Dir)
 			if repo != nil {
 				_ = repo.Close()
 			}

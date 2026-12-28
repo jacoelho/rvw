@@ -11,6 +11,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/jacoelho/rvw/internal/gittest"
 )
 
 // World is one isolated environment for rvw: a home directory, a Git repository, a temporary
@@ -49,6 +51,16 @@ func NewWorld(t *testing.T) *World {
 	return w
 }
 
+// NewChangedWorld returns a world with one committed file and an uncommitted change to it.
+func NewChangedWorld(t *testing.T, path, before, after string) *World {
+	t.Helper()
+	w := NewWorld(t)
+	w.Write(path, before)
+	w.Commit("base")
+	w.Write(path, after)
+	return w
+}
+
 // FakeProgram puts an executable script for /bin/sh first in the PATH of the world's processes. It starts
 // the script once without running its commands: macOS checks a new executable at its first start, which on a
 // busy machine takes longer than the waits that the tests measure.
@@ -77,9 +89,7 @@ func (w *World) FakeProgram(name, script string) {
 }
 
 // environment is the inherited environment without what redirects git, HOME, PATH or the terminal
-// rvw believes it runs in, plus the world's values. Fixed identities and dates give two worlds with
-// the same files the same commit IDs. Automatic maintenance is off because it runs detached and
-// would race the removal of the repository.
+// rvw believes it runs in, plus the world's values.
 func (w *World) environment() []string {
 	env := withoutVariables(os.Environ(), func(name string) bool {
 		switch name {
@@ -88,14 +98,8 @@ func (w *World) environment() []string {
 		}
 		return isGitVariable(name)
 	})
-	env = append(env,
-		"HOME="+w.Home, "TMPDIR="+w.temp, "PATH="+w.programs+string(os.PathListSeparator)+os.Getenv("PATH"),
-		"GIT_CONFIG_GLOBAL=/dev/null", "GIT_CONFIG_NOSYSTEM=1", "GIT_CONFIG_COUNT=2",
-		"GIT_CONFIG_KEY_0=maintenance.auto", "GIT_CONFIG_VALUE_0=false",
-		"GIT_CONFIG_KEY_1=gc.auto", "GIT_CONFIG_VALUE_1=0",
-		"GIT_AUTHOR_NAME=Test", "GIT_AUTHOR_EMAIL=test@example.com", "GIT_AUTHOR_DATE=2026-01-02T03:04:05Z",
-		"GIT_COMMITTER_NAME=Test", "GIT_COMMITTER_EMAIL=test@example.com", "GIT_COMMITTER_DATE=2026-01-02T03:04:05Z",
-	)
+	env = append(env, gittest.Environ()...)
+	env = append(env, "HOME="+w.Home, "TMPDIR="+w.temp, "PATH="+w.programs+string(os.PathListSeparator)+os.Getenv("PATH"))
 	return append(env, w.Env...)
 }
 
@@ -106,23 +110,13 @@ func (w *World) Git(args ...string) string {
 	defer cancel()
 	cmd := exec.CommandContext(ctx, "git", append([]string{"-C", w.Repo}, args...)...) //nolint:gosec // The tests name the arguments.
 	cmd.Env = w.environment()
-	out, err := cmd.CombinedOutput()
-	if err != nil {
-		w.t.Fatalf("git %v: %v: %s", args, err, out)
-	}
-	return strings.TrimRight(string(out), "\n")
+	return strings.TrimRight(mustRun(w.t, cmd), "\n")
 }
 
 // Write writes a file of the repository, creating its directories.
 func (w *World) Write(path, data string) {
 	w.t.Helper()
-	full := filepath.Join(w.Repo, path)
-	if err := os.MkdirAll(filepath.Dir(full), 0o700); err != nil {
-		w.t.Fatal(err)
-	}
-	if err := os.WriteFile(full, []byte(data), 0o600); err != nil {
-		w.t.Fatal(err)
-	}
+	(&gittest.Repo{TB: w.t, Dir: w.Repo}).Write(path, data)
 }
 
 // Commit commits every change in the worktree.

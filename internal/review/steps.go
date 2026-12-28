@@ -29,12 +29,6 @@ type seedStep struct {
 	paths []string
 }
 
-// stepEntry is one step of the document: either a well-formed step or why it is not.
-type stepEntry struct {
-	problem string
-	step    seedStep
-}
-
 func parseSeedStep(raw jsontext.Value) (seedStep, error) {
 	var w struct {
 		Title *string  `json:"title"`
@@ -53,12 +47,9 @@ func parseSeedStep(raw jsontext.Value) (seedStep, error) {
 	if strings.TrimSpace(*w.Title) == "" {
 		return seedStep{}, invalid("blank title")
 	}
-	var note string
-	if w.Note != nil {
-		if err := checkStepText("note", *w.Note); err != nil {
-			return seedStep{}, err
-		}
-		note = *w.Note
+	note, err := optionalNote(w.Note)
+	if err != nil {
+		return seedStep{}, err
 	}
 	if len(w.Files) == 0 {
 		return seedStep{}, invalid("no files")
@@ -78,17 +69,25 @@ func checkStepText(what, s string) error {
 	return nil
 }
 
+// optionalNote is the note of a step, diagram, node or interface change, empty when it has none.
+func optionalNote(note *string) (string, error) {
+	if note == nil {
+		return "", nil
+	}
+	return *note, checkStepText("note", *note)
+}
+
 // stepProblems reports what is wrong with the seed's steps whatever the snapshot: malformed steps,
 // too many, and a path named twice.
-func stepProblems(steps []stepEntry) []string {
+func stepProblems(steps []entry[seedStep]) []string {
 	var problems []string
 	named := map[string]int{}
 	for k, e := range steps {
-		if e.problem != "" {
-			problems = append(problems, fmt.Sprintf("step %d: %s", k+1, e.problem))
+		if e.problems != nil {
+			problems = append(problems, e.numbered("step", k)...)
 			continue
 		}
-		for _, p := range e.step.paths {
+		for _, p := range e.value.paths {
 			if first, dup := named[p]; dup {
 				problems = append(problems, fmt.Sprintf("step %d: %q is already named by step %d", k+1, p, first))
 				continue
@@ -104,16 +103,16 @@ func stepProblems(steps []stepEntry) []string {
 
 // resolveSteps names each well-formed step's files in v by display path, as a file comment's target
 // names its file (REQ-CMT-014). It reports every path that names no file a file comment can take.
-func resolveSteps(steps []stepEntry, v *view) ([]Step, []string) {
+func resolveSteps(steps []entry[seedStep], v *view) ([]Step, []string) {
 	var problems []string
 	b := stepBuilder{taken: map[int]int{}}
 	seen := map[string]bool{}
 	for k, e := range steps {
-		if e.problem != "" {
+		if e.problems != nil {
 			continue
 		}
 		var files []int
-		for _, p := range e.step.paths {
+		for _, p := range e.value.paths {
 			if seen[p] {
 				// stepProblems already refuses the repeat; resolving it again would report it twice.
 				continue
@@ -132,7 +131,7 @@ func resolveSteps(steps []stepEntry, v *view) ([]Step, []string) {
 			b.taken[i] = k + 1
 			files = append(files, i)
 		}
-		b.steps = append(b.steps, Step{Title: e.step.title, Note: e.step.note, Files: files})
+		b.steps = append(b.steps, Step{Title: e.value.title, Note: e.value.note, Files: files})
 	}
 	return b.steps, problems
 }
@@ -154,15 +153,15 @@ func (v *view) stepFile(p string) (int, error) {
 // placeSeedSteps places each well-formed step's paths in v as a refresh places a step's files
 // (REQ-SES-016), for a session that restored a draft written for an earlier snapshot. It returns
 // the steps and the paths that placed nowhere.
-func placeSeedSteps(steps []stepEntry, v *view) ([]Step, []string) {
+func placeSeedSteps(steps []entry[seedStep], v *view) ([]Step, []string) {
 	var dropped []string
 	b := stepBuilder{taken: map[int]int{}}
 	for k, e := range steps {
-		if e.problem != "" {
+		if e.problems != nil {
 			continue
 		}
 		var files []int
-		for _, p := range e.step.paths {
+		for _, p := range e.value.paths {
 			i, ok := v.paths.place(p, p, p)
 			if !ok {
 				dropped = append(dropped, p)
@@ -170,7 +169,7 @@ func placeSeedSteps(steps []stepEntry, v *view) ([]Step, []string) {
 			}
 			files = b.take(files, i, k)
 		}
-		b.add(Step{Title: e.step.title, Note: e.step.note, Files: files})
+		b.add(Step{Title: e.value.title, Note: e.value.note, Files: files})
 	}
 	return b.steps, dropped
 }

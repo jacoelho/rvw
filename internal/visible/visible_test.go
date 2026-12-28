@@ -52,8 +52,8 @@ func TestHiddenCharactersAreMarked(t *testing.T) {
 		}
 	}
 	for _, x := range c.Lines {
-		if got := visible.Line(x.Text); got != x.Want {
-			t.Errorf("Line(%+q) = %+q; want %+q", x.Text, got, x.Want)
+		if got := visible.Slice(x.Text+"\n", 0, len(x.Text)); got != x.Want {
+			t.Errorf("Slice of %+q before a line feed = %+q; want %+q", x.Text, got, x.Want)
 		}
 	}
 }

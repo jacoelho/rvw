@@ -22,33 +22,23 @@ func scanRust(o *out, s string, i int) {
 		prev = ""
 		switch {
 		case c == '/' && i+1 < len(s) && s[i+1] == '/':
-			e := lineEnd(s, i)
-			o.tok(i, e, ClassComment)
-			i = e
+			i = o.tok(i, lineEnd(s, i), ClassComment)
 		case c == '/' && i+1 < len(s) && s[i+1] == '*':
-			e := rustBlockEnd(s, i)
-			o.tok(i, e, ClassComment)
-			i = e
+			i = o.tok(i, rustBlockEnd(s, i), ClassComment)
 		case c == '"':
-			e := quoteEnd(s, i, '"', spansLines)
-			o.tok(i, e, ClassString)
-			i = e
+			i = o.tok(i, quoteEnd(s, i, '"', spansLines), ClassString)
 		case c == '\'':
 			i = rustQuote(o, s, i, i)
 		case isDigit(c):
-			e := numberEnd(s, i)
-			o.tok(i, e, ClassNumber)
-			i = e
+			i = o.tok(i, numberEnd(s, i), ClassNumber)
 		case c == '#' && i+1 < len(s) && (s[i+1] == '[' || s[i+1] == '!'):
-			o.tok(i, i+1, ClassKeyword)
-			i++
+			i = o.tok(i, i+1, ClassKeyword)
 		case isIdentStart(c):
 			i, prev = rustWord(o, s, i, p)
 		case c == ':' && i+1 < len(s) && s[i+1] == ':':
 			i += 2
 		case cOperators[c]:
-			o.tok(i, i+1, ClassOperator)
-			i++
+			i = o.tok(i, i+1, ClassOperator)
 		default:
 			i++
 		}
@@ -66,9 +56,7 @@ func rustWord(o *out, s string, i int, prev string) (int, string) {
 	}
 	switch {
 	case (w == "b" || w == "c") && next == '"':
-		end := quoteEnd(s, e, '"', spansLines)
-		o.tok(i, end, ClassString)
-		return end, ""
+		return o.tok(i, quoteEnd(s, e, '"', spansLines), ClassString), ""
 	case w == "b" && next == '\'':
 		return rustQuote(o, s, i, e), ""
 	case (w == "r" || w == "br" || w == "cr") && (next == '"' || next == '#'):
@@ -77,9 +65,7 @@ func rustWord(o *out, s string, i int, prev string) (int, string) {
 			h++
 		}
 		if h < len(s) && s[h] == '"' {
-			end := closeEnd(s, h+1, `"`+s[e:h])
-			o.tok(i, end, ClassString)
-			return end, ""
+			return o.tok(i, closeEnd(s, h+1, `"`+s[e:h]), ClassString), ""
 		}
 		if w == "r" && h == e+1 {
 			return h, "" // a raw identifier's r#
@@ -88,8 +74,7 @@ func rustWord(o *out, s string, i int, prev string) (int, string) {
 	class := ClassPlain
 	switch {
 	case rustKeywords[w]:
-		o.tok(i, e, ClassKeyword)
-		return e, w
+		return o.tok(i, e, ClassKeyword), w
 	case rustTypes[w]:
 		class = ClassType
 	case next == '!' && (e+1 >= len(s) || s[e+1] != '='):
@@ -100,8 +85,7 @@ func rustWord(o *out, s string, i int, prev string) (int, string) {
 	case rustTypeDecl[prev] || w[0] >= 'A' && w[0] <= 'Z':
 		class = ClassType
 	}
-	o.tok(i, e, class)
-	return e, ""
+	return o.tok(i, e, class), ""
 }
 
 // rustQuote classes the character literal or lifetime whose quote is at q; the token starts
@@ -111,9 +95,7 @@ func rustQuote(o *out, s string, a, q int) int {
 		return q + 1
 	}
 	if s[q+1] == '\\' {
-		e := quoteEnd(s, q, '\'', endsAtLineBreak)
-		o.tok(a, e, ClassString)
-		return e
+		return o.tok(a, quoteEnd(s, q, '\'', endsAtLineBreak), ClassString)
 	}
 	_, size := utf8.DecodeRuneInString(s[q+1:])
 	if c := q + 1 + size; c < len(s) && s[c] == '\'' && s[q+1] != '\n' {
