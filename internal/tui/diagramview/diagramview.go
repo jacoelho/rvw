@@ -103,13 +103,9 @@ func (n *Nodes) Click(line int) bool {
 // View draws the list in width cells and the height of the last Resize, with its cursor drawn as cursor.
 func (n *Nodes) View(t theme.Theme, width int, cursor theme.Cursor) string {
 	lines := make([]string, 0, n.window.Height())
-	for i, to := n.window.Rows(); i < to; i++ {
-		mark := theme.CursorNone
-		if i == n.cursor {
-			mark = cursor
-		}
-		lines = append(lines, n.line(t, n.list[i], width, mark))
-	}
+	lines = n.window.AppendVisible(lines, n.cursor, cursor, func(i int, mark theme.Cursor) string {
+		return n.line(t, n.list[i], width, mark)
+	})
 	return strings.Join(rows.Fill(lines, width, n.window.Height()), "\n")
 }
 

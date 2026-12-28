@@ -256,14 +256,9 @@ func (m *Model) View(t theme.Theme) string {
 	for _, text := range m.note {
 		out = append(out, quiet(text))
 	}
-	from, to := m.list.Rows()
-	for i := from; i < to; i++ {
-		cursor := theme.CursorNone
-		if i == m.cursor {
-			cursor = theme.CursorActive
-		}
-		out = append(out, m.draw(t, &m.rows[i], cursor))
-	}
+	out = m.list.AppendVisible(out, m.cursor, theme.CursorActive, func(i int, mark theme.Cursor) string {
+		return m.draw(t, &m.rows[i], mark)
+	})
 	out = rows.Fill(out, m.width, m.height)
 	return strings.Join(out[:min(len(out), max(0, m.height))], "\n")
 }
