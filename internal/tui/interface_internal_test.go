@@ -30,3 +30,27 @@ func TestReportReplySurvivesStatusPolls(t *testing.T) {
 		has(t, m, "after publication", "Published")
 	}
 }
+
+func TestInterfaceReportIsSeparate(t *testing.T) {
+	t.Parallel()
+	m := started(t, 110, 24, "a.go")
+	msg := review(2, "a.go")
+	msg.session.Interface = []reviewapi.InterfaceChange{{Name: "Open"}, {Name: "Close", Impact: reviewapi.ImpactBreaking}}
+	m.Update(msg)
+	press(m, '3')
+	q := m.changes.Query()
+	page := reviewapi.ReportPage{State: reviewapi.DerivationComplete, Compared: 1, Symbols: 1, All: 2, Total: 2, Rows: []reviewapi.ReportRow{{Kind: reviewapi.RowAgent}, {Kind: reviewapi.RowAgent, Index: 1}}, Scope: "arm64", Excluded: 1}
+	m.Update(replyTo(&m.pageRead, func(p reviewapi.ReportPage, err error) tea.Cmd { return m.showPage(q, p, err) }, page, nil))
+	lacks(t, m, "row", "arm64")
+	press(m, 'i')
+	has(t, m, "report", "1 directory excluded", "arm64", "1 breaking", "1 unspecified")
+	press(m, tea.KeyEsc)
+	lacks(t, m, "back", "arm64")
+	has(t, m, "back", "Open")
+	for key, filter := range map[rune]reviewapi.ReportFilter{'u': reviewapi.FilterUnchecked, 'x': reviewapi.FilterExcluded} {
+		press(m, 'i', key)
+		if got := m.changes.Query().Filter; got != filter {
+			t.Errorf("report key %c opened %q, want %q", key, got, filter)
+		}
+	}
+}

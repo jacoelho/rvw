@@ -64,7 +64,7 @@ func (m *Model) lay() {
 		m.layRow(r)
 		m.space()
 	}
-	m.layReport()
+	m.layNavigation()
 }
 
 func (m *Model) layRow(r *reviewapi.ReportRow) {
@@ -211,8 +211,7 @@ func (m *Model) place(name string, at *reviewapi.InterfaceRange, side reviewapi.
 	m.open(text, part{target: &Target{File: *at.File, Line: at.Start, Old: side == reviewapi.Old}})
 }
 
-// layReport says what the report covers.
-func (m *Model) layReport() {
+func (m *Model) layNavigation() {
 	p := &m.page
 	switch {
 	case m.failed != "":
@@ -225,19 +224,25 @@ func (m *Model) layReport() {
 	if m.query.Filter != reviewapi.FilterAll || m.query.Package != "" {
 		m.open("→ All changes", part{query: Query{Filter: reviewapi.FilterAll}})
 	}
-	if p.Unchecked > 0 && m.query.Filter != reviewapi.FilterUnchecked {
-		m.open(plural(p.Unchecked, "package")+" not checked", part{query: Query{Filter: reviewapi.FilterUnchecked}})
-	}
-	if p.Excluded > 0 && m.query.Filter != reviewapi.FilterExcluded {
-		m.open("→ "+count(p.Excluded, "directory", "directories")+" excluded", part{query: Query{Filter: reviewapi.FilterExcluded}})
-	}
-	m.space()
-	for _, text := range m.coverage() {
+	if text := noResult(p); text != "" {
 		m.wrap(roleQuiet, text)
 	}
 }
 
-func (m *Model) coverage() []string {
+// noResult says why an analysis that is running or failed has no result, and is empty for the other states.
+func noResult(p *reviewapi.ReportPage) string {
+	switch p.State {
+	case reviewapi.DerivationRunning:
+		return "Checking changed Go libraries…"
+	case reviewapi.DerivationFailed:
+		return "Analysis failed. " + p.Error
+	default:
+		return ""
+	}
+}
+
+// Coverage describes the whole report, independently of the active page and filter.
+func (m *Model) Coverage() []string {
 	p := &m.page
 	var out []string
 	add := func(n int, text string) {
@@ -246,10 +251,10 @@ func (m *Model) coverage() []string {
 		}
 	}
 	switch p.State {
-	case reviewapi.DerivationRunning:
-		out = append(out, "Checking changed Go libraries…")
-	case reviewapi.DerivationFailed:
-		out = append(out, "Analysis failed. "+p.Error)
+	case "":
+		out = append(out, "Waiting for the report…")
+	case reviewapi.DerivationRunning, reviewapi.DerivationFailed:
+		out = append(out, noResult(p))
 	case reviewapi.DerivationUnavailable:
 		out = append(out, "Unavailable. No packages compared.")
 	case reviewapi.DerivationExcluded:
@@ -265,19 +270,11 @@ func (m *Model) coverage() []string {
 		out = append(out, fmt.Sprintf("%s, %d breaking, %d compatible by apidiff", plural(p.Symbols, "symbol"), p.BreakingSymbols, p.Symbols-p.BreakingSymbols))
 		add(p.Diagnostics, fmt.Sprintf("%s, %d breaking", plural(p.Diagnostics, "package diagnostic"), p.Breaking-p.BreakingSymbols))
 	}
-	add(len(m.seed), fmt.Sprintf("The agent lists %s, %d breaking.", plural(len(m.seed), "change"), m.agentsBreaking()))
+	add(p.Unchecked, plural(p.Unchecked, "package")+" not checked")
+	add(p.Excluded, count(p.Excluded, "directory", "directories")+" excluded")
+	add(len(m.seed), fmt.Sprintf("Agent · %s, %d breaking, %d unspecified", plural(len(m.seed), "change"), len(m.agentBreaks), m.unspecified))
 	add(len(p.Scope), p.Scope)
 	return out
-}
-
-func (m *Model) agentsBreaking() int {
-	n := 0
-	for i := range m.seed {
-		if m.seed[i].Impact == reviewapi.ImpactBreaking {
-			n++
-		}
-	}
-	return n
 }
 
 func plural(n int, noun string) string { return count(n, noun, noun+"s") }

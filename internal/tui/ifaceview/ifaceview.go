@@ -68,10 +68,12 @@ func (m *Model) Reset(seed []reviewapi.InterfaceChange) {
 	list := m.list
 	*m = Model{seed: seed, list: list, query: Query{Filter: reviewapi.FilterAll}}
 	for i, c := range seed {
-		if c.Impact == reviewapi.ImpactBreaking {
+		switch c.Impact {
+		case reviewapi.ImpactBreaking:
 			m.agentBreaks = append(m.agentBreaks, i)
-		} else if c.Impact == "" {
+		case "":
 			m.unspecified++
+		case reviewapi.ImpactAdditive, reviewapi.ImpactCompatible:
 		}
 	}
 }
@@ -216,6 +218,12 @@ func (m *Model) showList(q Query) {
 	m.query, m.loaded = q, false
 	m.at, m.part, m.top = q.Offset, 0, 0
 }
+
+// ShowUnchecked lists packages that could not be compared.
+func (m *Model) ShowUnchecked() { m.showList(Query{Filter: reviewapi.FilterUnchecked}) }
+
+// ShowExcluded lists directories excluded from the comparison.
+func (m *Model) ShowExcluded() { m.showList(Query{Filter: reviewapi.FilterExcluded}) }
 
 // NextFilter shows all changes, the breaking ones or the agent's, in turn.
 func (m *Model) NextFilter() {

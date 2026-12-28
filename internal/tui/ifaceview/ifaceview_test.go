@@ -67,7 +67,8 @@ func TestRowAndItsCode(t *testing.T) {
 	}, "")
 	wants(t, both(&m),
 		"· Before  f1.go:5 ", "After   f2.go:7-8", "   7   // Place", " 5   - func Place(a int)", "   8 + func Place()", "After: 1 line left out",
-		"Only package example/p", "2 packages not checked", "Complete within scope · 1 package compared", "2 symbols, 1 breaking, 1 compatible by apidiff")
+		"Only package example/p")
+	wants(t, strings.Join(m.Coverage(), "\n"), "2 packages not checked", "Complete within scope · 1 package compared", "2 symbols, 1 breaking, 1 compatible by apidiff")
 }
 
 func TestCodeOfARowReadsAsADiff(t *testing.T) {

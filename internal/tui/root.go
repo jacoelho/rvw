@@ -33,6 +33,7 @@ const (
 	dialogNone dialog = iota
 	dialogQuit
 	dialogKeys
+	dialogReport
 	dialogDrop
 	dialogDelete
 	dialogDeleteAll
@@ -338,7 +339,7 @@ func (m *root) keepDialog() tea.Cmd {
 		m.search = palette.New(m.session.Files, m.wanted, m.session.Search)
 		m.search.Update(tea.PasteMsg{Content: text})
 		return m.find()
-	case dialogFiles, dialogNeighbours, dialogMoved:
+	case dialogFiles, dialogNeighbours, dialogMoved, dialogReport:
 		m.dialog = dialogNone
 	default:
 	}
@@ -459,6 +460,8 @@ func (m *root) mode() mode {
 	switch m.dialog {
 	case dialogQuit:
 		return modeQuitQuestion
+	case dialogReport:
+		return modeReport
 	case dialogKeys:
 		return modeKeysWindow
 	case dialogDrop:
@@ -623,7 +626,7 @@ func (m *root) act(a action) tea.Cmd {
 		return m.actInDiagrams(a)
 	case actShowPackages, actOpenPackage, actNeighbours, actOtherNeighbours, actOpenNeighbour:
 		return m.actInPackages(a)
-	case actShowInterface, actNextChanges, actNextBreaking, actPreviousBreaking, actOpenChange, actOpenPart:
+	case actReport, actUnchecked, actExcluded, actShowInterface, actNextChanges, actNextBreaking, actPreviousBreaking, actOpenChange, actOpenPart:
 		return m.actInInterface(a)
 	case actFinish, actCloseFinish, actSend, actNextControl, actPressButton, actAgentOnly, actCommentReview, actAskDeleteAll,
 		actDeleteAll, actDiscard, actCopyLast:
@@ -766,7 +769,7 @@ func (m *root) nextPanel() {
 
 func (m *root) move(n int) tea.Cmd {
 	switch m.dialog {
-	case dialogKeys, dialogMoved:
+	case dialogKeys, dialogMoved, dialogReport:
 		m.keysTop += n
 	case dialogSearch:
 		m.search.Move(n)

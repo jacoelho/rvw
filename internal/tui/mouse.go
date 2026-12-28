@@ -66,7 +66,7 @@ func (m *root) wheel(at tea.Mouse) {
 		return
 	}
 	switch {
-	case m.dialog == dialogKeys, m.dialog == dialogMoved:
+	case m.dialog == dialogKeys, m.dialog == dialogMoved, m.dialog == dialogReport:
 		m.keysTop += down * wheelRows
 	case m.dialog == dialogCode:
 		m.scrollCode(down * wheelRows)

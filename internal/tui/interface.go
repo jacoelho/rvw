@@ -12,6 +12,15 @@ import (
 
 func (m *root) actInInterface(a action) tea.Cmd {
 	switch a {
+	case actReport:
+		m.dialog, m.keysTop = dialogReport, 0
+	case actUnchecked, actExcluded:
+		m.dialog, m.changesFocus = dialogNone, panelList
+		if a == actExcluded {
+			m.changes.ShowExcluded()
+		} else {
+			m.changes.ShowUnchecked()
+		}
 	case actShowInterface:
 		m.view = viewInterface
 	case actNextChanges:
