@@ -414,7 +414,8 @@ func (m *root) applyStatus(msg statusLoaded) tea.Cmd {
 	switch {
 	case !s.CountsDone || !s.GeneratedDone:
 		wait = min(wait, pendingInterval)
-	case s.Derivation == reviewapi.DerivationRunning || s.Packages == reviewapi.PackagesRunning:
+	case s.Derivation == reviewapi.DerivationRunning || s.Packages == reviewapi.PackagesRunning ||
+		m.pageRead.waiting || m.packagesRead.waiting: // its reply can predate the end of the analysis
 		wait = min(wait, derivingInterval)
 	}
 	next := []tea.Cmd{m.statusAfter(wait)}

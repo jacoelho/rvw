@@ -139,6 +139,8 @@ const (
 	hasNames        // whose definitions the window can show
 	hasOtherPlaces  // of the shown name
 	hasPlaceInDiff
+	hasUnchecked // packages that rvw could not compare
+	hasExcluded  // directories left out of the comparison
 )
 
 type binding struct {
@@ -327,8 +329,9 @@ var (
 		}, moving),
 		modeReport: join([]entry{
 			{name: keyEsc, help: helpClose, hint: helpClose, bindings: []binding{{keyEsc, actClose}, {"i", actClose}, {"q", actClose}}},
-			{name: "u", help: "unchecked packages", hint: "unchecked", bindings: []binding{{"u", actUnchecked}}},
-			{name: "x", help: "excluded directories", hint: "excluded", bindings: []binding{{"x", actExcluded}}},
+			{name: "u", help: "unchecked packages", hint: "unchecked", needs: hasUnchecked, bindings: []binding{{"u", actUnchecked}}},
+			{name: "x", help: "excluded directories", hint: "excluded", needs: hasExcluded, bindings: []binding{{"x", actExcluded}}},
+			quitAlso,
 		}, moving),
 		modeMoved: join([]entry{closeKey, choosing, quitAlso}, moving),
 		modeChanges: join([]entry{

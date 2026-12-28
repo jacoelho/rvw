@@ -224,43 +224,50 @@ func (m *Model) layNavigation() {
 	if m.query.Filter != reviewapi.FilterAll || m.query.Package != "" {
 		m.open("→ All changes", part{query: Query{Filter: reviewapi.FilterAll}})
 	}
-	if text := noResult(p); text != "" {
+	if p.Unchecked > 0 && m.query.Filter != reviewapi.FilterUnchecked {
+		m.open("→ "+notChecked(p.Unchecked), part{query: Query{Filter: reviewapi.FilterUnchecked}})
+	}
+	unsettled := p.State == reviewapi.DerivationRunning || p.State == reviewapi.DerivationFailed
+	if text := noResult(p); text != "" && (unsettled || p.Total == 0) {
 		m.wrap(roleQuiet, text)
 	}
 }
 
-// noResult says why an analysis that is running or failed has no result, and is empty for the other states.
+// noResult says why no package was compared, and is empty when some were.
 func noResult(p *reviewapi.ReportPage) string {
 	switch p.State {
 	case reviewapi.DerivationRunning:
 		return "Checking changed Go libraries…"
 	case reviewapi.DerivationFailed:
 		return "Analysis failed. " + p.Error
-	default:
-		return ""
+	case reviewapi.DerivationUnavailable:
+		return "Unavailable. No packages compared."
+	case reviewapi.DerivationExcluded:
+		return "No applicable libraries. All candidates excluded."
+	case reviewapi.DerivationNone:
+		return "No changed Go libraries to compare."
+	case reviewapi.DerivationComplete, reviewapi.DerivationPartial:
 	}
+	return ""
 }
 
 // Coverage describes the whole report, independently of the active page and filter.
 func (m *Model) Coverage() []string {
 	p := &m.page
 	var out []string
-	add := func(n int, text string) {
-		if n > 0 {
+	add := func(applies bool, text string) {
+		if applies {
 			out = append(out, text)
 		}
 	}
+	add(m.failed != "", "Could not read the report. "+m.failed)
 	switch p.State {
 	case "":
-		out = append(out, "Waiting for the report…")
-	case reviewapi.DerivationRunning, reviewapi.DerivationFailed:
+		add(m.failed == "", "Waiting for the report…")
+	case reviewapi.DerivationRunning:
+		add(m.failed == "", noResult(p))
+	case reviewapi.DerivationFailed, reviewapi.DerivationUnavailable, reviewapi.DerivationExcluded, reviewapi.DerivationNone:
 		out = append(out, noResult(p))
-	case reviewapi.DerivationUnavailable:
-		out = append(out, "Unavailable. No packages compared.")
-	case reviewapi.DerivationExcluded:
-		out = append(out, "No applicable libraries. All candidates excluded.")
-	case reviewapi.DerivationNone:
-		out = append(out, "No changed Go libraries to compare.")
 	case reviewapi.DerivationComplete, reviewapi.DerivationPartial:
 		state := "Complete"
 		if p.State == reviewapi.DerivationPartial {
@@ -268,14 +275,16 @@ func (m *Model) Coverage() []string {
 		}
 		out = append(out, state+" within scope · "+plural(p.Compared, "package")+" compared")
 		out = append(out, fmt.Sprintf("%s, %d breaking, %d compatible by apidiff", plural(p.Symbols, "symbol"), p.BreakingSymbols, p.Symbols-p.BreakingSymbols))
-		add(p.Diagnostics, fmt.Sprintf("%s, %d breaking", plural(p.Diagnostics, "package diagnostic"), p.Breaking-p.BreakingSymbols))
+		add(p.Diagnostics > 0, fmt.Sprintf("%s, %d breaking", plural(p.Diagnostics, "package diagnostic"), p.Breaking-p.BreakingSymbols))
 	}
-	add(p.Unchecked, plural(p.Unchecked, "package")+" not checked")
-	add(p.Excluded, count(p.Excluded, "directory", "directories")+" excluded")
-	add(len(m.seed), fmt.Sprintf("Agent · %s, %d breaking, %d unspecified", plural(len(m.seed), "change"), len(m.agentBreaks), m.unspecified))
-	add(len(p.Scope), p.Scope)
+	add(p.Unchecked > 0, notChecked(p.Unchecked))
+	add(p.Excluded > 0, count(p.Excluded, "directory", "directories")+" excluded")
+	add(len(m.seed) > 0, fmt.Sprintf("Agent · %s, %d breaking, %d unspecified", plural(len(m.seed), "change"), len(m.agentBreaks), m.unspecified))
+	add(p.Scope != "", p.Scope)
 	return out
 }
+
+func notChecked(n int) string { return plural(n, "package") + " not checked" }
 
 func plural(n int, noun string) string { return count(n, noun, noun+"s") }
 

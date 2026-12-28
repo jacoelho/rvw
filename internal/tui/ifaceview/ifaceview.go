@@ -215,9 +215,13 @@ func (m *Model) Click(line int) bool {
 
 // showList shows the first rows of another list.
 func (m *Model) showList(q Query) {
-	m.query, m.loaded = q, false
+	m.loaded = m.loaded && q == m.query
+	m.query = q
 	m.at, m.part, m.top = q.Offset, 0, 0
 }
+
+// NotCompared returns how many packages could not be compared and how many directories were left out.
+func (m *Model) NotCompared() (unchecked, excluded int) { return m.page.Unchecked, m.page.Excluded }
 
 // ShowUnchecked lists packages that could not be compared.
 func (m *Model) ShowUnchecked() { m.showList(Query{Filter: reviewapi.FilterUnchecked}) }

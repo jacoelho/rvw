@@ -1,6 +1,7 @@
 package tui
 
 import (
+	"slices"
 	"strings"
 	"testing"
 )
@@ -60,6 +61,18 @@ func TestEnterDoesNotAnswerTheQuitQuestion(t *testing.T) {
 		}
 	}
 }
+
+func TestCtrlCLeavesEveryModeButTheQuestions(t *testing.T) {
+	t.Parallel()
+	questions := []mode{modeQuitQuestion, modeDropQuestion, modeDeleteQuestion, modeDeleteAllQuestion, modeDiscardQuestion}
+	for _, m := range allModes {
+		got := resolve(m, everything, keyCtrlC)
+		if leaves := got == actAskQuit || got == actQuit; leaves == slices.Contains(questions, m) {
+			t.Errorf("ctrl+c in mode %d does %d", m, got)
+		}
+	}
+}
+
 func TestKeysWindowListsEveryKeyOnceForAPanel(t *testing.T) {
 	t.Parallel()
 	for _, shown := range []mode{modeList, modeDiff, modeCard, modeNode, modeDetails} {

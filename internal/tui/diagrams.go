@@ -103,6 +103,13 @@ func (m *root) has() content {
 		has |= hasRound
 	}
 	has |= m.hasInDefinitions()
+	unchecked, excluded := m.changes.NotCompared()
+	if unchecked > 0 {
+		has |= hasUnchecked
+	}
+	if excluded > 0 {
+		has |= hasExcluded
+	}
 	if len(m.session.Moved) > 0 && !m.movedClosed {
 		has |= hasMoved
 	}
