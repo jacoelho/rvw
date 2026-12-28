@@ -36,7 +36,9 @@ type Target struct {
 
 // Model is the view. The zero value has no changes.
 type Model struct { //nolint:govet // fieldalignment: grouped by what the fields are about; there is one
-	seed []reviewapi.InterfaceChange // the agent's changes, which rows name by index
+	seed        []reviewapi.InterfaceChange // the agent's changes, which rows name by index
+	agentBreaks []int
+	unspecified int
 
 	query  Query
 	page   reviewapi.ReportPage
@@ -65,6 +67,13 @@ type Model struct { //nolint:govet // fieldalignment: grouped by what the fields
 func (m *Model) Reset(seed []reviewapi.InterfaceChange) {
 	list := m.list
 	*m = Model{seed: seed, list: list, query: Query{Filter: reviewapi.FilterAll}}
+	for i, c := range seed {
+		if c.Impact == reviewapi.ImpactBreaking {
+			m.agentBreaks = append(m.agentBreaks, i)
+		} else if c.Impact == "" {
+			m.unspecified++
+		}
+	}
 }
 
 // NeedsRefresh reports whether a status poll can replace a failed or provisional page.
@@ -240,13 +249,18 @@ func (m *Model) NextBreaking(step int) bool {
 
 // nextBreakingOfAgent goes by the agent's own marks, which are all there is without a comparison.
 func (m *Model) nextBreakingOfAgent(step int) bool {
-	for i := m.at - m.page.Offset + step; 0 <= i && i < len(m.page.Rows); i += step {
-		if breaking(&m.page.Rows[i], m.agents(&m.page.Rows[i])) {
-			m.goTo(m.page.Offset + i)
-			return true
-		}
+	if m.query.Filter != reviewapi.FilterAgent && (m.query.Filter != reviewapi.FilterAll || m.query.Package != "" || m.page.Symbols+m.page.Diagnostics != 0) {
+		return false
 	}
-	return false
+	i, _ := slices.BinarySearch(m.agentBreaks, m.at+max(step, 0))
+	if step < 0 {
+		i--
+	}
+	if i < 0 || i >= len(m.agentBreaks) {
+		return false
+	}
+	m.goTo(m.agentBreaks[i])
+	return true
 }
 
 func breaking(r *reviewapi.ReportRow, c *reviewapi.InterfaceChange) bool {
