@@ -54,7 +54,7 @@ type tile struct {
 
 // unpaintable reports whether err is about a diagram that cannot be a picture but can be text.
 func unpaintable(err error) bool {
-	var large *png.SizeError
+	var large *diagram.LimitError
 	var glyph *png.GlyphError
 	return errors.As(err, &large) || errors.As(err, &glyph)
 }
@@ -67,11 +67,11 @@ func (p Plan) paint(ctx context.Context) (Chart, error) {
 		limit: max(1, p.width*cell.X/scale-margin),
 	}
 	ink := p.on.Ink
-	drawn, err := png.Draw(ctx, &f, png.Options{Scale: scale, MaxPixels: maxPixels, Theme: png.Theme{
+	drawn, err := png.Draw(ctx, diagram.Themed{Diagram: &f, Theme: diagram.Theme{
 		Background: rgb(ink.Background), NodeFill: rgb(ink.Fill), NodeStroke: rgb(ink.Line),
 		Line: rgb(ink.Line), Text: rgb(ink.Text), MutedText: rgb(ink.Muted),
-	}})
-	if err != nil {
+	}}, png.Options{Scale: scale, MaxPixels: maxPixels})
+	if err = undrawn(err); err != nil {
 		return Chart{}, fmt.Errorf("draw the diagram: %w", err)
 	}
 	pic := &picture{nodes: make([]image.Rectangle, len(p.diagram.Nodes)), ring: ink.Accent, cell: cell, scale: scale}
