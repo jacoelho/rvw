@@ -224,6 +224,27 @@ func TestDiagramIsTextWhereAPictureCannotShowIt(t *testing.T) {
 	}
 }
 
+func TestDiagramIsTextWhenItsPictureIsTooLarge(t *testing.T) {
+	t.Parallel()
+	var m diagramview.Drawing
+	m.Show(chain(12))
+	resizeWith(&m, diagramview.Surface{Cell: pixels.Mul(20), Ink: ink}, 80, 20)
+	if got := ansi.Strip(m.View(plain())); len(m.Images(corner)) != 0 || !strings.Contains(got, "┌") {
+		t.Errorf("a diagram too large for a picture gives %d pictures and the text\n%s", len(m.Images(corner)), got)
+	}
+}
+
+func TestDiagramWithOverlappingPartsIsDrawn(t *testing.T) {
+	t.Parallel()
+	crowded := func(seed uint64) reviewapi.Diagram { return randomDiagram(rand.New(rand.NewPCG(seed, 2)), 12, 40) }
+	if _, got := drawn(crowded(7), 100, 30); !strings.Contains(got, "┌") {
+		t.Errorf("a crowded diagram is not drawn as text:\n%s", got)
+	}
+	if m := painted(crowded(9), 100, 30); len(m.Images(corner)) == 0 {
+		t.Errorf("a crowded diagram is not a picture:\n%s", ansi.Strip(m.View(plain())))
+	}
+}
+
 func TestSelectingKeepsThePicturesThatTheTerminalHas(t *testing.T) {
 	t.Parallel()
 	m := painted(chain(3), 120, 30)

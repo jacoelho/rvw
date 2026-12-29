@@ -19,7 +19,7 @@ func smallRepo(t *testing.T) *gittest.Repo {
 }
 
 // TestSecurityMatrix covers local request protection (token, Host and cross-origin checks):
-// each request breaks exactly one rule, is rejected, and has no effect on the draft. The finish
+// each request breaks exactly one rule, is rejected without being cached, and has no effect on the draft. The finish
 // cases make the delivery count meaningful, the cancel cases the open session.
 func TestSecurityMatrix(t *testing.T) {
 	t.Parallel()
@@ -79,14 +79,21 @@ func TestSecurityMatrix(t *testing.T) {
 		if r.status != c.want {
 			t.Errorf("%s: status %d, want %d; body %q", c.name, r.status, c.want, r.body)
 		}
+		if got := r.header.Get("Cache-Control"); got != "no-store" {
+			t.Errorf("%s: Cache-Control %q, want no-store", c.name, got)
+		}
 	}
 
 	s := f.session()
 	if s.Summary != "" {
 		t.Errorf("rejected requests changed the draft: summary %q", s.Summary)
 	}
-	if r := f.do(http.MethodGet, "/api/session", ""); r.status != http.StatusOK {
+	r := f.do(http.MethodGet, "/api/session", "")
+	if r.status != http.StatusOK {
 		t.Errorf("session still open after rejected cancel: status %d", r.status)
+	}
+	if got := r.header.Get("Cache-Control"); got != "no-store" {
+		t.Errorf("accepted request: Cache-Control %q, want no-store", got)
 	}
 	if n := f.delivered.count(); n != 0 {
 		t.Errorf("rejected requests delivered %d results", n)

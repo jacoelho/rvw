@@ -3,6 +3,7 @@ package diagramview
 import (
 	"cmp"
 	"context"
+	"errors"
 	"fmt"
 	"strconv"
 	"strings"
@@ -52,7 +53,7 @@ const longest = 64
 
 // Arrange lays a diagram out from left to right, within the width of the plan when it finds such a drawing.
 // It takes seconds for the largest diagrams and ends early when ctx does. The chart is text on a surface that shows
-// no pictures, and also when the picture is too large or no font has a character of a label.
+// no pictures, and also when the picture passes a limit of lines or no font has a character of a label.
 func Arrange(ctx context.Context, p Plan) (Chart, error) {
 	if p.on.pictures() {
 		chart, err := p.paint(ctx)
@@ -67,10 +68,19 @@ func (p Plan) write(ctx context.Context) (Chart, error) {
 	held := glyphs{meter: p.on.Meter}
 	f := flow{chart: p.flowchart(held.label), finish: spaced, gap: 2}
 	drawn, err := terminal.Render(ctx, &f, terminal.Options{Width: p.width, TextWidth: held.width})
-	if err != nil {
+	if err = undrawn(err); err != nil {
 		return Chart{}, fmt.Errorf("lay out the diagram: %w", err)
 	}
 	return p.chart(drawn, f.scene, held), nil
+}
+
+// undrawn returns the error of a diagram that lines did not draw. A diagram that is hard to read in places has a
+// complete drawing beside its error.
+func undrawn(err error) error {
+	if _, drawn := errors.AsType[*diagram.DefectsError](err); drawn {
+		return nil
+	}
+	return err
 }
 
 func (p Plan) flowchart(label func(string) string) flowchart.Diagram {
