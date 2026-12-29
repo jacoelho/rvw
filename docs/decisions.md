@@ -2281,6 +2281,7 @@ an error. The router decodes parameters and bodies, limits body size, checks the
   raw body. The headers are checked before the body.
 - *Parameters.* A missing, empty or malformed parameter gets 400, and every wrong parameter is named. A file index that names no file gets 404, also when it is not a number.
 - *Failed writes.* When a reply cannot be written, the router aborts the connection.
+- *Panics.* The router answers a panic with a 500 that does not name the cause. The log has the cause and the stack.
 
 Rejected:
 

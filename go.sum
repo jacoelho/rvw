@@ -36,8 +36,8 @@ github.com/clipperhouse/uax29/v2 v2.7.0 h1:+gs4oBZ2gPfVrKPthwbMzWZDaAFPGYK72F0NJ
 github.com/clipperhouse/uax29/v2 v2.7.0/go.mod h1:EFJ2TJMRUaplDxHKj1qAEhCtQPW2tJSwu5BF98AuoVM=
 github.com/google/go-cmp v0.6.0 h1:ofyhxvXcZhMsU5ulbFiLKl/XBFqE1GSq7atu8tAmTRI=
 github.com/google/go-cmp v0.6.0/go.mod h1:17dUlkBOakJ0+DkrSSNjCkIjxS6bF9zb3elmeNGIjoY=
-github.com/jacoelho/h v0.0.6 h1:cA8uCD4lDACxG673XkLP1EgDk+ahFVlu8OlSFzJcMio=
-github.com/jacoelho/h v0.0.6/go.mod h1:Dx6Qr+/biCWUIiAReLmKlZGz9/4++0kTWr55TjFN4rg=
+github.com/jacoelho/h v0.0.9 h1:WhCGYN0dXc15oeiZ2Qx8jQ1lV4DZahCcfOD39Y0j8FA=
+github.com/jacoelho/h v0.0.9/go.mod h1:Dx6Qr+/biCWUIiAReLmKlZGz9/4++0kTWr55TjFN4rg=
 github.com/jacoelho/lines v0.0.9 h1:rznlNZSzwjmI24lsd6kWtuOoNloxCqWKKzYlDQp51n8=
 github.com/jacoelho/lines v0.0.9/go.mod h1:+KmhZpWPtdHD4Bp/7RTsSnj7qg6w1vDCbXC0Cwrg8sg=
 github.com/lucasb-eyer/go-colorful v1.4.1 h1:1EO+WB73+EH8EVbzlrG3KLAfEypQWVHIBqlTf+2hNss=

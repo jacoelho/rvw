@@ -8,7 +8,6 @@ import (
 	"encoding/json/v2"
 	"errors"
 	"fmt"
-	"maps"
 	"net/http"
 	"strconv"
 	"strings"
@@ -43,15 +42,15 @@ func (s *Server) handler(addr string) (http.Handler, error) {
 	if err != nil {
 		return nil, err
 	}
-	r.Use(s.authenticated(addr))
-	bound := r.Group("", h.Use(s.unrefreshed))
-	shown := bound.Group("", h.Use(s.named, s.slotted))
+	r.Use(h.Std(uncached), s.authenticated(addr))
+	bound := r.Group("", h.Use(h.Std(s.unrefreshed)))
+	shown := bound.Group("", h.Use(s.named, h.Std(s.slotted)))
 
 	// Requests that read a generation's file indexes or facts, or write the draft, are bound to the
 	// generation the client shows; the session document is the current one's. A question to a language server names
 	// a generation but holds up no refresh. Status, cancel and presence are not bound: they work while a refresh
 	// runs and from a client showing any generation.
-	bound.Get("/api/session", s.getSession, h.Use(s.opening))
+	bound.Get("/api/session", s.getSession, h.Use(h.Std(s.opening)))
 	shown.Get("/api/draft", s.about(s.getDraft))
 	shown.Get("/api/arrangement", s.about(s.getArrangement))
 	shown.Get("/api/files", s.about(s.getFiles))
@@ -73,9 +72,9 @@ func (s *Server) handler(addr string) (http.Handler, error) {
 	shown.Post("/api/earlier/{eid}/copy", s.about(s.postEarlierCopy))
 	shown.Put("/api/summary", s.about(s.putSummary))
 	shown.Get("/api/result.md", s.about(s.getResult))
-	shown.Post("/api/finish", s.about(s.postFinish), h.Use(s.ending))
+	shown.Post("/api/finish", s.about(s.postFinish), h.Use(h.Std(s.ending)))
 	r.Post("/api/refresh", s.postRefresh)
-	r.Post("/api/cancel", s.postCancel, h.Use(s.ending))
+	r.Post("/api/cancel", s.postCancel, h.Use(h.Std(s.ending)))
 	r.Get("/api/status", s.getStatus)
 	r.Handle(http.MethodGet, "/api/presence", s.getPresence)
 	return r.Handler()
@@ -83,25 +82,32 @@ func (s *Server) handler(addr string) (http.Handler, error) {
 
 const jsonType = "application/json"
 
+// uncached keeps every reply out of caches. It is outside the middleware that refuses requests, because the router
+// drops a Cache-Control header that the refusing middleware sets itself.
+func uncached(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Cache-Control", "no-store")
+		next.ServeHTTP(w, r)
+	})
+}
+
 // authenticated refuses a request for another host or without the session token. The router's own
 // cross-origin check follows it; Q-44 explains the order.
 func (s *Server) authenticated(addr string) h.Middleware {
-	return func(next http.Handler) http.Handler {
-		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	return func(next http.Handler) func(http.ResponseWriter, *http.Request) error {
+		return func(w http.ResponseWriter, r *http.Request) error {
 			// DNS rebinding: a web page on another name resolved to the loopback address passes the
 			// cross-origin check, whose Origin comparison is against this very Host header.
 			if r.Host != addr {
-				http.Error(w, "unexpected Host", http.StatusMisdirectedRequest)
-				return
+				return refuse(http.StatusMisdirectedRequest, "unexpected Host")
 			}
-			w.Header().Set("Cache-Control", "no-store")
 			got, ok := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
 			if !ok || s.cfg.Token == "" || subtle.ConstantTimeCompare([]byte(got), []byte(s.cfg.Token)) != 1 {
-				http.Error(w, "missing or wrong session token", http.StatusUnauthorized)
-				return
+				return refuse(http.StatusUnauthorized, "missing or wrong session token")
 			}
 			next.ServeHTTP(w, r)
-		})
+			return nil
+		}
 	}
 }
 
@@ -118,15 +124,14 @@ func (s *Server) unrefreshed(next http.Handler) http.Handler {
 
 // named refuses a request that does not name the current generation, before it waits for a file slot and before
 // its body is read, so a client learns that the review moved whatever else is wrong with its request.
-func (s *Server) named(next http.Handler) http.Handler {
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if refusal, ok := s.gen.Load().namedBy(r); !ok {
-			maps.Copy(w.Header(), refusal.Header)
-			http.Error(w, refusal.Title, refusal.Status)
-			return
+func (s *Server) named(next http.Handler) func(http.ResponseWriter, *http.Request) error {
+	return func(w http.ResponseWriter, r *http.Request) error {
+		if err := s.gen.Load().requireNamedBy(r); err != nil {
+			return err
 		}
 		next.ServeHTTP(w, r)
-	})
+		return nil
+	}
 }
 
 // opening serves next, which replies with the session document, and only then lets background analysis start.
@@ -229,8 +234,8 @@ func (s *Server) reply[In, Out any](ctx context.Context, g *generation, r h.Requ
 func (s *Server) asking[In, Out any](f endpoint[In, Out]) h.Endpoint[In, Out] {
 	return func(ctx context.Context, r h.Request[In]) (h.Response[Out], error) {
 		g := s.gen.Load()
-		if refusal, ok := g.namedBy(r.HTTP()); !ok {
-			return h.Response[Out]{}, problem.Error(refusal)
+		if err := g.requireNamedBy(r.HTTP()); err != nil {
+			return h.Response[Out]{}, err
 		}
 		return s.reply(ctx, g, r, func(ctx context.Context, g *generation, r h.Request[In]) (out Out, err error) {
 			select {
@@ -298,7 +303,8 @@ func (s *Server) refused(err error) (problem.Problem, bool) {
 	return problem.Problem{Status: status, Title: err.Error()}, true
 }
 
-// unexpected shows the human an error that no rule describes; logFailure logs it.
+// unexpected shows the human an error that no rule describes; logFailure logs it. The router answers a panic itself,
+// without its cause.
 func unexpected(err error) (problem.Problem, bool) {
 	return problem.Problem{Status: http.StatusInternalServerError, Title: err.Error()}, true
 }

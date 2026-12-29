@@ -38,16 +38,16 @@ type generation struct {
 	logged    bool
 }
 
-// namedBy reports whether r names g, or why not: 400 when r names no generation, 409 with g's id when it names another.
-func (g *generation) namedBy(r *http.Request) (refusal problem.Problem, ok bool) {
+// requireNamedBy refuses r unless it names g: 400 when r names no generation, 409 with g's id when it names another.
+func (g *generation) requireNamedBy(r *http.Request) error {
 	v := r.Header.Get(reviewapi.GenerationHeader)
 	if v == "" {
-		return problem.Problem{Status: http.StatusBadRequest, Title: "send " + reviewapi.GenerationHeader + ", the generation the client shows"}, false
+		return refuse(http.StatusBadRequest, "send "+reviewapi.GenerationHeader+", the generation the client shows")
 	}
 	if id, err := strconv.ParseUint(v, 10, 64); err != nil || id != g.id {
-		return stale(g.id), false
+		return problem.Error(stale(g.id))
 	}
-	return problem.Problem{}, true
+	return nil
 }
 
 func toMovedJSON(moved []review.Moved) []reviewapi.Moved {
@@ -74,8 +74,8 @@ func (s *Server) postRefresh(ctx context.Context, r h.Request[h.Empty]) (h.Respo
 		stopOld()
 	}()
 	old := s.gen.Load()
-	if refusal, ok := old.namedBy(r.HTTP()); !ok {
-		return none, problem.Error(refusal)
+	if err := old.requireNamedBy(r.HTTP()); err != nil {
+		return none, err
 	}
 	res, err := s.cfg.Refresh(ctx)
 	if err != nil {
