@@ -48,6 +48,9 @@ func (r row) commentHead() bool { return r.kind == rowCardHead && r.card.comment
 // box reports whether the row is not part of the diff itself.
 func (r row) box() bool { return r.kind >= rowCardHead }
 
+// continues reports whether the cursor belongs on an earlier row of the same line or card.
+func (r row) continues() bool { return r.kind == rowWrap || r.kind == rowCardEnd }
+
 // Lines are the lines Start to End of one side. The zero Lines stand for the whole file.
 type Lines struct {
 	Start, End int
@@ -93,6 +96,13 @@ type layout struct {
 
 func (m *Model) lay() {
 	l := layout{view: m, byLine: make(map[Lines][]*box)}
+	count := 2*len(m.diff.Hunks) + 1
+	for _, h := range m.diff.Hunks {
+		for _, b := range h.Blocks {
+			count += len(b.Context) + len(b.Changes)
+		}
+	}
+	l.rows = make([]row, 0, count)
 	for _, e := range m.earlier {
 		l.add(&card{id: e.ID, title: e.Title, text: e.Text, at: e.At}, e.At)
 	}
@@ -120,6 +130,7 @@ func (m *Model) lay() {
 		l.draw(b)
 	}
 	m.rows = l.rows
+	m.project()
 }
 
 // add places a box at lines. The changes since a review have other lines on the old side than the comments
@@ -202,7 +213,7 @@ func (l *layout) diff() {
 		h := &d.Hunks[i]
 		l.gap(h.GapBefore)
 		if l.hides(i) {
-			l.rows = append(l.rows, row{kind: rowHidden, hunk: i, text: "⋯ " + lineCount(changed(h)) + " changed only in whitespace"})
+			l.rows = append(l.rows, row{kind: rowHidden, hunk: i, text: "⋯ " + lineCount(h.ChangedRows) + " changed only in whitespace"})
 			continue
 		}
 		l.rows = append(l.rows, row{kind: rowHunk, hunk: i, text: h.Header})
@@ -232,22 +243,19 @@ func (m *Model) hides(i int) bool {
 func hunkHas(h *reviewapi.Hunk, at Lines) bool {
 	for i := range h.Blocks {
 		b := &h.Blocks[i]
-		for _, lines := range [][]reviewapi.Line{b.Context, b.Del, b.Add} {
-			if slices.ContainsFunc(lines, func(line reviewapi.Line) bool { return row{old: &line, new: &line}.lines(at.Side) == at }) {
+		for j := range b.Context {
+			line := &b.Context[j]
+			if (row{old: line, new: line}).lines(at.Side) == at {
+				return true
+			}
+		}
+		for _, change := range b.Changes {
+			if (row{old: change.Old, new: change.New}).lines(at.Side) == at {
 				return true
 			}
 		}
 	}
 	return false
-}
-
-// changed counts the rows that the changes of a hunk take side by side.
-func changed(h *reviewapi.Hunk) int {
-	n := 0
-	for _, b := range h.Blocks {
-		n += max(len(b.Del), len(b.Add))
-	}
-	return n
 }
 
 func lineCount(n int) string {
@@ -308,24 +316,21 @@ func (l *layout) block(b *reviewapi.Block) {
 	for i := range b.Context {
 		l.line(&b.Context[i], &b.Context[i])
 	}
-	if !l.view.split {
-		for i := range b.Del {
-			l.line(&b.Del[i], nil)
-		}
-		for i := range b.Add {
-			l.line(nil, &b.Add[i])
+	if l.view.split {
+		for _, change := range b.Changes {
+			l.line(change.Old, change.New)
 		}
 		return
 	}
-	for i := range max(len(b.Del), len(b.Add)) {
-		var before, after *reviewapi.Line
-		if i < len(b.Del) {
-			before = &b.Del[i]
+	for _, change := range b.Changes {
+		if change.Old != nil {
+			l.line(change.Old, nil)
 		}
-		if i < len(b.Add) {
-			after = &b.Add[i]
+	}
+	for _, change := range b.Changes {
+		if change.New != nil {
+			l.line(nil, change.New)
 		}
-		l.line(before, after)
 	}
 }
 

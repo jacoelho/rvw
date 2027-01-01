@@ -17,13 +17,9 @@ const maxEdits = 256
 // Range is a changed span [start, end) in bytes of its line.
 type Range [2]int
 
-// Diff returns the changed ranges of a and b. ok is false when either line is longer than
-// MaxChars or the lines differ by more than maxEdits tokens.
-func Diff(a, b string) (ra, rb []Range, ok bool) {
-	if utf8.RuneCountInString(a) > MaxChars || utf8.RuneCountInString(b) > MaxChars {
-		return nil, nil, false
-	}
-	ta, tb := tokens(a), tokens(b)
+// changes returns the changed ranges of the lines that ta and tb split. ok is false when they
+// differ by more than maxEdits tokens.
+func changes(ta, tb []string) (ra, rb []Range, ok bool) {
 	keepA, keepB, ok := myers(ta, tb)
 	if !ok {
 		return nil, nil, false
@@ -34,7 +30,7 @@ func Diff(a, b string) (ra, rb []Range, ok bool) {
 // tokens splits s into runs of letters, digits and '_', runs of white space, and single other
 // characters.
 func tokens(s string) []string {
-	var out []string
+	out := make([]string, 0, len(s)/3)
 	for i := 0; i < len(s); {
 		r, size := utf8.DecodeRuneInString(s[i:])
 		j := i + size

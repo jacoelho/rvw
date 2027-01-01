@@ -7,6 +7,7 @@ import (
 	"charm.land/lipgloss/v2"
 
 	"github.com/jacoelho/rvw/internal/reviewapi"
+	"github.com/jacoelho/rvw/internal/tui/rows"
 	"github.com/jacoelho/rvw/internal/tui/theme"
 )
 
@@ -16,22 +17,19 @@ const noEOL = "\\ No newline at end of file"
 // inset in the place of the inset.
 func (m *Model) View(t theme.Theme, cursor theme.Cursor, inset string) string {
 	drawn := strings.Split(inset, "\n")
+	if m.split {
+		return m.splitView(t, cursor, drawn)
+	}
 	lines := make([]string, 0, m.page)
 	for i := m.top; i < len(m.rows) && len(lines) < m.page; i++ {
 		r, mark := m.rows[i], m.mark(i, cursor)
-		switch {
-		case r.box():
-			lines = append(lines, m.beside(t, r.side, m.box(t, r, mark, drawn)))
-		case m.split:
-			lines = append(lines, m.pair(t, r, mark))
-		default:
+		if r.box() {
+			lines = append(lines, m.box(t, r, mark, drawn))
+		} else {
 			lines = append(lines, m.unified(t, r, mark))
 		}
 	}
-	for len(lines) < m.page {
-		lines = append(lines, m.beside(t, New, strings.Repeat(" ", m.boxRow(New))))
-	}
-	return strings.Join(lines, "\n")
+	return strings.Join(rows.Fill(lines, m.boxRow(New), m.page), "\n")
 }
 
 // mark returns how row i shows the cursor.
@@ -51,7 +49,7 @@ func (m *Model) mark(i int, cursor theme.Cursor) theme.Cursor {
 	return theme.CursorSelected
 }
 
-// LeftWidth is the width of the old side, side by side. One cell separates it from the new side.
+// LeftWidth is the position of the midpoint of the split gutter.
 func (m *Model) LeftWidth() int { return (m.width - 1) / 2 }
 
 // gutter is the cells between the sign of the cursor and the text of a row that is not code.
@@ -71,21 +69,9 @@ func (m *Model) boxRow(side Side) int {
 	case !m.split:
 		return max(0, m.width)
 	case side == Old:
-		return m.LeftWidth()
+		return m.LeftWidth() - bridgeWidth/2
 	}
-	return m.width - m.LeftWidth() - 1
-}
-
-// beside completes the row of one side with an empty other side.
-func (m *Model) beside(t theme.Theme, side Side, drawn string) string {
-	if !m.split {
-		return drawn
-	}
-	border := t.Quiet.Render("│")
-	if side == Old {
-		return drawn + border + strings.Repeat(" ", m.boxRow(New))
-	}
-	return strings.Repeat(" ", m.LeftWidth()) + border + drawn
+	return m.width - m.boxRow(Old) - bridgeWidth
 }
 
 // box draws a row of a card or of the inset. The card with the cursor has a heavy border.
@@ -141,56 +127,65 @@ func (m *Model) unified(t theme.Theme, r row, cursor theme.Cursor) string {
 		line, change = r.old, theme.Deleted
 	}
 	numbers := theme.Number(line.Old, m.numbers) + theme.Number(line.New, m.numbers)
-	return m.code(t, line, numbers, change, r.part, m.width, cursor)
+	return m.code(t, line, numbers, change, r.part, m.width, cursor, New, theme.Unchanged)
 }
 
-func (m *Model) pair(t theme.Theme, r row, cursor theme.Cursor) string {
-	left := m.LeftWidth()
-	border := t.Quiet.Render("│")
-	return m.half(t, r, Old, left, cursor) + border + m.half(t, r, New, m.width-left-1, cursor)
+func (m *Model) splitView(t theme.Theme, cursor theme.Cursor, inset []string) string {
+	for i := range m.panes {
+		if len(m.panes[i].painted) != m.page {
+			m.panes[i].painted = make([]codeRow, m.page)
+		}
+	}
+	bridge := m.bridge(t)
+	lines := make([]string, m.page)
+	for y := range lines {
+		lines[y] = m.half(t, Old, y, cursor, inset) + bridge[y] + m.half(t, New, y, cursor, inset)
+	}
+	return strings.Join(lines, "\n")
 }
 
-func (m *Model) half(t theme.Theme, r row, side Side, width int, cursor theme.Cursor) string {
+func (m *Model) half(t theme.Theme, side Side, y int, cursor theme.Cursor, inset []string) string {
+	width := m.boxRow(side)
+	i := m.at(y, side)
+	if i >= len(m.rows) {
+		return strings.Repeat(" ", width)
+	}
+	r := m.rows[i]
 	if side != m.side {
 		cursor = theme.CursorNone
+	} else {
+		cursor = m.mark(i, cursor)
 	}
-	gutter := m.gutter()
-	line, change := r.new, theme.Added
-	if side == Old {
-		line, change = r.old, theme.Deleted
+	if r.box() {
+		return m.box(t, r, cursor, inset)
 	}
-	// The text of a row about both sides is on the old one, and also where the cursor is.
-	otherSide := side == New && cursor == theme.CursorNone
 	switch r.kind {
 	case rowNote, rowGap, rowHidden:
-		if otherSide {
-			r.text = ""
-		}
-		return text(t, r.text, t.Quiet, gutter, width, cursor)
+		return text(t, r.text, t.Quiet, 0, width, cursor)
 	case rowHunk:
-		if otherSide {
-			r.text = ""
-		}
-		return text(t, r.text, t.Hunk, gutter, width, cursor)
+		return text(t, r.text, t.Hunk, 0, width, cursor)
 	case rowNoEOL:
-		note := ""
-		if line != nil {
-			note = noEOL
-		}
-		return text(t, note, t.Quiet, gutter, width, cursor)
+		return text(t, noEOL, t.Quiet, 0, width, cursor)
 	case rowLine, rowWrap, rowCardHead, rowCardText, rowCardEnd, rowInset:
 	}
-	if line == nil {
-		return text(t, strings.Repeat("╌", max(0, width-gutter-2)), t.Quiet, gutter, width, cursor)
+	// A pane lives for one layout. Scrolling reuses only the overlapping rows.
+	slot := &m.panes[side].painted[(m.origin(side)+y)%m.page]
+	key := codeKey{logical: i, width: width, left: m.left, meter: t.Meter, palette: t.Palette(), cursor: cursor}
+	if slot.key == key {
+		return slot.text
 	}
-	n := line.New
+	line := r.new
 	if side == Old {
-		n = line.Old
+		line = r.old
 	}
-	if r.old == r.new {
-		change = theme.Unchanged
+	n := r.lines(side).Start
+	origin := theme.Unchanged
+	for j := i + 1; j < len(m.rows) && origin == theme.Unchanged && !m.rows[j].visibleOn(side); j++ {
+		origin = m.rows[j].paint(side)
 	}
-	return m.code(t, line, theme.Number(n, m.numbers-1), change, r.part, width, cursor)
+	drawn := m.code(t, line, theme.Number(n, m.numbers-1), r.paint(side), r.part, width, cursor, side, origin)
+	*slot = codeRow{key: key, text: drawn}
+	return drawn
 }
 
 // text draws a row that is not code, below the text of the code.
@@ -201,13 +196,10 @@ func text(t theme.Theme, s string, base lipgloss.Style, gutter, width int, curso
 // room is the cells for the code of a side, after its numbers and its sign.
 func (m *Model) room(side Side) int {
 	const signs = 4 // of the cursor and of the change, with the spaces around the latter
-	switch {
-	case !m.split:
+	if !m.split {
 		return m.width - 2*m.numbers - signs
-	case side == Old:
-		return m.LeftWidth() - (m.numbers - 1) - signs
 	}
-	return m.width - m.LeftWidth() - 1 - (m.numbers - 1) - signs
+	return m.boxRow(side) - (m.numbers - 1) - signs
 }
 
 // sinceReview reports whether a line was added after the last review of the file.
@@ -216,7 +208,7 @@ func (m *Model) sinceReview(line *reviewapi.Line) bool {
 }
 
 // code draws one row of a line of code after its numbers and its sign, which only the first row has.
-func (m *Model) code(t theme.Theme, line *reviewapi.Line, numbers string, change theme.Change, part, width int, cursor theme.Cursor) string {
+func (m *Model) code(t theme.Theme, line *reviewapi.Line, numbers string, change theme.Change, part, width int, cursor theme.Cursor, side Side, origin theme.Change) string {
 	since := " "
 	if m.sinceReview(line) {
 		since = "▎"
@@ -225,7 +217,7 @@ func (m *Model) code(t theme.Theme, line *reviewapi.Line, numbers string, change
 	if part > 0 {
 		left = strings.Repeat(" ", t.Meter.Width(left))
 	}
-	gutter := t.Gutter(cursor, change)
+	gutter := t.Underlined(t.Gutter(cursor, change), origin)
 	room := width - t.Meter.Width(left)
 	if room <= 0 {
 		return gutter.Render(t.Meter.Fit(left, width))
@@ -235,5 +227,15 @@ func (m *Model) code(t theme.Theme, line *reviewapi.Line, numbers string, change
 		room--
 		end = t.Row(cursor, t.Quiet).Render("…")
 	}
-	return gutter.Render(left) + t.Meter.Line(t.Runs(cursor, change, line.Text, line.Spans, line.Words), m.left+part*room, room, t.Line(cursor, change)) + end
+	body := t.Meter.Line(t.Runs(cursor, change, line.Text, line.Spans, line.Words), m.left+part*room, room, t.Line(cursor, change)) + end
+	if side == Old {
+		sign := " "
+		left = strings.Repeat(" ", m.numbers+2)
+		if part == 0 {
+			sign = cursor.Sign()
+			left = " " + change.Sign() + since + numbers
+		}
+		return t.Gutter(cursor, change).Render(sign) + body + gutter.Render(left)
+	}
+	return gutter.Render(left) + body
 }

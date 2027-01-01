@@ -1121,6 +1121,7 @@ records the behaviour; it lifts the Q-11 exclusion.
   its text length and the column's width in characters, so a long jump lands close to its target before
   measurement corrects it; REQ-DIFF-010's anchoring keeps the topmost row in place while rows ahead are measured.
 - A split row is one row with two halves, so its height is the taller half's and the halves stay aligned.
+  [Q-83](#q-83--line-pairing) amends this for one-sided changes, which leave no empty half in the other pane.
 - Wrapping removes split view's shared horizontal scrollbar; unwrapped split keeps it.
 - The setting is kept in the browser, like the unified or split choice, because it changes no review fact.
 - Rejected: wrapping by CSS alone with fixed-height rows. Wrapped rows would overflow their slots and overlap.
@@ -2299,3 +2300,67 @@ changes harder to scan. The details keep a link to the packages that could not b
 analysis does not look complete. An omitted agent impact makes no assessment. The agent list can span several pages, so
 navigation in seed order uses the full seed already supplied with the session. Fetching successive pages just to
 find the next explicit breaking assessment would add requests and make navigation depend on page size.
+
+## Q-83 — Line pairing
+
+Implementation decision for REQ-DIFF-001 through REQ-DIFF-003 and Q-82. Git determines the hunks,
+line numbers and unchanged context. Within each replacement block the server emits ordered change
+rows. Every row contains a deletion, an addition or one of each. Reading either side alone must
+reproduce that side exactly. File counts use patch lines, while the hidden whitespace count uses
+change rows. Pairing has no effect on comment coordinates or the review result.
+
+Pairing by offset let a single insertion shift all subsequent highlights. Matching arbitrary lines
+across hunks would contradict Git's context. Comparing every possible pair with Myers would make
+large rewrites expensive. Instead, `worddiff.Align` finds the highest scoring sequence of pairs
+in source order within a block. It favours earlier matches on ties. Each line contributes up to
+16 words at either end, counting distinct words and Unicode symbols in category So. Common words
+contribute to at most 32 nearby occurrences on the added side. Whitespace and punctuation alone
+provide no evidence. A pair normally needs 40% Dice similarity. Matching text through the second
+word, ignoring leading whitespace, admits a score down to 33% without raising it. A rewritten
+call can then match its original without outranking a closer match. When a blank line separates
+the competing offsets on the longer prefix, a score below 67% also needs that matching prefix
+or a shared word present on at most two added lines. Repeated field tags alone otherwise pair
+fields across declarations. Comparing offsets locally avoids penalising every later paragraph
+after a blank line is inserted. These are text heuristics and do not identify declarations.
+
+Split view puts the line numbers next to the centre gutter. Paired edits share a neutral background
+and stronger neutral word highlights. Additions and deletions have green and muted red backgrounds,
+respectively. Paired runs overlap in a solid band where they share screen rows. Separated runs
+connect at their nearest edges with small wedges and thin right-angle paths. Filled diagonals
+obscured nearby changes in dense hunks. A one-sided run has a wedge at its start and an underline
+at its origin in the other pane. Overlapping paths use ordered lanes. When the gutter runs out
+of room, keep the endpoints and omit the excess paths. Connectors stand on the terminal's own
+background, so the light palette gives them darker colours than the lines they join. The signs,
+wedges and paths remain in monochrome. Terminal cells keep these marks available without a graphics protocol.
+
+Each pane advances through its own lines and comments. An empty half for every one-sided change
+would push actual code off the screen. This amends Q-51 for one-sided changes only. A wrapped
+pair still takes the height of its taller half. A common logical scroll position keeps the panes
+together, with each stopping at its own last page. A line at the same screen height in the other
+pane may belong to a different change. Switching sides follows the server pair when present. From a line
+that the other side does not have, the cursor goes to the next row there, and switching back before the cursor
+moves returns to that line. Going to a hunk shows its header in both panes, because its changes may be on one side only.
+Moving to a row that its pane already shows moves neither pane. When the rows change, the first logical
+row stays, because the cursor's height does not say how far the other pane has scrolled. Focus does not
+rest on a side without code, where the cursor could not reach the rest of an added or deleted file. The next
+file shows the chosen side again.
+Hiding the file list gives both panes more room. Focusing the list restores it.
+
+Squaring the similarity percentage gives
+strong matches more weight. Exclude pairs whose token counts already differ by more than the edit
+limit. Only selected pairs incur the token edit search. If the search rejects a pair, recompute
+the alignment once with rejected pairs excluded. This frees their peers for other matches and
+bounds the cost even when many lines are similar rewrites.
+
+A block of more than 4,096 deleted and added lines combined stays one-sided. This bounds the
+traceback matrix to 4 MiB. Alignment considers up to 4,000 input bytes and 1,000 characters per line.
+Lines outside those limits and pairs beyond the 256-token edit limit remain unpaired. Every line
+is still shown. Alignment checks cancellation between lines and during traceback. No alignment
+survives the request on the server.
+
+Matching a clipped quote in isolation can select the wrong peer. For interface quotes, read each
+requested file side once and include complete matching runs in request order, declaration before
+cause. Charge each distinct block once against 4,096 extra lines per request. A block that does
+not fit keeps its patch marks without word emphasis. Reads for alignment retain up to 4,001 bytes
+per line to distinguish oversized input. Show word emphasis only when both peers appear in the
+quote and clip it to the visible prefixes. The existing display limits still apply.

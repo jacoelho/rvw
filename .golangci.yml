@@ -425,6 +425,7 @@ linters:
           allow:
             - $gostd
             - github.com/jacoelho/rvw/internal/iface$
+            - github.com/jacoelho/rvw/internal/worddiff$
             - github.com/jacoelho/rvw/internal/source$
 
         # The interface-change capability: its vocabulary, rules and derivation, over snapshot lines.
@@ -528,6 +529,9 @@ linters:
             - "**/internal/worddiff/*.go"
             - "!**/*_test.go"
           allow:
+            - context$
+            - slices$
+            - strings$
             - unicode
             - unicode/utf16$
             - unicode/utf8$

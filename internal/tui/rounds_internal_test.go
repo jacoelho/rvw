@@ -235,7 +235,8 @@ func TestCommentOnOldCodeIsShownAtItsLine(t *testing.T) {
 		t.Fatalf("[ on a comment about old code leaves scope %q, asked again: %v", got, m.fileRead.waiting)
 	}
 	all := diffOf("x")
-	all.Hunks[0].Blocks[0].Del = []reviewapi.Line{{Old: 1, Text: "gone"}}
+	all.Hunks[0].Blocks[0].Changes[0].Old = &reviewapi.Line{Old: 1, Text: "gone"}
+	all.Count.Deleted = 1
 	loadShown(m, all)
 	if c, _ := m.diff.Comment(); c.ID != "o" {
 		t.Errorf("among all changes the cursor is on comment %q", c.ID)

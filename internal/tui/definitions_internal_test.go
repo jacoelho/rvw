@@ -106,7 +106,8 @@ func TestDefinitionsSayWhyThereAreNone(t *testing.T) {
 	m = started(t, 120, 24, "a.go")
 	since := diffOf("x")
 	since.Scope = reviewapi.ScopeSince
-	since.Hunks[0].Blocks[0].Del = []reviewapi.Line{{Old: 1, Text: "old"}}
+	since.Hunks[0].Blocks[0].Changes[0].Old = &reviewapi.Line{Old: 1, Text: "old"}
+	since.Count.Deleted = 1
 	loadShown(m, since)
 	press(m, tea.KeyTab, 'g')
 	has(t, m, "on a line of the previous version", "Show all changes with a first")

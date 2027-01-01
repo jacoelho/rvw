@@ -29,9 +29,9 @@ func summarise(cs []iface.Entry) []ifaceSummary {
 		if r == nil {
 			return ""
 		}
-		marks := make([]string, len(r.Marks.Changed))
-		for k, c := range r.Marks.Changed {
-			marks[k] = map[bool]string{true: "c", false: "u"}[c]
+		marks := make([]string, len(r.Marks.Runs))
+		for k, c := range r.Marks.Runs {
+			marks[k] = map[bool]string{true: "c", false: "u"}[c.Start != 0]
 		}
 		return fmt.Sprintf("%d %s %s %d-%d %s", r.Marks.File, r.Path, side, r.Lines.Start, r.Lines.End, strings.Join(marks, ""))
 	}
@@ -215,9 +215,9 @@ func TestPlacerMarks(t *testing.T) {
 		t.Fatalf("%s is not a changed file", path)
 		return -1
 	}
-	allAdded := make([]bool, review.MaxQuoteLines)
+	allAdded := make([]source.LineRange, review.MaxQuoteLines)
 	for k := range allAdded {
-		allAdded[k] = true
+		allAdded[k] = source.LineRange{Start: 1, End: 30}
 	}
 	cases := []struct {
 		name  string
@@ -226,8 +226,8 @@ func TestPlacerMarks(t *testing.T) {
 		lines source.LineRange
 		want  *iface.Marks
 	}{
-		{"one changed line", source.SideNew, pathA, source.LineRange{Start: 1, End: 3}, &iface.Marks{File: fileOf(pathA), Changed: []bool{false, true, false}}},
-		{"capped at a quote", source.SideNew, pathLong, source.LineRange{Start: 1, End: 30}, &iface.Marks{File: fileOf(pathLong), Changed: allAdded}},
+		{"one changed line", source.SideNew, pathA, source.LineRange{Start: 1, End: 3}, &iface.Marks{File: fileOf(pathA), Runs: []source.LineRange{{}, {Start: 2, End: 2}, {}}}},
+		{"capped at a quote", source.SideNew, pathLong, source.LineRange{Start: 1, End: 30}, &iface.Marks{File: fileOf(pathLong), Runs: allAdded}},
 		{"added file's old side", source.SideOld, pathLong, source.LineRange{Start: 1, End: 1}, nil},
 		{"untouched file", source.SideNew, "untouched.go", source.LineRange{Start: 1, End: 1}, nil},
 	}

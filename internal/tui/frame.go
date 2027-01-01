@@ -41,11 +41,11 @@ func (m *root) resize() {
 	m.diagrams.nodes.Resize(height)
 	if len(m.session.Diagrams) > 0 {
 		m.diagrams.drawing.Describe(m.diagrams.nodes.At())
-		m.diagrams.drawing.Resize(m.screen.surface(), m.diffWidth(), height)
+		m.diagrams.drawing.Resize(m.screen.surface(), m.contentWidth(viewDiagrams), height)
 	}
 	m.resizePackages()
 	if m.view == viewInterface {
-		m.changes.Resize(m.theme.Meter, m.diffWidth(), height)
+		m.changes.Resize(m.theme.Meter, m.contentWidth(viewInterface), height)
 	}
 	if m.search != nil {
 		width, lines := m.searchSize()
@@ -71,8 +71,14 @@ func (m *root) body() int {
 	return max(0, height)
 }
 
-func (m *root) diffWidth() int {
-	if m.width < twoPanels {
+func (m *root) diffWidth() int { return m.contentWidth(viewFiles) }
+
+func (m *root) onePanel(v view) bool {
+	return m.width < twoPanels || v == viewFiles && m.hideTree
+}
+
+func (m *root) contentWidth(v view) int {
+	if m.onePanel(v) {
 		return m.width
 	}
 	return m.width - listWidth - 1
@@ -96,7 +102,7 @@ func (m *root) images() []tea.Image {
 	if charts == nil || small || !m.loaded {
 		return nil
 	}
-	images := charts.drawing.Images(image.Pt(m.width-m.diffWidth(), panelTop))
+	images := charts.drawing.Images(image.Pt(m.width-m.contentWidth(m.view), panelTop))
 	if m.over(m.width-1) != panelDiff || m.dialog != dialogNone || m.finish != nil {
 		for i := range images {
 			images[i].Clip = &image.Rectangle{}
@@ -330,14 +336,14 @@ func plural(n int, noun string) string {
 
 func (m *root) panels() string {
 	p := m.activePanels()
-	if m.width < twoPanels {
+	if m.onePanel(m.view) {
 		if *p.focus == panelDiff {
 			return p.right(m, m.width)
 		}
 		return p.left(m, m.width)
 	}
 	left := strings.Split(p.left(m, m.listCells()), "\n")
-	right := strings.Split(p.right(m, m.diffWidth()), "\n")
+	right := strings.Split(p.right(m, m.contentWidth(m.view)), "\n")
 	for i := range left {
 		border := m.theme.Quiet.Render(" │")
 		if i == 1 {

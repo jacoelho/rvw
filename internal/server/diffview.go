@@ -1,6 +1,7 @@
 package server
 
 import (
+	"context"
 	"fmt"
 	"strings"
 
@@ -37,9 +38,7 @@ func gapOf(g source.Gap) *reviewapi.Gap {
 	return &reviewapi.Gap{From: g.From, To: g.To, OldFrom: g.OldFrom}
 }
 
-// buildHunks derives the shown hunks with their expandable gaps; trailing is the gap after the
-// last hunk.
-func buildHunks(d source.FileDiff, oldSpans, newSpans [][]highlight.Span) (hunks []reviewapi.Hunk, trailing *reviewapi.Gap) {
+func buildHunks(ctx context.Context, out *reviewapi.FileDiff, d source.FileDiff, oldSpans, newSpans [][]highlight.Span) {
 	gs := d.Facts.Gaps()
 	gapAt := func(k int) *reviewapi.Gap {
 		if gs == nil {
@@ -47,50 +46,82 @@ func buildHunks(d source.FileDiff, oldSpans, newSpans [][]highlight.Span) (hunks
 		}
 		return gapOf(gs[k])
 	}
-	hunks = make([]reviewapi.Hunk, 0, len(d.Hunks))
+	out.Hunks = make([]reviewapi.Hunk, len(d.Hunks))
+	out.GapAfter = gapAt(len(d.Hunks))
 	for k, h := range d.Hunks {
-		hj := reviewapi.Hunk{Header: hunkHeader(h), GapBefore: gapAt(k), Blocks: []reviewapi.Block{}}
-		var cur *reviewapi.Block
-		for _, l := range h.Lines {
-			line := reviewapi.Line{Old: l.Old, New: l.New, Text: strings.ToValidUTF8(l.Text, "\uFFFD"), NoEOL: l.NoEOL}
-			switch l.Op {
-			case source.OpContext:
-				line.Spans = spansAt(newSpans, l.New)
-				if cur == nil || cur.Context == nil {
-					hj.Blocks = append(hj.Blocks, reviewapi.Block{Context: []reviewapi.Line{}})
-					cur = &hj.Blocks[len(hj.Blocks)-1]
-				}
-				cur.Context = append(cur.Context, line)
-			case source.OpDelete:
-				line.Spans = spansAt(oldSpans, l.Old)
-				if cur == nil || cur.Context != nil || cur.Add != nil {
-					hj.Blocks = append(hj.Blocks, reviewapi.Block{})
-					cur = &hj.Blocks[len(hj.Blocks)-1]
-				}
-				cur.Del = append(cur.Del, line)
-			case source.OpAdd:
-				line.Spans = spansAt(newSpans, l.New)
-				if cur == nil || cur.Context != nil {
-					hj.Blocks = append(hj.Blocks, reviewapi.Block{})
-					cur = &hj.Blocks[len(hj.Blocks)-1]
-				}
-				cur.Add = append(cur.Add, line)
+		hj := &out.Hunks[k]
+		hj.Header, hj.GapBefore = hunkHeader(h), gapAt(k)
+		for i := 0; i < len(h.Lines); {
+			if ctx.Err() != nil {
+				return
 			}
+			start := i
+			for i < len(h.Lines) && h.Lines[i].Op == source.OpContext {
+				i++
+			}
+			if i > start {
+				lines := shownLines(h.Lines[start:i], newSpans)
+				hj.Blocks = append(hj.Blocks, reviewapi.Block{Context: lines})
+				continue
+			}
+			for i < len(h.Lines) && h.Lines[i].Op == source.OpDelete {
+				i++
+			}
+			mid := i
+			for i < len(h.Lines) && h.Lines[i].Op == source.OpAdd {
+				i++
+			}
+			old, added := h.Lines[start:mid], h.Lines[mid:i]
+			out.Count.Deleted += len(old)
+			out.Count.Added += len(added)
+			rows := changeRows(ctx, old, added, oldSpans, newSpans)
+			hj.ChangedRows += len(rows)
+			hj.Blocks = append(hj.Blocks, reviewapi.Block{Changes: rows})
 		}
-		for b := range hj.Blocks {
-			pairWords(&hj.Blocks[b])
-		}
-		hunks = append(hunks, hj)
 	}
-	return hunks, gapAt(len(d.Hunks))
 }
 
-func pairWords(b *reviewapi.Block) {
-	for k := range min(len(b.Del), len(b.Add)) {
-		if wd, wa, ok := worddiff.Diff(b.Del[k].Text, b.Add[k].Text); ok {
-			b.Del[k].Words, b.Add[k].Words = wd, wa
+func shownLines(lines []source.Line, spans [][]highlight.Span) []reviewapi.Line {
+	out := make([]reviewapi.Line, len(lines))
+	for i, l := range lines {
+		n := l.New
+		if l.Op == source.OpDelete {
+			n = l.Old
+		}
+		out[i] = reviewapi.Line{Old: l.Old, New: l.New, Text: strings.ToValidUTF8(l.Text, "\uFFFD"), NoEOL: l.NoEOL, Spans: spansAt(spans, n)}
+	}
+	return out
+}
+
+func changeRows(ctx context.Context, deleted, added []source.Line, oldSpans, newSpans [][]highlight.Span) []reviewapi.ChangeRow {
+	old, next := shownLines(deleted, oldSpans), shownLines(added, newSpans)
+	text := func(lines []source.Line) []string {
+		out := make([]string, len(lines))
+		for i, l := range lines {
+			out[i] = l.Text
+		}
+		return out
+	}
+	pairs := worddiff.Align(ctx, text(deleted), text(added))
+	rows := make([]reviewapi.ChangeRow, 0, len(old)+len(next)-len(pairs))
+	i, j := 0, 0
+	unpaired := func(endOld, endNew int) {
+		for ; i < endOld; i++ {
+			rows = append(rows, reviewapi.ChangeRow{Old: &old[i]})
+		}
+		for ; j < endNew; j++ {
+			rows = append(rows, reviewapi.ChangeRow{New: &next[j]})
 		}
 	}
+	for _, p := range pairs {
+		unpaired(p.Old, p.New)
+		old[i].Words, next[j].Words = p.OldWords, p.NewWords
+		rows = append(rows, reviewapi.ChangeRow{Old: &old[i], New: &next[j]})
+		i++
+		j++
+	}
+	unpaired(len(old), len(next))
+	return rows
 }
 
 func spansAt(lines [][]highlight.Span, n int) []highlight.Span {

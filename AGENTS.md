@@ -35,6 +35,9 @@ boundaries, lifecycle, bounds or trade-offs change.
 - Validate external data at boundaries: seed documents, HTTP requests, and `git` output.
 - The terminal UI (`internal/tui`) is a client of the loopback HTTP API. It never imports `internal/server`,
   `internal/review` or `internal/source`.
+- The server owns all review calculations, including line numbers, change blocks, line pairing,
+  word highlights and expandable gaps. Return those results through the API. The terminal UI handles
+  input, presentation state, layout and rendering only. It must never derive or recompute review data.
 
 ## Checks
 

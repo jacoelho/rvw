@@ -42,7 +42,7 @@ const panelTop = chrome - 1
 
 // over returns the panel at a column.
 func (m *root) over(x int) panel {
-	if m.width < twoPanels {
+	if m.onePanel(m.view) {
 		return m.focused()
 	}
 	if x < listWidth {

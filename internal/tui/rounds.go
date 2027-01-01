@@ -252,14 +252,7 @@ func (m *root) countText(file int) string {
 	if m.shown != file || m.file.Scope != reviewapi.ScopeSince {
 		return all
 	}
-	var since reviewapi.FileCount
-	for _, h := range m.file.Hunks {
-		for _, b := range h.Blocks {
-			since.Added += len(b.Add)
-			since.Deleted += len(b.Del)
-		}
-	}
-	return filetree.CountText(since) + " of " + all
+	return filetree.CountText(m.file.Count) + " of " + all
 }
 
 // notice is the row above the bottom row.
@@ -302,7 +295,7 @@ func (m *root) back() tea.Cmd {
 	case ok && n.closed != nil:
 		*n.closed = true
 	case m.focus == panelDiff:
-		m.focus = panelList
+		m.focusList()
 	case m.filter != "":
 		return m.clearFilter()
 	}

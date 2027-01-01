@@ -12,6 +12,7 @@ import (
 
 	"github.com/jacoelho/rvw/internal/iface"
 	"github.com/jacoelho/rvw/internal/source"
+	"github.com/jacoelho/rvw/internal/worddiff"
 )
 
 // Quote limits.
@@ -69,50 +70,46 @@ func (v *view) quote(ctx context.Context, cs []Comment) ([]Quote, error) {
 	var of []int // of[j] is the comment spans[j] quotes
 	for k, c := range cs {
 		if kind := c.Target.Kind(); kind == TargetLine || kind == TargetRange {
-			spans = append(spans, targetSpan(c.File, c.Target))
+			spans = append(spans, quoteSpan{side: c.Target.side, file: c.File, lines: QuoteRange(c.Target.Lines())})
 			of = append(of, k)
 		}
 	}
-	quotes, err := quoteSpans(ctx, v.snap, spans)
+	lines, err := readSpans(ctx, v.snap, spans, QuoteKeep)
 	if err != nil {
 		return nil, err
 	}
 	out := make([]Quote, len(cs))
 	for j, k := range of {
-		out[k] = quotes[j]
+		start, end := cs[k].Target.Lines()
+		out[k] = CutQuote(start, end, lines[spans[j]])
 	}
 	return out, nil
 }
 
-// quoteSpan is lines start to end on one side of changed file file.
 type quoteSpan struct {
-	side       Side
-	file       int
-	start, end int
+	side  Side
+	lines source.LineRange
+	file  int
 }
 
-// targetSpan is the span of t, a line or range target of changed file file.
-func targetSpan(file int, t Target) quoteSpan {
-	start, end := t.Lines()
-	return quoteSpan{side: t.side, file: file, start: start, end: end}
-}
-
-// quoteSpans reads the quote of each span: out[k] is spans[k]'s. Each file side is read once,
-// whatever the number of spans on it.
-func quoteSpans(ctx context.Context, snap *source.Snapshot, spans []quoteSpan) ([]Quote, error) {
+// readSpans reads each file side once, whatever the number of spans on it.
+func readSpans(ctx context.Context, snap *source.Snapshot, spans []quoteSpan, keep int64) (map[quoteSpan][]source.SideLine, error) {
 	type sideKey struct {
 		side Side
 		file int
 	}
 	type quoteGroup struct {
-		spans  []int
 		ranges []source.LineRange
 		key    sideKey
 	}
-	out := make([]Quote, len(spans))
+	out := make(map[quoteSpan][]source.SideLine, len(spans))
 	var groups []*quoteGroup
 	byKey := map[sideKey]*quoteGroup{}
-	for k, s := range spans {
+	for _, s := range spans {
+		if _, seen := out[s]; seen {
+			continue
+		}
+		out[s] = nil
 		key := sideKey{file: s.file, side: s.side}
 		g := byKey[key]
 		if g == nil {
@@ -120,17 +117,16 @@ func quoteSpans(ctx context.Context, snap *source.Snapshot, spans []quoteSpan) (
 			byKey[key] = g
 			groups = append(groups, g)
 		}
-		g.spans = append(g.spans, k)
-		g.ranges = append(g.ranges, QuoteRange(s.start, s.end))
+		g.ranges = append(g.ranges, s.lines)
 	}
 	for _, g := range groups {
-		lines, err := snap.Lines(ctx, g.key.file, g.key.side, g.ranges, QuoteKeep)
+		lines, err := snap.Lines(ctx, g.key.file, g.key.side, g.ranges, keep)
 		if err != nil {
 			f := snap.File(g.key.file)
 			return nil, fmt.Errorf("quote %s: %w", f.Path(), err)
 		}
-		for j, k := range g.spans {
-			out[k] = CutQuote(spans[k].start, spans[k].end, lines[j])
+		for j, r := range g.ranges {
+			out[quoteSpan{file: g.key.file, side: g.key.side, lines: r}] = lines[j]
 		}
 	}
 	return out, nil
@@ -145,6 +141,7 @@ type InterfaceQuote struct {
 // QuotedRange pairs the requested code with its snapshot placement.
 type QuotedRange struct {
 	*iface.Range
+	Words [][]worddiff.Range
 	Quote
 }
 
@@ -180,37 +177,14 @@ type quotedRanges struct {
 // quoteRanges quotes the ranges of each change, reading each file side once; a range that is nil or
 // has no marks has no quote.
 func quoteRanges(ctx context.Context, snap *source.Snapshot, changes []quotedRanges) ([]InterfaceQuote, error) {
-	var spans []quoteSpan
-	add := func(side Side, r *iface.Range) {
-		if r != nil && r.Marks != nil {
-			spans = append(spans, quoteSpan{side: side, file: r.Marks.File, start: r.Lines.Start, end: r.Lines.End})
-		}
-	}
-	for _, c := range changes {
-		add(Old, c.old)
-		add(New, c.new)
-		add(Old, c.oldCause)
-		add(New, c.newCause)
-	}
-	quotes, err := quoteSpans(ctx, snap, spans)
-	if err != nil {
-		return nil, err
-	}
+	var plan quotePlan
 	out := make([]InterfaceQuote, len(changes))
-	next := 0
-	take := func(r *iface.Range) *QuotedRange {
-		if r == nil || r.Marks == nil {
-			return nil
-		}
-		q := quotes[next]
-		next++
-		return &QuotedRange{Range: r, Quote: q}
-	}
 	for k, c := range changes {
-		out[k].Old = take(c.old)
-		out[k].New = take(c.new)
-		out[k].OldCause = take(c.oldCause)
-		out[k].NewCause = take(c.newCause)
+		out[k].Old, out[k].New = plan.add(c.old, c.new)
+		out[k].OldCause, out[k].NewCause = plan.add(c.oldCause, c.newCause)
+	}
+	if err := plan.read(ctx, snap); err != nil {
+		return nil, err
 	}
 	return out, nil
 }

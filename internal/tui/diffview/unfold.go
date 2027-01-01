@@ -74,7 +74,7 @@ func (m *Model) GoTo(at Lines) (reach Reach, from, to int) {
 	}
 	if i := m.index(func(r row) bool { return r.kind == rowLine && r.lines(at.Side) == at }); i >= 0 {
 		m.side = at.Side
-		m.top = max(0, i-m.page/2)
+		m.placeTop(i, m.page/2, m.side)
 		m.goTo(i)
 		return Reached, 0, 0
 	}

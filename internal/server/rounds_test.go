@@ -158,10 +158,10 @@ func renderHunks(hunks []hunkDTO) string {
 			for _, l := range bl.Ctx {
 				fmt.Fprintf(&b, " %d/%d %s\n", l.Old, l.New, l.T)
 			}
-			for _, l := range bl.Del {
+			for _, l := range bl.deleted() {
 				fmt.Fprintf(&b, "-%d %s\n", l.Old, l.T)
 			}
-			for _, l := range bl.Add {
+			for _, l := range bl.added() {
 				fmt.Fprintf(&b, "+%d %s\n", l.New, l.T)
 			}
 		}

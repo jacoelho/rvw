@@ -141,7 +141,7 @@ func (m *root) resizePackages() {
 		v.drawing.Describe(0)
 		v.drawing.Beside(besideSelected(diagram, drawnAt, v.listed[at].imported))
 	}
-	v.drawing.Resize(m.screen.surface(), m.diffWidth(), m.body())
+	v.drawing.Resize(m.screen.surface(), m.contentWidth(viewPackages), m.body())
 }
 
 // besideSelected returns the node to show with the first one: the import at the cursor when it is drawn, or else
