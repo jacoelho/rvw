@@ -17,7 +17,6 @@ import (
 	"github.com/jacoelho/rvw/internal/reviewapi"
 	"github.com/jacoelho/rvw/internal/round"
 	"github.com/jacoelho/rvw/internal/source"
-	"github.com/jacoelho/rvw/internal/worddiff"
 )
 
 func toTargetJSON(t review.Target) reviewapi.Target {
@@ -230,7 +229,8 @@ func (s *Server) getFile(ctx context.Context, g *generation, r h.Request[h.Empty
 	if facts.Kind == source.KindText && !facts.Large {
 		oldSpans, newSpans, out.Highlighted = highlightSides(ctx, s.highlighter(g, i), d)
 	}
-	out.Hunks, out.GapAfter = buildHunks(d, oldSpans, newSpans)
+	out.Count = reviewapi.FileCount{I: i, Binary: kind == reviewapi.KindBinary}
+	buildHunks(ctx, &out, d, oldSpans, newSpans)
 	if err = ctx.Err(); err != nil {
 		return reviewapi.FileDiff{}, err
 	}
@@ -602,22 +602,18 @@ func toInterfaceQuotesJSON(quotes []review.InterfaceQuote) []reviewapi.Interface
 }
 
 type quoteSide struct {
-	quote             *reviewapi.Quote
-	changed           []bool
-	start, at, offset int
+	quote     *reviewapi.Quote
+	runs      []source.LineRange
+	start, at int
 }
 
 func toQuoteSide(q *review.QuotedRange) quoteSide {
 	if q == nil {
 		return quoteSide{}
 	}
-	code := make([]string, len(q.Code))
-	for k, l := range q.Code {
-		code[k] = strings.ToValidUTF8(l, "\uFFFD")
-	}
 	return quoteSide{
-		quote: &reviewapi.Quote{Code: code, Note: q.Note()}, changed: q.Marks.Changed[:len(code)],
-		start: q.Lines.Start, at: q.Marks.ContextBefore, offset: q.Marks.RunOffset,
+		quote: &reviewapi.Quote{Code: q.Code, Note: q.Note()}, runs: q.Marks.Runs[:len(q.Code)],
+		start: q.Lines.Start, at: q.Marks.ContextBefore,
 	}
 }
 
@@ -626,22 +622,17 @@ func toQuoteSide(q *review.QuotedRange) quoteSide {
 func quoteRows(before, after *review.QuotedRange) (*reviewapi.Quote, *reviewapi.Quote, []reviewapi.QuoteRow) {
 	a, b := toQuoteSide(before), toQuoteSide(after)
 	same := before != nil && after != nil && before.Marks.File == after.Marks.File
-	n, m := len(a.changed), len(b.changed)
+	n, m := len(a.runs), len(b.runs)
 	var rows []reviewapi.QuoteRow
 	for i, j := 0, 0; i < n || j < m; {
 		left := i < n && (j == m || !same || a.at <= b.at)
 		right := j < m && (i == n || same && b.at <= a.at)
-		first, removed := i, len(rows)
-		for left && i < n && a.changed[i] {
-			rows = append(rows, reviewapi.QuoteRow{Old: a.start + i, Changed: true})
+		for left && i < n && a.runs[i].Start != 0 {
+			rows = append(rows, reviewapi.QuoteRow{Old: a.start + i, Changed: true, Words: before.Words[i]})
 			i++
 		}
-		for k := 0; right && j < m && b.changed[j]; k++ {
-			row := reviewapi.QuoteRow{New: b.start + j, Changed: true}
-			if pair := k + b.offset - a.offset; pair >= 0 && first+pair < i {
-				rows[removed+pair].Words, row.Words, _ = worddiff.Diff(a.quote.Code[first+pair], b.quote.Code[j])
-			}
-			rows = append(rows, row)
+		for right && j < m && b.runs[j].Start != 0 {
+			rows = append(rows, reviewapi.QuoteRow{New: b.start + j, Changed: true, Words: after.Words[j]})
 			j++
 		}
 		var context reviewapi.QuoteRow
@@ -649,13 +640,11 @@ func quoteRows(before, after *review.QuotedRange) (*reviewapi.Quote, *reviewapi.
 			context.Old = a.start + i
 			i++
 			a.at++
-			a.offset = 0
 		}
 		if right && j < m {
 			context.New = b.start + j
 			j++
 			b.at++
-			b.offset = 0
 		}
 		if context.Old != 0 || context.New != 0 {
 			rows = append(rows, context)

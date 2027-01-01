@@ -176,7 +176,7 @@ func (v *validator) changedAt(ctx context.Context, i int, t Target) (*iface.Rang
 }
 
 func rangeMarks(facts source.FileFacts, file int, side Side, lines source.LineRange) *iface.Marks {
-	marks := &iface.Marks{File: file, Changed: make([]bool, lines.End-lines.Start+1), ContextBefore: lines.Start - 1}
+	marks := &iface.Marks{File: file, Runs: make([]source.LineRange, lines.End-lines.Start+1), ContextBefore: lines.Start - 1}
 	for _, run := range facts.Runs(side) {
 		if run.Start > lines.End {
 			break
@@ -185,11 +185,8 @@ func rangeMarks(facts source.FileFacts, file int, side Side, lines source.LineRa
 		if run.End < lines.Start {
 			continue
 		}
-		if run.Start < lines.Start {
-			marks.RunOffset = lines.Start - run.Start
-		}
 		for i := max(lines.Start, run.Start); i <= min(lines.End, run.End); i++ {
-			marks.Changed[i-lines.Start] = true
+			marks.Runs[i-lines.Start] = run
 		}
 	}
 	return marks

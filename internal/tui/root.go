@@ -112,6 +112,7 @@ type root struct { //nolint:govet // fieldalignment: grouped by what the fields 
 	roundClosed    bool
 
 	tree     filetree.Model
+	hideTree bool
 	diff     diffview.Model
 	editor   *editor           // nil when none is open
 	deleting reviewapi.Comment // what dialogDelete asks about
@@ -540,7 +541,7 @@ func (m *root) diffMode() mode {
 	_, onCard := m.diff.Comment()
 	_, onEarlier := m.diff.Earlier()
 	onGap := m.diff.CanUnfold()
-	switch old := m.diff.Split() && m.diff.Side() == diffview.Old; {
+	switch old := m.beforeNewSide(); {
 	case m.diff.Selecting():
 		return modeSelecting
 	case onCard && old:
@@ -662,6 +663,12 @@ func (m *root) actOnReview(a action) tea.Cmd {
 		return m.toggleScope()
 	case actWrap:
 		m.diff.ToggleWrap()
+	case actToggleTree:
+		if m.onePanel(viewFiles) && m.focus == panelDiff {
+			m.focusList()
+		} else {
+			m.hideTree, m.focus = m.width >= twoPanels, panelDiff
+		}
 	case actUnfold:
 		return m.unfold()
 	case actCopyEarlier:
@@ -749,6 +756,15 @@ func (p panelPair) at(side panel) scrollRegion { //nolint:ireturn // the two pan
 
 func (m *root) focused() panel { return *m.activePanels().focus }
 
+func (m *root) focusList() {
+	m.hideTree, m.focus = false, panelList
+}
+
+// beforeNewSide reports whether the panel after the one with the focus is the new side of the diff.
+func (m *root) beforeNewSide() bool {
+	return m.diff.Split() && m.diff.Side() == diffview.Old && m.diff.HasCode(diffview.New)
+}
+
 // nextPanel goes round the list, the old side when the diff is side by side, and the diff's new side.
 func (m *root) nextPanel() {
 	switch {
@@ -757,14 +773,15 @@ func (m *root) nextPanel() {
 		*focus = panelDiff - *focus
 	case m.focus == panelList:
 		m.focus = panelDiff
-		m.diff.SetSide(diffview.New)
 		if m.diff.Split() {
 			m.diff.SetSide(diffview.Old)
+		} else {
+			m.diff.SetSide(diffview.New)
 		}
-	case m.diff.Split() && m.diff.Side() == diffview.Old:
+	case m.beforeNewSide():
 		m.diff.SetSide(diffview.New)
 	default:
-		m.focus = panelList
+		m.focusList()
 	}
 }
 

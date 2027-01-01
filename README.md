@@ -80,7 +80,9 @@ in the new one.
 
 ### In the terminal
 
-The file list shows beside the diff from 100 columns, and one of them shows below that. `tab` moves between them. The bottom row names the most useful keys, and `?` lists every key.
+From 100 columns, the file list appears beside the diff. Press `T` to hide the list for a full-width diff or show it again. In narrower terminals, `T` switches between the two. `tab` cycles through the list and the visible diff sides, restoring the list when it gets focus. The bottom row names the most useful keys, and `?` lists every key.
+
+Press `s` for side-by-side review. Each side needs room, so the diff switches back to unified below 100 columns of diff space. Follow the grey connectors between edited lines. Green wedges mark insertions and red wedges mark deletions. The numbers on either side of the gutter can move apart when only one side changes.
 
 | Key | Action |
 | --- | --- |

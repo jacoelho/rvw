@@ -25,6 +25,12 @@ func luminance(c color.Color) float64 {
 	return 0.2126*linear(r) + 0.7152*linear(g) + 0.0722*linear(b)
 }
 
+// contrast is the ratio of https://www.w3.org/TR/WCAG22/#dfn-contrast-ratio.
+func contrast(a, b color.Color) float64 {
+	x, y := luminance(a), luminance(b)
+	return (max(x, y) + 0.05) / (min(x, y) + 0.05)
+}
+
 func orOwn(c, own color.Color) color.Color {
 	if _, none := c.(lipgloss.NoColor); none {
 		return own
@@ -44,11 +50,9 @@ func TestTextIsReadable(t *testing.T) {
 	} {
 		th := theme.New(cells.Meter{}, terminal.palette)
 		check := func(what string, s lipgloss.Style) {
-			text := luminance(orOwn(s.GetForeground(), terminal.text))
-			background := luminance(orOwn(s.GetBackground(), terminal.background))
-			contrast := (max(text, background) + 0.05) / (min(text, background) + 0.05)
-			if contrast < least {
-				t.Errorf("%s: the contrast of %s is %.2f, want at least %.1f", name, what, contrast, least)
+			got := contrast(orOwn(s.GetForeground(), terminal.text), orOwn(s.GetBackground(), terminal.background))
+			if got < least {
+				t.Errorf("%s: the contrast of %s is %.2f, want at least %.1f", name, what, got, least)
 			}
 		}
 		for _, cursor := range []theme.Cursor{theme.CursorNone, theme.CursorActive} {
@@ -59,6 +63,8 @@ func TestTextIsReadable(t *testing.T) {
 			}
 			for change, line := range map[theme.Change]string{
 				theme.Unchanged: "an unchanged line", theme.Added: "an added line", theme.Deleted: "a deleted line",
+				theme.SplitAdded: "a split addition", theme.SplitDeleted: "a split deletion",
+				theme.ModifiedOld: "a modified old line", theme.ModifiedNew: "a modified new line",
 			} {
 				check("the number of "+line, th.Gutter(cursor, change))
 				check("a changed word of "+line, th.Word(cursor, change))
@@ -68,6 +74,57 @@ func TestTextIsReadable(t *testing.T) {
 				} {
 					check(string(class)+" text in "+line, th.Code(cursor, change, class))
 				}
+			}
+		}
+	}
+}
+
+func TestSplitColours(t *testing.T) {
+	t.Parallel()
+	for _, p := range []theme.Palette{theme.Dark, theme.Light} {
+		th := theme.New(cells.Meter{}, p)
+		bg := func(c theme.Change) color.Color { return th.Line(theme.CursorNone, c).GetBackground() }
+		word := func(c theme.Change) color.Color { return th.Word(theme.CursorNone, c).GetBackground() }
+		if bg(theme.ModifiedOld) != bg(theme.ModifiedNew) || bg(theme.ModifiedOld) == bg(theme.SplitDeleted) || bg(theme.ModifiedNew) == bg(theme.SplitAdded) {
+			t.Errorf("palette %v: paired edits need the same background, distinct from a deletion or addition", p)
+		}
+		if word(theme.ModifiedOld) != word(theme.ModifiedNew) || word(theme.ModifiedOld) == bg(theme.ModifiedOld) {
+			t.Errorf("palette %v: paired edits need the same word highlight, distinct from the line", p)
+		}
+		for _, change := range []theme.Change{theme.ModifiedOld, theme.ModifiedNew, theme.SplitAdded, theme.SplitDeleted} {
+			if th.Gutter(theme.CursorNone, change).GetBackground() != bg(change) {
+				t.Errorf("palette %v: gutter and code differ for change %v", p, change)
+			}
+		}
+	}
+}
+
+func TestSplitWithoutColour(t *testing.T) {
+	t.Parallel()
+	th := theme.New(cells.Meter{}, theme.NoColor)
+	for change, sign := range map[theme.Change]string{
+		theme.ModifiedOld: "-", theme.ModifiedNew: "+", theme.SplitAdded: "+", theme.SplitDeleted: "-",
+	} {
+		if change.Sign() != sign {
+			t.Errorf("change %v: sign %q, want %q", change, change.Sign(), sign)
+		}
+		if !th.Word(theme.CursorNone, change).GetUnderline() {
+			t.Errorf("change %v: changed words need an underline without colour", change)
+		}
+	}
+}
+
+func TestConnectorsShowOnTheTerminalBackground(t *testing.T) {
+	t.Parallel()
+	const least = 2
+	for name, terminal := range map[string]struct {
+		background color.Color
+		palette    theme.Palette
+	}{"dark": {color.Black, theme.Dark}, "light": {color.White, theme.Light}} {
+		th := theme.New(cells.Meter{}, terminal.palette)
+		for _, change := range []theme.Change{theme.ModifiedOld, theme.ModifiedNew, theme.SplitAdded, theme.SplitDeleted} {
+			if got := contrast(th.Connector(change), terminal.background); got < least {
+				t.Errorf("%s: the contrast of connector %d is %.2f, want at least %d", name, change, got, least)
 			}
 		}
 	}

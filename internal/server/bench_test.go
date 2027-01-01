@@ -73,7 +73,7 @@ func rewrittenLine(tag string, n int) string {
 }
 
 // BenchmarkFileRewrittenBlock serves /api/file for one file whose 2,000 lines are all rewritten:
-// a 2,000-line deleted block paired with a 2,000-line added block. The control rewrites one word
+// a 2,000-line deletion followed by a 2,000-line addition. The control rewrites one word
 // per line.
 func BenchmarkFileRewrittenBlock(b *testing.B) {
 	for _, c := range []struct {
@@ -90,13 +90,15 @@ func BenchmarkFileRewrittenBlock(b *testing.B) {
 				newB.WriteString(c.newOne(n) + "\n")
 			}
 			s := newBenchServer(b, map[string]string{"r.txt": oldB.String()}, map[string]string{"r.txt": newB.String()}, "")
-			if body := s.get("/api/file?i=0"); !strings.Contains(string(body), `"del"`) {
+			body := s.get("/api/file?i=0")
+			if !strings.Contains(string(body), `"changes"`) {
 				b.Fatalf("no change block in %.200s", body)
 			}
 			b.ReportAllocs()
 			for b.Loop() {
 				s.get("/api/file?i=0")
 			}
+			b.ReportMetric(float64(len(body)), "bytes/reply")
 		})
 	}
 }

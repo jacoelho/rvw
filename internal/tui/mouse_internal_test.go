@@ -161,3 +161,123 @@ func TestClickOnAGroupDescriptionKeepsIt(t *testing.T) {
 		t.Errorf("a click in the group description changed the screen:\n%s", after)
 	}
 }
+
+func TestFullWidthDiffUsesTheFileListSpace(t *testing.T) {
+	t.Parallel()
+	m := started(t, 120, 24, "a.txt", "b.txt")
+	loadShown(m, diffOf("first"))
+	press(m, 'T')
+	m.Update(tea.MouseClickMsg{X: 3, Y: panelTop + 1, Button: tea.MouseLeft})
+	if got := shownText(m); m.focus != panelDiff || m.wanted != 0 || strings.Contains(got, "b.txt") {
+		t.Fatalf("click in full-width diff changed focus or file:\n%s", got)
+	}
+	press(m, 's')
+	if !m.diff.Split() {
+		t.Fatal("split did not use the full width")
+	}
+	m.Update(tea.WindowSizeMsg{Width: 80, Height: 24})
+	if got := shownText(m); m.diff.Split() || !strings.Contains(got, "first") {
+		t.Fatalf("narrow diff should be unified:\n%s", got)
+	}
+	m.Update(tea.WindowSizeMsg{Width: 120, Height: 24})
+	if !m.diff.Split() {
+		t.Fatal("widening did not restore split")
+	}
+	press(m, 'T')
+	if got := shownText(m); !strings.Contains(got, "b.txt") || m.focus != panelList {
+		t.Fatalf("file list did not return:\n%s", got)
+	}
+}
+
+func TestFocusingFileListRevealsIt(t *testing.T) {
+	t.Parallel()
+	for _, key := range []rune{tea.KeyTab, tea.KeyEscape, '/'} {
+		m := reading(t, "a.txt", "b.txt")
+		press(m, 'T', key)
+		if got := shownText(m); m.focus != panelList || !strings.Contains(got, "b.txt") {
+			t.Errorf("%q did not reveal the file list:\n%s", key, got)
+		}
+	}
+}
+
+func TestHiddenFileListLeavesDiagramNodesVisible(t *testing.T) {
+	t.Parallel()
+	m := startedWithDiagrams(t, 120)
+	press(m, '1', 'T', '2')
+	clickOn(t, m, "Two")
+	if got := shownText(m); !strings.Contains(got, "Flow") {
+		t.Fatalf("diagram lost its drawing:\n%s", got)
+	}
+	press(m, '1')
+	if got := shownText(m); strings.Contains(got, "c.txt") {
+		t.Fatalf("file list returned after changing views:\n%s", got)
+	}
+}
+
+func TestToggleFileListOnNarrowScreen(t *testing.T) {
+	t.Parallel()
+	m := started(t, 80, 24, "a.txt", "b.txt")
+	loadShown(m, diffOf("first"))
+	press(m, 'T')
+	if got := shownText(m); !strings.Contains(got, "first") || strings.Contains(got, "b.txt") {
+		t.Fatalf("expected only the diff:\n%s", got)
+	}
+	press(m, 'T')
+	if got := shownText(m); strings.Contains(got, "first") || !strings.Contains(got, "b.txt") {
+		t.Fatalf("expected only the list:\n%s", got)
+	}
+}
+
+func TestChoosingTheDiffOnANarrowScreenKeepsTheListForAWideOne(t *testing.T) {
+	t.Parallel()
+	m := started(t, 80, 24, "a.txt", "b.txt")
+	loadShown(m, diffOf("first"))
+	press(m, 'T')
+	m.Update(tea.WindowSizeMsg{Width: 140, Height: 24})
+	if got := shownText(m); !strings.Contains(got, "b.txt") || !strings.Contains(got, "first") {
+		t.Errorf("want the list beside the diff:\n%s", got)
+	}
+}
+
+func TestPanelRoundTripKeepsTheCursorOnADeletedLine(t *testing.T) {
+	t.Parallel()
+	m := started(t, 160, 24, "a.txt")
+	loadShown(m, reviewapi.FileDiff{Kind: reviewapi.KindText, Hunks: []reviewapi.Hunk{{Header: "@@", Blocks: []reviewapi.Block{
+		{Context: []reviewapi.Line{{Old: 1, New: 1, Text: "one"}}},
+		{Changes: []reviewapi.ChangeRow{{Old: &reviewapi.Line{Old: 2, Text: "gone"}}}},
+		{Context: []reviewapi.Line{{Old: 3, New: 2, Text: "two"}}},
+	}}}})
+	press(m, 's', tea.KeyTab)
+	want := diffview.Lines{Start: 2, End: 2, Side: diffview.Old}
+	m.diff.GoTo(want)
+	press(m, tea.KeyEscape, tea.KeyTab)
+	if got, _ := m.diff.Line(); got != want {
+		t.Errorf("the cursor is at %v, want %v", got, want)
+	}
+}
+
+func TestTabGoesRoundTheSidesThatHaveCode(t *testing.T) {
+	t.Parallel()
+	line := &reviewapi.Line{Old: 1, New: 1, Text: "text"}
+	for name, c := range map[string]struct {
+		change reviewapi.ChangeRow
+		side   diffview.Side
+	}{
+		"deleted file": {reviewapi.ChangeRow{Old: line}, diffview.Old},
+		"new file":     {reviewapi.ChangeRow{New: line}, diffview.New},
+	} {
+		m := started(t, 160, 24, "a.txt")
+		loadShown(m, reviewapi.FileDiff{Kind: reviewapi.KindText, Hunks: []reviewapi.Hunk{{Header: "@@", Blocks: []reviewapi.Block{{Changes: []reviewapi.ChangeRow{c.change}}}}}})
+		press(m, 's', tea.KeyTab)
+		if m.focus != panelDiff || m.diff.Side() != c.side {
+			t.Errorf("%s: tab from the list went to panel %d, side %d", name, m.focus, m.diff.Side())
+		}
+		if got := shownText(m); !strings.Contains(got, "tab list") {
+			t.Errorf("%s: the keys do not say that tab goes to the list:\n%s", name, got)
+		}
+		press(m, tea.KeyTab)
+		if m.focus != panelList {
+			t.Errorf("%s: tab from the only side with code did not go to the list", name)
+		}
+	}
+}

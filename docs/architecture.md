@@ -27,7 +27,7 @@ agent ──runs──▶ cmd/rvw ─── lifecycle, signals, stdout
                         ├─ internal/highlight  syntax spans: one linear scanner per language
                         ├─ internal/arrangement  where the file list shows each file, the order, and the file search
                         ├─ internal/reviewapi  the JSON API's bodies, headers and fixed values
-                        └─ internal/worddiff   word changes in paired lines
+                        └─ internal/worddiff   line pairing and changed words
 
 human or pane ──runs──▶ cmd/rvw attach
                   ├─ internal/review    which reviews of this worktree run
@@ -63,6 +63,7 @@ Each fact has one owner. Other modules ask the owner; none recomputes its rules.
 | `internal/gittest`, `internal/source/sourcetest`, `internal/lsp/lsptest` (tests only) | The environment of the git processes that tests start, fixture repositories, the shims that log, hold or replace git commands; opening a repository and resolving a snapshot in a test; the stand-in language server | What a fixture repository contains, the server's answers |
 | `acceptance/support` (tests only) | Building rvw, the isolated home, repository and programs one process test runs in, starting rvw with or without a terminal and asking its review over HTTP, for `acceptance` and `cmd/rvw` | The Git environment, what a test expects |
 | `internal/language/go/packages` | The package graph (REQ-PKG-001): which directories are packages, their import paths, the imports between them, what the change did to each, which packages a client shows first, the limits of one derivation | Drawing, type analysis, the Go toolchain |
+| `internal/worddiff` | Matching deleted and added lines within a change block and finding changed words in each pair ([Q-83](decisions.md#q-83--line-pairing)) | Git hunks, API encoding, terminal layout |
 | `internal/server` | Loopback authentication, HTTP translation and validation, file slots, generation replacement, which files had a comment when a generation was made, the arrangement's version counter, background reads and analysis worker lifetime, session shutdown | Domain rules |
 | `internal/arrangement` | Where the file list shows each file and the shown order (review steps, the tree, rvw's groups) as pure functions of the files' facts, the steps and the filter; how well a file's paths match a search | How a fact is found, HTTP, what a client has collapsed |
 | `internal/reviewapi` | The JSON API's request and reply types, header names, fixed values and the span encoding, as data that a Go client can import too | Every rule: which values are valid, what a request means, limits |
@@ -83,17 +84,23 @@ Consequences that keep ownership single:
 - `source.Snapshot` alone decides how a changed file's sides are paired: the list's raw records. A file's patch and line
   counts are computed from its record with `git diff-pairs`, never by re-running the listing restricted to its paths.
 
-- The UI derives nothing from patches or paths. The server sends numbered rows, gaps, each file's vendored directory,
+- The UI derives nothing from patches or paths. The server sends aligned rows, hunk and file counts, gaps, each file's vendored directory,
   each comment's file index, target path and an opaque order key, and the quote limits.
 - The UI creates a comment by file index (`review.Placement`), never by path; `review` alone picks a target's path from
   its side (`targetPath`), for UI creates and for the seed and draft path lookup alike. A target's path in a reply is
   for display and is never sent back.
 - Comment validation and context expansion use the same gap rule from `source`, so a line the UI can show is exactly a
   line a comment can target.
-- When placing interface ranges, `review` records the number of preceding unchanged lines and the offset in a changed run.
-  For a requested quote, `server` uses those coordinates and file identity to prepare `rows` and `cause_rows` with
-  source line numbers and byte ranges for changed words. The rows reference the returned side quotes, including when
-  a read stops at EOF. The terminal wraps and colours the rows. See [Q-82](decisions.md#q-82--interface-evidence-and-navigation).
+- `server.buildHunks` uses `worddiff.Align` for both snapshot and interdiff blocks. The client projects
+  each block in old then new order in unified view. In split view, `diffview` indexes the logical rows
+  in each pane's display order and maps server pairs to screen positions. The centre gutter uses binary search
+  at visible rows in each pane to find runs of like colours and routes them through a fixed number
+  of columns. Indexes live for one layout. Each pane reuses at most one viewport of rendered code, keyed
+  by logical row, width, horizontal offset, meter, palette and cursor state (Q-83).
+- When placing interface ranges, `review` records the number of preceding unchanged lines and the full bounds of
+  overlapping change runs. For requested declaration and cause quotes, `review` uses the same alignment and
+  clips word ranges to the quoted lines. The server sends numbered rows referencing those quotes.
+  See [Q-82](decisions.md#q-82--interface-evidence-and-navigation) and [Q-83](decisions.md#q-83--line-pairing).
 - Earlier comments, interface changes and the result share `review.Quote.Note` for the omission note.
 
 ## Boundaries and validation

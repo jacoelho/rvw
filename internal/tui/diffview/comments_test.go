@@ -21,13 +21,43 @@ func commented(comments ...reviewapi.Comment) *diffview.Model {
 			Header: "@@", GapBefore: &reviewapi.Gap{From: 2, To: 9, OldFrom: 1},
 			Blocks: []reviewapi.Block{
 				{Context: []reviewapi.Line{{Old: 9, New: 10, Text: "same"}}},
-				{Del: []reviewapi.Line{{Old: 10, Text: "old"}}, Add: []reviewapi.Line{{New: 11, Text: "new"}, {New: 12, Text: "more"}}},
+				{Changes: []reviewapi.ChangeRow{
+					{New: &reviewapi.Line{New: 11, Text: "new"}},
+					{Old: &reviewapi.Line{Old: 10, Text: "old"}, New: &reviewapi.Line{New: 12, Text: "more"}},
+				}},
 			},
 		}},
 		GapAfter: &reviewapi.Gap{From: 13, To: 14, OldFrom: 11},
 	})
 	m.SetComments(comments)
 	return &m
+}
+
+func TestShiftedPairKeepsCommentAcrossViews(t *testing.T) {
+	t.Parallel()
+	m := commented(lineComment("a", reviewapi.Old, 10, "remark"))
+	viewWide(m, 120, 20)
+	if !m.MoveComment(1) {
+		t.Fatal("no comment found")
+	}
+	m.ToggleSplit()
+	split := strings.Split(viewWide(m, 120, 20), "\n")
+	if !strings.Contains(split[3], "11 + new") || !strings.HasPrefix(split[3], " old ") || !strings.Contains(split[3], "-   10") ||
+		!strings.Contains(split[4], "12 + more") || !strings.Contains(split[4], "You  old 10") {
+		t.Errorf("split view lost the shifted pair or its comment:\n%s", strings.Join(split, "\n"))
+	}
+	if c, _ := m.Comment(); c.ID != "a" {
+		t.Errorf("split cursor on comment %q", c.ID)
+	}
+	m.ToggleSplit()
+	unified := strings.Split(viewWide(m, 120, 20), "\n")
+	if !strings.Contains(unified[3], "- old") || !strings.Contains(unified[4], "You  old 10") ||
+		!strings.Contains(unified[7], "+ new") || !strings.Contains(unified[8], "+ more") {
+		t.Errorf("unified view lost source order or comment placement:\n%s", strings.Join(unified, "\n"))
+	}
+	if c, _ := m.Comment(); c.ID != "a" {
+		t.Errorf("unified cursor on comment %q", c.ID)
+	}
 }
 
 func TestCommentsAreBelowTheirLines(t *testing.T) {

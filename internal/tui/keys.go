@@ -48,6 +48,7 @@ const (
 	actNextPanel
 	actGoToDiff
 	actSplit
+	actToggleTree
 	actKeys
 	actAskQuit
 	actQuit
@@ -232,6 +233,7 @@ var (
 	split           = entry{name: "s", help: helpLayout, hint: "split", bindings: []binding{{"s", actSplit}}}
 	unified         = entry{name: "s", help: helpLayout, hint: "unified", bindings: []binding{{"s", actSplit}}}
 	switchLayout    = entry{name: "s", help: helpLayout, bindings: []binding{{"s", actSplit}}}
+	toggleTree      = entry{name: "T", help: "hide or show the file list", bindings: []binding{{"T", actToggleTree}}}
 	wrap            = entry{name: "w", help: "wrap long lines", hint: "wrap", bindings: []binding{{"w", actWrap}}}
 	toList          = entry{name: keyTab, help: helpPanel, hint: "list", bindings: []binding{{keyTab, actNextPanel}}}
 	toNewSide       = entry{name: keyTab, help: helpPanel, hint: "new side", bindings: []binding{{keyTab, actNextPanel}}}
@@ -281,7 +283,7 @@ var (
 		quit, quitAlso,
 	}, moving))
 	// ofDiff are the keys of the diff that also work while the list has the focus.
-	ofDiff = unhinted([]entry{hunks, comments, switchLayout, scope})
+	ofDiff = unhinted([]entry{hunks, comments, switchLayout, toggleTree, scope})
 
 	entries = map[mode][]entry{
 		modeList: join([]entry{
@@ -436,7 +438,7 @@ func question(yes string, does action, no string) []entry {
 
 // inDiff returns the keys of the diff: those of the row at the cursor, then those that differ by side and layout.
 func inDiff(first []entry, tab, layout entry) []entry {
-	return join(first, []entry{tab, finishKey, viewed, files, hunks, comments, selectLines, wrap, layout, quit, comment, definitions, commentFile, symbols, scope, diffSideways},
+	return join(first, []entry{tab, finishKey, viewed, files, hunks, comments, selectLines, wrap, layout, toggleTree, quit, comment, definitions, commentFile, symbols, scope, diffSideways},
 		everywhere)
 }
 

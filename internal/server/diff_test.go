@@ -36,9 +36,31 @@ type lineDTO struct {
 }
 
 type blockDTO struct {
-	Ctx []lineDTO `json:"ctx"`
-	Del []lineDTO `json:"del"`
-	Add []lineDTO `json:"add"`
+	Ctx     []lineDTO `json:"ctx"`
+	Changes []struct {
+		Old *lineDTO `json:"old"`
+		New *lineDTO `json:"new"`
+	} `json:"changes"`
+}
+
+func (b blockDTO) deleted() []lineDTO {
+	var lines []lineDTO
+	for _, r := range b.Changes {
+		if r.Old != nil {
+			lines = append(lines, *r.Old)
+		}
+	}
+	return lines
+}
+
+func (b blockDTO) added() []lineDTO {
+	var lines []lineDTO
+	for _, r := range b.Changes {
+		if r.New != nil {
+			lines = append(lines, *r.New)
+		}
+	}
+	return lines
 }
 
 type gapDTO struct {
@@ -47,12 +69,17 @@ type gapDTO struct {
 }
 
 type hunkDTO struct {
-	GapBefore *gapDTO    `json:"gap_before"`
-	Header    string     `json:"header"`
-	Blocks    []blockDTO `json:"blocks"`
+	ChangedRows int        `json:"changed_rows"`
+	GapBefore   *gapDTO    `json:"gap_before"`
+	Header      string     `json:"header"`
+	Blocks      []blockDTO `json:"blocks"`
 }
 
 type fileDiffDTO struct {
+	Count struct {
+		Added   int `json:"added"`
+		Deleted int `json:"deleted"`
+	} `json:"count"`
 	GapAfter    *gapDTO   `json:"gap_after"`
 	Kind        string    `json:"kind"`
 	Hunks       []hunkDTO `json:"hunks"`
@@ -211,14 +238,14 @@ func (f *fixture) reconstruct(i int, d fileDiffDTO) (oldText, newText string) {
 				oldLines, newLines = append(oldLines, l.T), append(newLines, l.T)
 				oldEnd, newEnd = ending(l.NoEOL), ending(l.NoEOL)
 			}
-			for _, l := range b.Del {
+			for _, l := range b.deleted() {
 				if l.Old != len(oldLines)+1 || l.New != 0 {
 					t.Fatalf("file %d deleted line %+v, want old %d", i, l, len(oldLines)+1)
 				}
 				oldLines = append(oldLines, l.T)
 				oldEnd = ending(l.NoEOL)
 			}
-			for _, l := range b.Add {
+			for _, l := range b.added() {
 				if l.New != len(newLines)+1 || l.Old != 0 {
 					t.Fatalf("file %d added line %+v, want new %d", i, l, len(newLines)+1)
 				}
@@ -319,7 +346,7 @@ func TestNonTextAndLargeFiles(t *testing.T) {
 			t.Errorf("big.txt: gap_before %+v; a large file has no context expansion", *h.GapBefore)
 		}
 		for _, b := range h.Blocks {
-			for _, l := range slices.Concat(b.Ctx, b.Del, b.Add) {
+			for _, l := range slices.Concat(b.Ctx, b.deleted(), b.added()) {
 				if len(l.S) != 0 {
 					t.Errorf("big.txt line %+v has highlight spans", l)
 				}
@@ -605,19 +632,19 @@ func TestWordRangesAreBytesOfTheLine(t *testing.T) {
 		t.Fatalf("hunks %+v, want one change block", d.Hunks)
 	}
 	b := d.Hunks[0].Blocks[0]
-	if len(b.Del) != 1 || len(b.Add) != 1 {
+	deleted, added := b.deleted(), b.added()
+	if len(deleted) != 1 || len(added) != 1 {
 		t.Fatalf("block %+v, want one deleted and one added line", b)
 	}
-	if want := [][2]int{{5, 10}}; !slices.Equal(b.Del[0].W, want) {
-		t.Errorf("deleted line ranges %v, want %v", b.Del[0].W, want)
+	if want := [][2]int{{5, 10}}; !slices.Equal(deleted[0].W, want) {
+		t.Errorf("deleted line ranges %v, want %v", deleted[0].W, want)
 	}
-	if want := [][2]int{{5, 9}}; !slices.Equal(b.Add[0].W, want) {
-		t.Errorf("added line ranges %v, want %v", b.Add[0].W, want)
+	if want := [][2]int{{5, 9}}; !slices.Equal(added[0].W, want) {
+		t.Errorf("added line ranges %v, want %v", added[0].W, want)
 	}
 }
 
-// Each deleted and added pair gets word changes on its own: a pair past the edit cap gets none,
-// the next pair still gets its changed word, and an unpaired deleted line gets none.
+// A rewrite must not suppress the word changes of a later pair.
 func TestWordRangesPerPair(t *testing.T) {
 	t.Parallel()
 	words := func(prefix string) string {
@@ -639,20 +666,21 @@ func TestWordRangesPerPair(t *testing.T) {
 		t.Fatalf("hunks %+v, want one change block", d.Hunks)
 	}
 	b := d.Hunks[0].Blocks[0]
-	if len(b.Del) != 3 || len(b.Add) != 2 {
-		t.Fatalf("block has %d deleted and %d added lines; want 3 and 2", len(b.Del), len(b.Add))
+	deleted, added := b.deleted(), b.added()
+	if len(deleted) != 3 || len(added) != 2 {
+		t.Fatalf("block has %d deleted and %d added lines; want 3 and 2", len(deleted), len(added))
 	}
-	if b.Del[0].W != nil || b.Add[0].W != nil {
-		t.Errorf("rewritten pair ranges %v, %v; want none", b.Del[0].W, b.Add[0].W)
+	if deleted[0].W != nil || added[0].W != nil {
+		t.Errorf("rewritten pair ranges %v, %v; want none", deleted[0].W, added[0].W)
 	}
-	if want := [][2]int{{6, 10}}; !slices.Equal(b.Del[1].W, want) {
-		t.Errorf("second deleted line ranges %v, want %v", b.Del[1].W, want)
+	if want := [][2]int{{6, 10}}; !slices.Equal(deleted[1].W, want) {
+		t.Errorf("second deleted line ranges %v, want %v", deleted[1].W, want)
 	}
-	if want := [][2]int{{6, 11}}; !slices.Equal(b.Add[1].W, want) {
-		t.Errorf("second added line ranges %v, want %v", b.Add[1].W, want)
+	if want := [][2]int{{6, 11}}; !slices.Equal(added[1].W, want) {
+		t.Errorf("second added line ranges %v, want %v", added[1].W, want)
 	}
-	if b.Del[2].W != nil {
-		t.Errorf("unpaired deleted line ranges %v; want none", b.Del[2].W)
+	if deleted[2].W != nil {
+		t.Errorf("unpaired deleted line ranges %v; want none", deleted[2].W)
 	}
 }
 
@@ -685,7 +713,7 @@ func TestHighlighting(t *testing.T) {
 	}
 	for _, h := range d.Hunks {
 		for _, b := range h.Blocks {
-			for _, l := range slices.Concat(b.Ctx, b.Del, b.Add) {
+			for _, l := range slices.Concat(b.Ctx, b.deleted(), b.added()) {
 				if l.T != "" && spanText(l) != l.T {
 					t.Errorf("a.go line %q: spans cover %q", l.T, spanText(l))
 				}
@@ -715,7 +743,7 @@ func TestHighlighting(t *testing.T) {
 	}
 	for _, h := range d.Hunks {
 		for _, b := range h.Blocks {
-			for _, l := range slices.Concat(b.Ctx, b.Del, b.Add) {
+			for _, l := range slices.Concat(b.Ctx, b.deleted(), b.added()) {
 				if len(l.S) != 0 {
 					t.Errorf("a.txt line %q has spans", l.T)
 				}
@@ -905,8 +933,8 @@ func TestHighlightLanguageFollowsDisplayPath(t *testing.T) {
 			var del, add []lineDTO
 			for _, h := range d.Hunks {
 				for _, b := range h.Blocks {
-					del = append(del, b.Del...)
-					add = append(add, b.Add...)
+					del = append(del, b.deleted()...)
+					add = append(add, b.added()...)
 				}
 			}
 			if len(del) == 0 || len(add) == 0 {
@@ -975,6 +1003,37 @@ func TestRenameWithoutHunks(t *testing.T) {
 	for _, q := range []string{"i=99", "i=-1"} {
 		if r := f.do(http.MethodGet, "/api/file?"+q, ""); r.status != http.StatusNotFound {
 			t.Errorf("file?%s: status %d, want 404", q, r.status)
+		}
+	}
+}
+
+func TestShiftedReplacement(t *testing.T) {
+	t.Parallel()
+	repo := gittest.NewRepo(t)
+	repo.Write("w.txt", "if rec, ok := logRecord(stderr, pageClosedMsg); !ok {\n    report(pageClosedMsg, stderr)\nremove()\n")
+	repo.Commit("base")
+	repo.Write("w.txt", "const closedMsg = \"terminal closed\"\nif rec, ok := logRecord(stderr, closedMsg); !ok {\n    report(closedMsg, stderr)\n")
+	repo.Commit("head")
+	f := newFixture(t, repo, fixtureOptions{})
+	f.serveHandler()
+	d := f.fileDiff(0)
+	h := d.Hunks[0]
+	if d.Count.Deleted != 3 || d.Count.Added != 3 || h.ChangedRows != 4 {
+		t.Fatalf("counts %+v, changed rows %d", d.Count, h.ChangedRows)
+	}
+	rows := h.Blocks[0].Changes
+	if len(rows) != 4 || rows[0].Old != nil || rows[0].New == nil || rows[0].New.New != 1 || rows[3].New != nil || rows[3].Old == nil || rows[3].Old.Old != 3 {
+		t.Fatalf("want leading insertion and trailing deletion, got %+v", rows)
+	}
+	for i := 1; i <= 2; i++ {
+		r := rows[i]
+		if r.Old == nil || r.New == nil || r.Old.Old != i || r.New.New != i+1 {
+			t.Fatalf("want old %d paired with new %d", i, i+1)
+		}
+		for line, want := range map[*lineDTO]string{r.Old: "pageClosedMsg", r.New: "closedMsg"} {
+			if len(line.W) != 1 || line.T[line.W[0][0]:line.W[0][1]] != want {
+				t.Errorf("want only %q highlighted in %+v", want, line)
+			}
 		}
 	}
 }

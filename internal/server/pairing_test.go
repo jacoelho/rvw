@@ -56,7 +56,7 @@ func TestFileDiffFollowsTheFileList(t *testing.T) {
 		n := 0
 		for _, h := range d.Hunks {
 			for _, b := range h.Blocks {
-				lines := map[string]int{"ctx": len(b.Ctx), "del": len(b.Del), "add": len(b.Add)}
+				lines := map[string]int{"ctx": len(b.Ctx), "del": len(b.deleted()), "add": len(b.added())}
 				for member, k := range lines {
 					if member != tc.only && k > 0 {
 						t.Errorf("%s has %d %s lines; want only %s", tc.path, k, member, tc.only)

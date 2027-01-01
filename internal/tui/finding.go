@@ -135,7 +135,8 @@ func (m *root) unfold() tea.Cmd {
 
 // openFilter gives the keys to the filter in the title of the list.
 func (m *root) openFilter() {
-	m.view, m.focus = viewFiles, panelList
+	m.view = viewFiles
+	m.focusList()
 	m.filtering = lineedit.New()
 	m.filtering.Update(tea.PasteMsg{Content: m.filter})
 }

@@ -18,9 +18,13 @@ func longDiff() reviewapi.FileDiff {
 	return reviewapi.FileDiff{
 		Kind: reviewapi.KindText, Old: reviewapi.FileSide{Lines: 12}, New: reviewapi.FileSide{Lines: 14},
 		Hunks: []reviewapi.Hunk{{
-			Header: "@@", GapBefore: &reviewapi.Gap{From: 1, To: 9, OldFrom: 1},
+			ChangedRows: 3, Header: "@@", GapBefore: &reviewapi.Gap{From: 1, To: 9, OldFrom: 1},
 			Blocks: []reviewapi.Block{
-				{Del: []reviewapi.Line{{Old: 10, Text: "old"}}, Add: []reviewapi.Line{{New: 10, Text: "a"}, {New: 11, Text: "b"}, {New: 12, Text: "c"}}},
+				{Changes: []reviewapi.ChangeRow{
+					{Old: &reviewapi.Line{Old: 10, Text: "old"}, New: &reviewapi.Line{New: 10, Text: "a"}},
+					{New: &reviewapi.Line{New: 11, Text: "b"}},
+					{New: &reviewapi.Line{New: 12, Text: "c"}},
+				}},
 			},
 		}},
 		GapAfter: &reviewapi.Gap{From: 13, To: 14, OldFrom: 11},
@@ -115,7 +119,7 @@ func TestWhitespaceHunkIsOneRowUntilUnfolded(t *testing.T) {
 	d.WsOnly = []bool{true}
 	var m diffview.Model
 	m.Show(reviewapi.File{}, d)
-	if got := view(&m, 30); !strings.Contains(got, folded) || strings.Contains(got, "@@") {
+	if got := view(&m, 30); !strings.Contains(got, "3 lines "+folded) || strings.Contains(got, "@@") {
 		t.Fatalf("a whitespace hunk shows as\n%s", got)
 	}
 	m.Home()
@@ -138,7 +142,7 @@ func TestLongLinesWrapOrScroll(t *testing.T) {
 	text := strings.Repeat("0123456789", 6)
 	var m diffview.Model
 	m.Show(reviewapi.File{}, reviewapi.FileDiff{Kind: reviewapi.KindText, Hunks: []reviewapi.Hunk{{
-		Header: "@@", Blocks: []reviewapi.Block{{Add: []reviewapi.Line{{New: 1, Text: text + "end"}}}},
+		Header: "@@", Blocks: []reviewapi.Block{{Changes: []reviewapi.ChangeRow{{New: &reviewapi.Line{New: 1, Text: text + "end"}}}}},
 	}}})
 	if got := view(&m, 6); strings.Contains(got, "end") {
 		t.Fatalf("the end of a long line fits:\n%s", got)

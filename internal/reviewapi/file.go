@@ -10,13 +10,14 @@ import (
 
 // FileDiff is the reply of GET /api/file.
 type FileDiff struct { //nolint:govet // fieldalignment: field order is the JSON member order.
-	Kind        FileKind `json:"kind"`
-	Large       bool     `json:"large"`
-	Highlighted bool     `json:"highlighted"`
-	Old         FileSide `json:"old"`
-	New         FileSide `json:"new"`
-	Hunks       []Hunk   `json:"hunks"`
-	GapAfter    *Gap     `json:"gap_after,omitzero"`
+	Kind        FileKind  `json:"kind"`
+	Large       bool      `json:"large"`
+	Highlighted bool      `json:"highlighted"`
+	Old         FileSide  `json:"old"`
+	New         FileSide  `json:"new"`
+	Hunks       []Hunk    `json:"hunks"`
+	Count       FileCount `json:"count"`
+	GapAfter    *Gap      `json:"gap_after,omitzero"`
 	// Scope is ScopeSince when Hunks are the interdiff, else ScopeAll.
 	Scope            FileScope        `json:"scope"`
 	SinceUnavailable SinceUnavailable `json:"since_unavailable,omitzero"`
@@ -65,9 +66,10 @@ type FileSide struct {
 
 // Hunk is a hunk of the diff with the gap before it.
 type Hunk struct {
-	Header    string  `json:"header"`
-	GapBefore *Gap    `json:"gap_before,omitzero"`
-	Blocks    []Block `json:"blocks"`
+	Header      string  `json:"header"`
+	GapBefore   *Gap    `json:"gap_before,omitzero"`
+	Blocks      []Block `json:"blocks"`
+	ChangedRows int     `json:"changed_rows"`
 }
 
 // Gap is a run of unchanged lines not in any hunk: new-side lines From..To, which are old-side
@@ -78,12 +80,16 @@ type Gap struct {
 	OldFrom int `json:"old_from"`
 }
 
-// Block is a run of context lines, or a change: deleted lines followed by added lines, where
-// Del[k] pairs with Add[k] for word changes and the split view.
+// Block contains either context or aligned changes. Each side occurs once in source order.
 type Block struct {
-	Context []Line `json:"ctx,omitzero"`
-	Del     []Line `json:"del,omitzero"`
-	Add     []Line `json:"add,omitzero"`
+	Context []Line      `json:"ctx,omitzero"`
+	Changes []ChangeRow `json:"changes,omitzero"`
+}
+
+// ChangeRow carries a deletion, an addition, or both when the server paired them.
+type ChangeRow struct {
+	Old *Line `json:"old,omitzero"`
+	New *Line `json:"new,omitzero"`
 }
 
 // Line is one shown line. Old or New is zero when the line has no number on that side.

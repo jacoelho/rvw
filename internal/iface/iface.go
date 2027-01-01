@@ -72,14 +72,12 @@ type Range struct {
 	Lines source.LineRange
 }
 
-// Marks places a Range in changed file File: Changed[k] reports that the change removes (old
-// side) or adds (new side) the range's k-th line. It covers the lines a quote of the range shows,
-// which for a derived range may be fewer than the range's.
+// Marks places a Range in changed file File. For each quoted line, Runs holds
+// its complete removal or addition run, or the zero range for context.
 type Marks struct {
-	Changed       []bool
+	Runs          []source.LineRange
 	File          int
 	ContextBefore int // number of unchanged lines before this range in the patch
-	RunOffset     int // first line’s offset inside its run of removals or additions
 }
 
 func (r *Range) changedCount() int {
@@ -87,8 +85,8 @@ func (r *Range) changedCount() int {
 		return 0
 	}
 	n := 0
-	for _, c := range r.Marks.Changed {
-		if c {
+	for _, run := range r.Marks.Runs {
+		if run.Start != 0 {
 			n++
 		}
 	}
@@ -145,11 +143,11 @@ func CheckSides[R any](impact Impact, old, nw *R) error {
 func ChangedLineRule(e Entry) error {
 	switch e.Status() {
 	case Added:
-		if e.New.changedCount() < len(e.New.Marks.Changed) {
+		if e.New.changedCount() < len(e.New.Marks.Runs) {
 			return fmt.Errorf("new range %s holds a line the change does not add", e.New)
 		}
 	case Removed:
-		if e.Old.changedCount() < len(e.Old.Marks.Changed) {
+		if e.Old.changedCount() < len(e.Old.Marks.Runs) {
 			return fmt.Errorf("old range %s holds a line the change does not remove", e.Old)
 		}
 	case Modified:

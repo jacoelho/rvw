@@ -28,8 +28,8 @@ func review(generation uint64, paths ...string) reviewLoaded {
 }
 
 func diffOf(text string) reviewapi.FileDiff {
-	return reviewapi.FileDiff{Kind: reviewapi.KindText, Hunks: []reviewapi.Hunk{{
-		Header: "@@ -1 +1 @@", Blocks: []reviewapi.Block{{Add: []reviewapi.Line{{New: 1, Text: text}}}},
+	return reviewapi.FileDiff{Kind: reviewapi.KindText, Count: reviewapi.FileCount{Added: 1}, Hunks: []reviewapi.Hunk{{
+		Header: "@@ -1 +1 @@", Blocks: []reviewapi.Block{{Changes: []reviewapi.ChangeRow{{New: &reviewapi.Line{New: 1, Text: text}}}}},
 	}}}
 }
 

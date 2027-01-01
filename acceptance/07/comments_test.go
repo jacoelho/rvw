@@ -195,17 +195,20 @@ func TestCommentOnRangesAndSides(t *testing.T) {
 	terminal.Send("j")
 	terminal.WaitFor("the second file", func(s support.Screen) bool { return s.Contains(before) && s.Contains(after) })
 	terminal.Send("s")
-	terminal.WaitFor("the old and new text on one row", func(s support.Screen) bool {
+	terminal.WaitFor("the two inserted lines offsetting the new text", func(s support.Screen) bool {
 		left, foundLeft := s.Find(before)
 		right, foundRight := s.Find(after)
-		return foundLeft && foundRight && left.Y == right.Y
+		return foundLeft && foundRight && left.X < right.X && left.Y+2 == right.Y
 	})
 	terminal.PressUntil(support.KeyTab, "the heavy rule under Old", sideRuleMoved, focused("Old", "New"))
 	terminal.MoveCursorDownTo(before)
 	save("On the old side.")
 	terminal.Send(support.KeyTab)
 	terminal.WaitFor("the heavy rule under New after Tab", focused("New", "Old"))
-	terminal.MoveCursorDownTo(after)
+	terminal.WaitFor("the cursor on the paired new line", func(s support.Screen) bool {
+		at, found := s.Find(after)
+		return found && strings.Contains(s.Rows()[at.Y], support.CursorMark)
+	})
 	save("On the new side.")
 
 	checkComments(t, p.Comments(),

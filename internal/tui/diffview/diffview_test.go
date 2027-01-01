@@ -36,7 +36,10 @@ func TestTextDiff(t *testing.T) {
 			Header: "@@ -9,2 +10,2 @@", GapBefore: &reviewapi.Gap{From: 1, To: 9, OldFrom: 1},
 			Blocks: []reviewapi.Block{
 				{Context: []reviewapi.Line{{Old: 9, New: 10, Text: "\tsame"}}},
-				{Del: []reviewapi.Line{{Old: 10, Text: "old", NoEOL: true}}, Add: []reviewapi.Line{{New: 11, Text: "new"}}},
+				{Changes: []reviewapi.ChangeRow{{
+					Old: &reviewapi.Line{Old: 10, Text: "old", NoEOL: true},
+					New: &reviewapi.Line{New: 11, Text: "new"},
+				}}},
 			},
 		}},
 		GapAfter: &reviewapi.Gap{From: 12, To: 12, OldFrom: 11},
@@ -62,7 +65,7 @@ func TestGapUnderSincePreviousViewSaysWhatItComparesWith(t *testing.T) {
 		Kind: reviewapi.KindText, Scope: reviewapi.ScopeSince, Old: reviewapi.FileSide{Lines: 3}, New: reviewapi.FileSide{Lines: 3},
 		Hunks: []reviewapi.Hunk{{
 			Header: "@@ -3 +3 @@", GapBefore: &reviewapi.Gap{From: 1, To: 2, OldFrom: 1},
-			Blocks: []reviewapi.Block{{Add: []reviewapi.Line{{New: 3, Text: "new"}}}},
+			Blocks: []reviewapi.Block{{Changes: []reviewapi.ChangeRow{{New: &reviewapi.Line{New: 3, Text: "new"}}}}},
 		}},
 	})
 	if got := view(&m, 3); !strings.Contains(got, "2 unchanged lines since then") {
@@ -110,32 +113,32 @@ func TestSideBySide(t *testing.T) {
 		Header: "@@ -1,3 +1,2 @@",
 		Blocks: []reviewapi.Block{
 			{Context: []reviewapi.Line{{Old: 1, New: 1, Text: "same"}}},
-			{
-				Del: []reviewapi.Line{{Old: 2, Text: "old a"}, {Old: 3, Text: "old b"}},
-				Add: []reviewapi.Line{{New: 2, Text: "new a", NoEOL: true}},
-			},
+			{Changes: []reviewapi.ChangeRow{
+				{Old: &reviewapi.Line{Old: 2, Text: "old a"}, New: &reviewapi.Line{New: 2, Text: "new a", NoEOL: true}},
+				{Old: &reviewapi.Line{Old: 3, Text: "old b"}},
+			}},
 		},
 	}}})
 	m.ToggleSplit()
 	m.Move(2)
-	half := func(text string) string { return text + strings.Repeat(" ", 49-len([]rune(text))) + "│" }
-	want := strings.Join([]string{
-		half("      @@ -1,3 +1,2 @@"),
-		half("    1   same") + "    1   same",
-		half("    2 - old a") + "    2 + new a",
-		half("") + "▸     \\ No newline at end of file",
-		half("    3 - old b") + "      " + strings.Repeat("╌", 43),
-	}, "\n")
-	if got := viewWide(&m, 100, 5); got != want {
-		t.Errorf("View =\n%s\nwant\n%s", got, want)
+	lines := strings.Split(viewWide(&m, 100, 5), "\n")
+	for y, want := range [][]string{{"@@ -1,3 +1,2 @@"}, {"same", "1", "1", "same"}, {"old a", "-    2", "2 + new a"}, {"old b", "-    3", "◤", "▸\\ No newline at end of file"}} {
+		rest := lines[y]
+		for _, part := range want {
+			var found bool
+			_, rest, found = strings.Cut(rest, part)
+			if !found {
+				t.Errorf("row %d = %q, want %q in order", y, lines[y], want)
+				break
+			}
+		}
 	}
-
 	m.Move(1)
 	m.SetSide(diffview.Old)
 	if got := viewWide(&m, 99, 8); m.Split() || !strings.Contains(got, "▸    3      - old b") {
 		t.Errorf("a narrow view, split = %v, moved the cursor:\n%s", m.Split(), got)
 	}
-	if got := viewWide(&m, 100, 8); !m.Split() || !strings.Contains(got, "▸   3 - old b") {
+	if got := viewWide(&m, 100, 8); !m.Split() || !strings.Contains(got, "▸old b") {
 		t.Errorf("a wide view again, split = %v, moved the cursor:\n%s", m.Split(), got)
 	}
 }
@@ -145,10 +148,10 @@ func TestChangedWordsAndSyntaxKeepTheText(t *testing.T) {
 	var m diffview.Model
 	emoji := string(rune(0x1f600))
 	m.Show(reviewapi.File{}, reviewapi.FileDiff{Kind: reviewapi.KindText, Hunks: []reviewapi.Hunk{{Blocks: []reviewapi.Block{{
-		Add: []reviewapi.Line{{
+		Changes: []reviewapi.ChangeRow{{New: &reviewapi.Line{
 			New: 1, Text: emoji + " := old", Words: []worddiff.Range{{8, 11}},
 			Spans: reviewapi.Spans{{Text: emoji + " := "}, {Class: highlight.ClassKeyword, Text: "old"}},
-		}},
+		}}},
 	}}}}})
 	m.Resize(cells.Meter{}, 40, 2)
 	plain := theme.New(cells.Meter{}, theme.NoColor)
@@ -165,7 +168,10 @@ func TestLineThatGoesOnPastTheEdgeSaysSo(t *testing.T) {
 	t.Parallel()
 	var m diffview.Model
 	m.Show(reviewapi.File{}, reviewapi.FileDiff{Kind: reviewapi.KindText, Hunks: []reviewapi.Hunk{{
-		Header: "@@", Blocks: []reviewapi.Block{{Add: []reviewapi.Line{{New: 1, Text: "0123456789"}, {New: 2, Text: "01234567"}}}},
+		Header: "@@", Blocks: []reviewapi.Block{{Changes: []reviewapi.ChangeRow{
+			{New: &reviewapi.Line{New: 1, Text: "0123456789"}},
+			{New: &reviewapi.Line{New: 2, Text: "01234567"}},
+		}}},
 	}}})
 	const width = 22 // 8 cells of code
 	if got := viewWide(&m, width, 3); !strings.Contains(got, "+ 0123456…") || !strings.Contains(got, "+ 01234567") {
@@ -178,5 +184,77 @@ func TestLineThatGoesOnPastTheEdgeSaysSo(t *testing.T) {
 	m.ToggleWrap()
 	if got := viewWide(&m, width, 4); strings.Contains(got, "…") {
 		t.Errorf("a wrapped line is marked as cut:\n%s", got)
+	}
+}
+
+func TestSplitRepaint(t *testing.T) {
+	t.Parallel()
+	m := numbered(120)
+	m.ToggleSplit()
+	draw := func(p theme.Palette) string { return m.View(theme.New(cells.Meter{}, p), theme.CursorActive, "") }
+	dark := draw(theme.Dark)
+	if light := draw(theme.Light); dark == light || ansi.Strip(light) != ansi.Strip(dark) {
+		t.Error("palette switch did not repaint the same lines")
+	}
+	if plain := draw(theme.NoColor); !strings.Contains(ansi.Strip(plain), "◤") || strings.Contains(plain, "48;2;") {
+		t.Error("monochrome view lost the deletion marker or retained colour")
+	}
+	m.Move(5)
+	if at, _ := m.Line(); at.Start != 6 {
+		t.Fatalf("moved to %+v, want new 6", at)
+	}
+	if got := strings.Split(ansi.Strip(draw(theme.Dark)), "\n")[6]; !strings.Contains(got, "▸   6") {
+		t.Errorf("cursor on wrong row %q", got)
+	}
+	m.SetSide(diffview.Old)
+	if at, _ := m.Line(); at.Start != 7 {
+		t.Fatalf("paired old line = %+v, want old 7", at)
+	}
+	m.Show(reviewapi.File{}, reviewapi.FileDiff{Kind: reviewapi.KindText, Hunks: []reviewapi.Hunk{{Blocks: []reviewapi.Block{{Changes: []reviewapi.ChangeRow{{New: &reviewapi.Line{New: 1, Text: "replacement"}}}}}}}})
+	if got := draw(theme.Dark); !strings.Contains(got, "replacement") || strings.Contains(got, "text 1") || !strings.Contains(got, "◥") {
+		t.Errorf("wrong file or arrow:\n%s", got)
+	}
+}
+
+func TestOverlappingSplitConnectors(t *testing.T) {
+	t.Parallel()
+	var m diffview.Model
+	m.Resize(cells.Meter{}, 120, 12)
+	var changes reviewapi.Block
+	for n := 1; n <= 5; n++ {
+		changes.Changes = append(changes.Changes, reviewapi.ChangeRow{Old: &reviewapi.Line{Old: n, Text: "deleted"}})
+	}
+	blocks := []reviewapi.Block{changes}
+	for n := 1; n <= 4; n += 2 {
+		blocks = append(blocks, reviewapi.Block{Changes: []reviewapi.ChangeRow{{Old: &reviewapi.Line{Old: n + 5, Text: "before"}, New: &reviewapi.Line{New: n, Text: "after"}}}}, reviewapi.Block{Context: []reviewapi.Line{{Old: n + 6, New: n + 1, Text: "same"}}})
+	}
+	m.Show(reviewapi.File{}, reviewapi.FileDiff{Kind: reviewapi.KindText, Hunks: []reviewapi.Hunk{{Blocks: blocks}}})
+	m.ToggleSplit()
+	screen := ansi.Strip(m.View(theme.New(cells.Meter{}, theme.NoColor), theme.CursorActive, ""))
+	lines := strings.Split(screen, "\n")
+	for _, y := range []int{1, 3} {
+		if !strings.Contains(lines[y], "┌") || !strings.Contains(lines[y], "◢") || !strings.Contains(lines[y+5], "◤") || !strings.Contains(lines[y+5], "┘") {
+			t.Fatalf("missing connection between rows %d and %d:\n%s", y, y+5, screen)
+		}
+	}
+	if strings.Count(lines[4], "│") != 2 {
+		t.Errorf("overlapping paths must occupy separate columns:\n%s", screen)
+	}
+}
+
+func TestDeletionOriginUnderPairedConnector(t *testing.T) {
+	t.Parallel()
+	var m diffview.Model
+	m.Resize(cells.Meter{}, 120, 12)
+	m.Show(reviewapi.File{}, reviewapi.FileDiff{Kind: reviewapi.KindText, Hunks: []reviewapi.Hunk{{Blocks: []reviewapi.Block{{Changes: []reviewapi.ChangeRow{
+		{Old: &reviewapi.Line{Old: 1}}, {Old: &reviewapi.Line{Old: 2}}, {Old: &reviewapi.Line{Old: 3}},
+		{Old: &reviewapi.Line{Old: 4, Text: "before"}, New: &reviewapi.Line{New: 1, Text: "after"}},
+		{Old: &reviewapi.Line{Old: 5, Text: "deleted"}},
+	}}}}}})
+	m.ToggleSplit()
+	lines := strings.Split(m.View(theme.New(cells.Meter{}, theme.NoColor), theme.CursorActive, ""), "\n")
+	_, arm, ok := strings.Cut(lines[1], "┌")
+	if !ok || !strings.Contains(arm, "◢") || !strings.Contains(strings.Split(arm, "◢")[0], "\x1b[4") {
+		t.Errorf("missing underline under the shared arm: %q", lines[1])
 	}
 }

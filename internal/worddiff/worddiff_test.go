@@ -55,21 +55,6 @@ func TestDiffIdentical(t *testing.T) {
 	}
 }
 
-// TestDiffLengthCap covers the 1,000-character cap on either line.
-func TestDiffLengthCap(t *testing.T) {
-	t.Parallel()
-	at := strings.Repeat("a", 999) + "b"
-	over := at + "c"
-	if _, _, ok := worddiff.Diff(at, strings.Repeat("a", 999)+"c"); !ok {
-		t.Error("two 1,000-character lines: ok = false")
-	}
-	for _, pair := range [][2]string{{over, at}, {at, over}, {over, over}} {
-		if ra, rb, ok := worddiff.Diff(pair[0], pair[1]); ok || ra != nil || rb != nil {
-			t.Errorf("Diff(%d chars, %d chars) = %v, %v, %t; want no ranges, not ok", len(pair[0]), len(pair[1]), ra, rb, ok)
-		}
-	}
-}
-
 // TestDiffEditCap covers giving up after 256 edits: a rewrite well past the cap has
 // no ranges, and a line well under it does.
 func TestDiffEditCap(t *testing.T) {

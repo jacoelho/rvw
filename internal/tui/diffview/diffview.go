@@ -33,8 +33,12 @@ type Model struct {
 	unhidden  map[int]bool            // hunks of only whitespace that the user has opened, by index
 	inset     *Inset
 	rows      []row
+	bands     []band
+	panes     [2]pane
 	numbers   int // cells of one line number, with the space before it
 	cursor    int
+	departed  int // the row that the cursor left when it changed sides
+	landed    int // the row where it then arrived
 	anchor    int // the row where the selection starts
 	top       int
 	width     int
@@ -45,6 +49,7 @@ type Model struct {
 	wanted    bool // the user chose side by side
 	split     bool // the rows are side by side
 	selecting bool
+	displaced bool // the side is not the chosen one, which has no code in this file
 	side      Side
 	selected  Side
 }
@@ -76,6 +81,9 @@ func (m *Model) Show(f reviewapi.File, d reviewapi.FileDiff) {
 		m.notes = describe(f, d)
 	}
 	m.numbers = max(minNumbers, len(strconv.Itoa(max(d.Old.Lines, d.New.Lines)))+1)
+	if m.displaced {
+		m.side, m.displaced = Old+New-m.side, false
+	}
 	m.lay()
 	m.cursor, m.top = m.nextLine(0), 0
 	m.scroll()
@@ -189,16 +197,41 @@ func (m *Model) find(p place) int {
 	return 0
 }
 
+// findRow is find for a row where the cursor does not rest, such as the end of a card.
+func (m *Model) findRow(p place, was row) int {
+	i := m.find(p)
+	if !was.continues() && was.kind != rowNoEOL {
+		return i
+	}
+	for i+1 < len(m.rows) && (m.rows[i].kind != was.kind || m.rows[i].part < was.part) {
+		if next := m.rows[i+1]; !next.continues() && (next.kind != rowNoEOL || was.kind != rowNoEOL) {
+			break
+		}
+		i++
+	}
+	return i
+}
+
 func (m *Model) index(want func(row) bool) int { return slices.IndexFunc(m.rows, want) }
 
-// relay builds the rows again after change. The cursor and the selection stay on what they are on, at the
-// same height in the window.
+// relay builds the rows again after change. The cursor and the selection stay on what they are on. The cursor
+// keeps its height in the window, except side by side, where the first row stays: the cursor's height does not
+// say how far the other side has scrolled through lines that only it has.
 func (m *Model) relay(change func()) {
-	above, cursor, anchor := m.cursor-m.top, m.placeOf(m.cursor), m.placeOf(m.anchor)
+	above, cursor, anchor := m.rank(m.cursor, m.side)-m.origin(m.side), m.placeOf(m.cursor), m.placeOf(m.anchor)
+	split, top := m.split, m.placeOf(m.top)
+	var first row
+	if m.top < len(m.rows) {
+		first = m.rows[m.top]
+	}
 	change()
 	m.lay()
 	m.cursor, m.anchor = m.find(cursor), m.find(anchor)
-	m.top = m.cursor - above
+	if split && m.split {
+		m.top = m.findRow(top, first)
+	} else {
+		m.placeTop(m.cursor, above, m.side)
+	}
 	m.scroll()
 }
 
@@ -209,7 +242,7 @@ func (m *Model) Move(n int) {
 	if n < 0 {
 		step = -1
 	}
-	from := rows.Clamp(m.cursor+n, len(m.rows))
+	from := m.logical(m.rank(m.cursor, m.side)+n, m.side)
 	to := from
 	for 0 <= to && to < len(m.rows) && m.passes(m.rows[to]) {
 		to += step
@@ -223,8 +256,16 @@ func (m *Model) Move(n int) {
 	m.scroll()
 }
 
+// headOf returns the row where the cursor rests for row i.
+func (m *Model) headOf(i int) int {
+	for m.rows[i].continues() {
+		i--
+	}
+	return i
+}
+
 func (m *Model) passes(r row) bool {
-	return r.kind == rowWrap || r.kind == rowCardEnd || m.split && r.box() && r.side != m.side
+	return r.continues() || m.split && !r.visibleOn(m.side)
 }
 
 // Page moves the cursor by n windows.
@@ -236,10 +277,15 @@ func (m *Model) Home() { m.Move(-len(m.rows)) }
 // End moves the cursor to the last row.
 func (m *Model) End() { m.Move(len(m.rows)) }
 
-// MoveHunk moves the cursor to the start of the next hunk, or of the previous one when step is negative.
-// It stays when there is none.
+// MoveHunk moves the cursor to the start of the next hunk, or of the previous one when step is negative, and
+// shows it on both sides. It stays when there is none.
 func (m *Model) MoveHunk(step int) {
-	m.moveTo(step, func(r row) bool { return r.kind == rowHunk || r.kind == rowHidden })
+	if !m.moveTo(step, func(r row) bool { return r.kind == rowHunk || r.kind == rowHidden }) {
+		return
+	}
+	if !m.shows(m.cursor, Old) || !m.shows(m.cursor, New) {
+		m.top = m.cursor
+	}
 }
 
 // MoveComment moves the cursor to the next comment, or to the previous one when step is negative. It returns
@@ -382,15 +428,32 @@ func (m *Model) EndSelection() { m.selecting = false }
 
 // scroll keeps the cursor on the screen, or the inset while there is one.
 func (m *Model) scroll() {
+	if len(m.rows) == 0 || m.page <= 0 {
+		m.top = 0
+		return
+	}
+	if m.cursor != m.landed {
+		m.departed, m.landed = 0, 0
+	}
+	if m.split {
+		// A side without code would hold the cursor while the file goes on beside it.
+		if s := m.sideWithCode(m.side); s != m.side && !m.rows[m.cursor].box() {
+			m.side, m.displaced = s, true
+		}
+		if !m.rows[m.cursor].visibleOn(m.side) {
+			m.cursor = m.logical(m.rank(m.cursor, m.side), m.side)
+		}
+		m.cursor = m.headOf(m.cursor)
+	}
 	first, focus, last := m.cursor, m.cursor, m.cursor
-	for last+1 < len(m.rows) && (m.rows[last+1].kind == rowWrap || m.rows[last+1].kind == rowCardEnd) {
+	for last+1 < len(m.rows) && m.rows[last+1].continues() {
 		last++
 	}
 	if at, ok := m.insetRow(); ok {
 		first, focus, last = at, at+m.inset.Focus, at+m.inset.Rows-1
 	}
 	for _, i := range []int{last, first, focus} {
-		m.top = rows.Scroll(m.top, i, m.page, len(m.rows))
+		m.keepVisible(i)
 	}
 }
 
@@ -410,9 +473,10 @@ func (m *Model) InsetAt() (x, y int) {
 	}
 	x = 1 + m.gutter()
 	if m.split && m.rows[at].side == New {
-		x += m.LeftWidth() + 1
+		x += m.boxRow(Old) + bridgeWidth
 	}
-	return x, at - m.top
+	s := m.rows[at].side
+	return x, m.rank(at, s) - m.origin(s)
 }
 
 // ToggleSplit changes between the unified view and side by side. A view that is too narrow stays unified
@@ -436,12 +500,18 @@ func (m *Model) Sideways(n int) {
 		return
 	}
 	most := 0
-	for _, r := range m.rows[min(m.top, len(m.rows)):min(m.top+m.page, len(m.rows))] {
-		if r.kind != rowLine {
-			continue
-		}
-		for side, line := range map[Side]*reviewapi.Line{Old: r.old, New: r.new} {
-			if line != nil {
+	for _, side := range []Side{Old, New} {
+		for y := range m.page {
+			i := m.at(y, side)
+			if i >= len(m.rows) {
+				break
+			}
+			r := m.rows[i]
+			line := r.new
+			if side == Old {
+				line = r.old
+			}
+			if r.kind == rowLine && line != nil {
 				most = max(most, m.meter.LineWidth(line.Text)-m.room(side))
 			}
 		}
@@ -452,13 +522,35 @@ func (m *Model) Sideways(n int) {
 // Side returns the side that has the cursor side by side.
 func (m *Model) Side() Side { return m.side }
 
-// SetSide moves the cursor to a side. From a card of the other side it goes to the row above.
+// HasCode reports whether a side shows a line of code side by side.
+func (m *Model) HasCode(s Side) bool { return m.panes[s].code }
+
+// sideWithCode returns s, or the other side when only that one has code.
+func (m *Model) sideWithCode(s Side) Side {
+	if other := Old + New - s; !m.HasCode(s) && m.HasCode(other) {
+		return other
+	}
+	return s
+}
+
+// SetSide moves the cursor to a side, unless only the other one has code. From a card of the other side it goes
+// to the row above. From a line that the side does not have it goes to the next row, and the way back leads to
+// that line.
 func (m *Model) SetSide(s Side) {
+	chosen, from := s, m.cursor
+	s = m.sideWithCode(s)
+	m.displaced = s != chosen
+	if s != m.side && m.cursor == m.landed {
+		m.cursor = m.departed
+	}
 	m.side = s
 	for m.split && m.cursor > 0 && m.rows[m.cursor].box() && m.rows[m.cursor].side != s {
 		m.cursor--
 	}
 	m.scroll()
+	if m.cursor != from {
+		m.departed, m.landed = from, m.cursor
+	}
 }
 
 // Resize sets the cells and lines that View draws, and what measures them. It keeps the cursor on the screen.
@@ -480,6 +572,12 @@ func (m *Model) Resize(meter cells.Meter, width, height int) {
 // Scroll moves the view by n rows. The cursor stays in it, except while lines are selected or there is an
 // inset.
 func (m *Model) Scroll(n int) {
+	if m.split {
+		if len(m.rows) > 0 && m.page > 0 {
+			m.wheel(n)
+		}
+		return
+	}
 	m.top = max(0, min(m.top+n, len(m.rows)-m.page))
 	if in := max(m.top, min(m.cursor, m.top+m.page-1)); in != m.cursor && !m.selecting && m.inset == nil {
 		m.Move(in - m.cursor)
@@ -490,29 +588,40 @@ func (m *Model) Scroll(n int) {
 // of a line that a selection can start at.
 func (m *Model) Click(x, y int) bool {
 	m.EndSelection()
-	i := m.top + y
-	if y < 0 || y >= m.page || i >= len(m.rows) {
+	if y < 0 || y >= m.page {
 		return false
 	}
-	for m.rows[i].kind == rowWrap || m.rows[i].kind == rowCardEnd {
-		i--
-	}
-	r := m.rows[i]
-	if m.split && !r.box() {
-		m.side = Old
-		if x > m.LeftWidth() {
-			m.side, x = New, x-m.LeftWidth()-1
+	side := m.side
+	number := x <= m.gutter()
+	if m.split {
+		left := m.boxRow(Old)
+		switch {
+		case x < left:
+			side = Old
+			number = x > left-m.numbers
+		case x >= left+bridgeWidth:
+			side = New
+			number = x-left-bridgeWidth <= m.gutter()
+		default:
+			return false
 		}
 	}
+	i := m.at(y, side)
+	if i >= len(m.rows) {
+		return false
+	}
+	i = m.headOf(i)
+	r := m.rows[i]
+	m.side = side
 	m.goTo(i)
 	at := r.lines(m.sideOf(r))
-	return r.kind == rowLine && !at.wholeFile() && m.takes(at) && x <= m.gutter()
+	return r.kind == rowLine && !at.wholeFile() && m.takes(at) && number
 }
 
 // Drag selects the lines from the cursor of the last Click to line y of the view. Above and below the view it
 // scrolls by one row.
 func (m *Model) Drag(y int) {
-	to := rows.Clamp(m.top+max(-1, min(y, m.page)), len(m.rows))
+	to := m.logical(m.origin(m.side)+max(-1, min(y, m.page)), m.side)
 	if to == m.cursor || !m.selecting && !m.Select() {
 		return
 	}
@@ -534,10 +643,12 @@ func (m *Model) Drag(y int) {
 func (m *Model) fit() {
 	if split := m.wanted && m.width >= splitWidth; split != m.split {
 		if split && len(m.rows) > 0 {
-			if r := m.rows[m.cursor]; r.box() {
+			if r := m.rows[m.cursor]; m.selecting {
+				m.side = m.selected
+			} else if r.box() {
 				m.side = r.side
-			} else if at, ok := m.Line(); ok && at.Side == Old {
-				m.side = Old
+			} else if at, ok := m.Line(); ok && (r.old == nil || r.new == nil) {
+				m.side = at.Side
 			}
 		}
 		m.relay(func() { m.split = split })

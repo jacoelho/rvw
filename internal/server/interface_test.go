@@ -135,3 +135,38 @@ func TestQuoteRows(t *testing.T) {
 		}
 	}
 }
+
+func TestQuoteMatchesAcrossClippedRuns(t *testing.T) {
+	t.Parallel()
+	r := gittest.NewRepo(t)
+	prefix := "var " + strings.Repeat("x", 491) + " = "
+	r.Write("a.txt", "func CreateUser(id int) error\nkeep\n"+prefix+"before\n")
+	r.Commit("base")
+	r.Write("a.txt", "func CreateOrg(user int) error\nfunc CreateUser(id string) error\nkeep\n"+prefix+"after\n")
+	r.Commit("head")
+	f := newFixture(t, r, fixtureOptions{seed: `{"interface":[
+		{"name":"insertion hidden","old":{"path":"a.txt","start":1,"end":1},"new":{"path":"a.txt","start":2,"end":2}},
+		{"name":"match hidden","old":{"path":"a.txt","start":1,"end":1},"new":{"path":"a.txt","start":1,"end":1}},
+		{"name":"word cut","old":{"path":"a.txt","start":3,"end":3},"new":{"path":"a.txt","start":4,"end":4}}
+	]}`})
+	f.serveHandler()
+	resp := f.do(http.MethodGet, "/api/interface/quotes?i=0&i=1&i=2", "")
+	f.mustStatus(resp, http.StatusOK, "clipped quotes")
+	type row struct {
+		Changed bool     `json:"changed"`
+		Words   [][2]int `json:"words"`
+	}
+	var got []struct {
+		Rows []row `json:"rows"`
+	}
+	decode(t, resp.body, &got)
+	for i, want := range [][]row{
+		{{true, [][2]int{{19, 22}}}, {true, [][2]int{{19, 25}}}},
+		{{true, nil}, {true, nil}},
+		{{true, [][2]int{{498, 500}}}, {true, [][2]int{{498, 500}}}},
+	} {
+		if !reflect.DeepEqual(got[i].Rows, want) {
+			t.Errorf("quote %d rows = %+v, want %+v", i, got[i].Rows, want)
+		}
+	}
+}

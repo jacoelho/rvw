@@ -29,7 +29,11 @@ func (placer) Marks(_ context.Context, _ source.Side, path string, lines source.
 	case "outside":
 		return nil, nil //nolint:nilnil // unchanged declaration
 	default:
-		return &iface.Marks{File: 7, Changed: []bool{lines.Start == 10}}, nil
+		marks := &iface.Marks{File: 7, Runs: make([]source.LineRange, lines.End-lines.Start+1)}
+		if lines.Start == 10 {
+			marks.Runs[0] = source.LineRange{Start: 10, End: 10}
+		}
+		return marks, nil
 	}
 }
 
