@@ -73,9 +73,14 @@ func (m *Model) project() {
 	}
 	for i := 0; i < len(m.rows); {
 		change := m.rows[i].paint(Old)
+		oneSided := change == theme.SplitAdded || change == theme.SplitDeleted
 		j := i + 1
-		for j < len(m.rows) && m.rows[j].paint(Old) == change {
-			j++
+		for k := j; k < len(m.rows); k++ {
+			if m.rows[k].paint(Old) == change {
+				j = k + 1
+			} else if !oneSided || !m.rows[k].box() {
+				break
+			}
 		}
 		if change != theme.Unchanged {
 			m.bands = append(m.bands, band{i, j, change})
@@ -197,4 +202,5 @@ func (m *Model) wheel(n int) {
 		}
 	}
 	m.cursor = m.headOf(m.logical(at, m.side))
+	m.departed, m.landed = 0, 0
 }

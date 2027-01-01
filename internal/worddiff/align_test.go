@@ -2,6 +2,7 @@ package worddiff_test
 
 import (
 	"context"
+	"fmt"
 	"slices"
 	"strings"
 	"testing"
@@ -56,6 +57,24 @@ func TestAlignmentLengthCap(t *testing.T) {
 		if got := worddiff.Align(t.Context(), []string{old}, []string{added}); len(got) != c.pairs {
 			t.Errorf("%d and %d characters: %d pairs, want %d", c.old, c.added, len(got), c.pairs)
 		}
+	}
+}
+
+func TestAlignmentAfterManySimilarInsertions(t *testing.T) {
+	t.Parallel()
+	var old, added []string
+	var want []worddiff.Pair
+	for i := range 60 {
+		added = append(added, fmt.Sprintf("{Name: \"n%d\", Value: 9},", i))
+	}
+	for i := range 10 {
+		old = append(old, fmt.Sprintf("{Name: \"a%d\", Value: 1},", i))
+		added = append(added, fmt.Sprintf("{Name: \"a%d\", Value: 2},", i))
+		want = append(want, worddiff.Pair{Old: i, New: 60 + i})
+	}
+	got := worddiff.Align(t.Context(), old, added)
+	if !slices.EqualFunc(got, want, func(a, b worddiff.Pair) bool { return a.Old == b.Old && a.New == b.New }) {
+		t.Errorf("pairs %v, want each old line with the line of its name", got)
 	}
 }
 

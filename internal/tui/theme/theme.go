@@ -110,7 +110,6 @@ type lineStyle struct {
 type colours struct {
 	fg, muted, line, accent, soft, hunk, plus, minus    string
 	changed, modified, modifiedWord, splitAdd, splitDel string
-	linkModified, linkAdd, linkDel                      string
 	addLine, addGutter, addWord                         string
 	delLine, delGutter, delWord                         string
 	syntax, splitSyntax                                 syntaxColours
@@ -137,9 +136,8 @@ func (p Palette) colours() colours {
 		split.function = "#6630c0"
 		return colours{
 			fg: "#131416", muted: "#5b5e60", line: "#66696b", accent: "#1b6c80", soft: "#e2eff2", hunk: "#f4f6f6",
-			plus: "#186a43", minus: "#c4242a", changed: "#92400e", modified: "#ecf0f5", modifiedWord: "#cbd2da",
+			plus: "#186a43", minus: "#c4242a", changed: "#92400e", modified: "#ecf0f5", modifiedWord: "#b0b9c4",
 			splitAdd: "#d3ecdb", splitDel: "#f5d6d6",
-			linkModified: "#959da6", linkAdd: "#5fa67a", linkDel: "#d98080",
 			addLine: "#eaf6ee", addGutter: "#d3ecdb", addWord: "#b3e0c0",
 			delLine: "#fcecec", delGutter: "#f5d6d6", delWord: "#edb0b0",
 			syntax: syntax, splitSyntax: split,
@@ -154,9 +152,8 @@ func (p Palette) colours() colours {
 	split.typeName = "#ffb970"
 	return colours{
 		fg: "#eceef0", muted: "#a2a6ad", line: "#8f949b", accent: "#5fb6c9", soft: "#10262c", hunk: "#191b1f",
-		plus: "#3fc07a", minus: "#ef6b6b", changed: "#e5a93b", modified: "#4f5258", modifiedWord: "#66696f",
+		plus: "#3fc07a", minus: "#ef6b6b", changed: "#e5a93b", modified: "#3a3d43", modifiedWord: "#66696f",
 		splitAdd: "#005523", splitDel: "#5b494a",
-		linkModified: "#4f5258", linkAdd: "#005523", linkDel: "#5b494a",
 		addLine: "#11241a", addGutter: "#193a27", addWord: "#1d562a",
 		delLine: "#28161a", delGutter: "#4a2125", delWord: "#7b2e2d",
 		syntax: syntax, splitSyntax: split,
@@ -210,7 +207,7 @@ func New(m cells.Meter, p Palette) Theme {
 		line := on(c.fg, bg)
 		return lineStyle{line: line, gutter: line, word: on(c.fg, word), connector: lipgloss.Color(connector), classes: split}
 	}
-	modified := solid(c.modified, c.modifiedWord, c.linkModified)
+	modified := solid(c.modified, c.modifiedWord, c.line)
 	return Theme{
 		palette: p, Meter: m, Text: plain, Quiet: fg(c.muted), Strong: plain.Bold(true), Focus: fg(c.accent),
 		Hunk: on(c.muted, c.hunk), Plus: fg(c.plus), Minus: fg(c.minus), Changed: fg(c.changed),
@@ -219,7 +216,7 @@ func New(m cells.Meter, p Palette) Theme {
 			Added:       {line: on(c.fg, c.addLine), gutter: on(c.fg, c.addGutter), word: on(c.fg, c.addWord), classes: ordinary},
 			Deleted:     {line: on(c.fg, c.delLine), gutter: on(c.fg, c.delGutter), word: on(c.fg, c.delWord), classes: ordinary},
 			ModifiedOld: modified, ModifiedNew: modified,
-			SplitAdded: solid(c.splitAdd, c.addWord, c.linkAdd), SplitDeleted: solid(c.splitDel, c.delWord, c.linkDel),
+			SplitAdded: solid(c.splitAdd, c.addWord, c.plus), SplitDeleted: solid(c.splitDel, c.delWord, c.minus),
 		},
 		cursor: lipgloss.Color(c.soft),
 	}

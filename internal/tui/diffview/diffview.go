@@ -49,8 +49,8 @@ type Model struct {
 	wanted    bool // the user chose side by side
 	split     bool // the rows are side by side
 	selecting bool
-	displaced bool // the side is not the chosen one, which has no code in this file
 	side      Side
+	chosen    Side // the side for the next file, also when this one has no code there
 	selected  Side
 }
 
@@ -81,9 +81,7 @@ func (m *Model) Show(f reviewapi.File, d reviewapi.FileDiff) {
 		m.notes = describe(f, d)
 	}
 	m.numbers = max(minNumbers, len(strconv.Itoa(max(d.Old.Lines, d.New.Lines)))+1)
-	if m.displaced {
-		m.side, m.displaced = Old+New-m.side, false
-	}
+	m.side = m.chosen
 	m.lay()
 	m.cursor, m.top = m.nextLine(0), 0
 	m.scroll()
@@ -175,7 +173,7 @@ func (m *Model) find(p place) int {
 			}
 		}
 	case rowHunk, rowHidden:
-		at = m.index(func(r row) bool { return (r.kind == rowHunk || r.kind == rowHidden) && r.hunk == p.row.hunk })
+		at = m.index(func(r row) bool { return r.startsHunk() && r.hunk == p.row.hunk })
 	case rowGap:
 		at = m.index(func(r row) bool {
 			return r.kind == rowGap && r.gap.To >= p.row.gap.From || r.kind == rowLine && r.new != nil && r.new.New >= p.row.gap.From
@@ -220,6 +218,7 @@ func (m *Model) index(want func(row) bool) int { return slices.IndexFunc(m.rows,
 func (m *Model) relay(change func()) {
 	above, cursor, anchor := m.rank(m.cursor, m.side)-m.origin(m.side), m.placeOf(m.cursor), m.placeOf(m.anchor)
 	split, top := m.split, m.placeOf(m.top)
+	switched, departed := m.cursor == m.landed, m.placeOf(m.departed)
 	var first row
 	if m.top < len(m.rows) {
 		first = m.rows[m.top]
@@ -227,6 +226,9 @@ func (m *Model) relay(change func()) {
 	change()
 	m.lay()
 	m.cursor, m.anchor = m.find(cursor), m.find(anchor)
+	if switched && m.split {
+		m.departed, m.landed = m.find(departed), m.cursor
+	}
 	if split && m.split {
 		m.top = m.findRow(top, first)
 	} else {
@@ -275,17 +277,27 @@ func (m *Model) Page(n int) { m.Move(n * max(1, m.page-1)) }
 func (m *Model) Home() { m.Move(-len(m.rows)) }
 
 // End moves the cursor to the last row.
-func (m *Model) End() { m.Move(len(m.rows)) }
+func (m *Model) End() {
+	m.side = m.sideWithCode(m.side)
+	m.Move(len(m.rows))
+}
 
 // MoveHunk moves the cursor to the start of the next hunk, or of the previous one when step is negative, and
-// shows it on both sides. It stays when there is none.
+// shows as much of the hunk as fits. It stays when there is none.
 func (m *Model) MoveHunk(step int) {
-	if !m.moveTo(step, func(r row) bool { return r.kind == rowHunk || r.kind == rowHidden }) {
+	if !m.moveTo(step, row.startsHunk) {
 		return
 	}
-	if !m.shows(m.cursor, Old) || !m.shows(m.cursor, New) {
-		m.top = m.cursor
+	end := m.cursor + 1
+	for end < len(m.rows) && !m.rows[end].startsHunk() && m.rows[end].kind != rowGap {
+		end++
 	}
+	for _, s := range []Side{Old, New} {
+		if !m.shows(m.cursor, s) || m.rank(end, s)-m.origin(s) > m.page {
+			m.top = m.cursor
+		}
+	}
+	m.scroll()
 }
 
 // MoveComment moves the cursor to the next comment, or to the previous one when step is negative. It returns
@@ -437,8 +449,8 @@ func (m *Model) scroll() {
 	}
 	if m.split {
 		// A side without code would hold the cursor while the file goes on beside it.
-		if s := m.sideWithCode(m.side); s != m.side && !m.rows[m.cursor].box() {
-			m.side, m.displaced = s, true
+		if !m.rows[m.cursor].box() {
+			m.side = m.sideWithCode(m.side)
 		}
 		if !m.rows[m.cursor].visibleOn(m.side) {
 			m.cursor = m.logical(m.rank(m.cursor, m.side), m.side)
@@ -537,9 +549,9 @@ func (m *Model) sideWithCode(s Side) Side {
 // to the row above. From a line that the side does not have it goes to the next row, and the way back leads to
 // that line.
 func (m *Model) SetSide(s Side) {
-	chosen, from := s, m.cursor
+	m.chosen = s
+	from := m.cursor
 	s = m.sideWithCode(s)
-	m.displaced = s != chosen
 	if s != m.side && m.cursor == m.landed {
 		m.cursor = m.departed
 	}
@@ -612,7 +624,9 @@ func (m *Model) Click(x, y int) bool {
 	}
 	i = m.headOf(i)
 	r := m.rows[i]
-	m.side = side
+	if m.split {
+		m.side, m.chosen = side, side
+	}
 	m.goTo(i)
 	at := r.lines(m.sideOf(r))
 	return r.kind == rowLine && !at.wholeFile() && m.takes(at) && number

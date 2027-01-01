@@ -24,7 +24,7 @@ func (m *Model) View(t theme.Theme, cursor theme.Cursor, inset string) string {
 	for i := m.top; i < len(m.rows) && len(lines) < m.page; i++ {
 		r, mark := m.rows[i], m.mark(i, cursor)
 		if r.box() {
-			lines = append(lines, m.box(t, r, mark, drawn))
+			lines = append(lines, m.box(t, r, mark, drawn, theme.Unchanged))
 		} else {
 			lines = append(lines, m.unified(t, r, mark))
 		}
@@ -75,7 +75,7 @@ func (m *Model) boxRow(side Side) int {
 }
 
 // box draws a row of a card or of the inset. The card with the cursor has a heavy border.
-func (m *Model) box(t theme.Theme, r row, cursor theme.Cursor, inset []string) string {
+func (m *Model) box(t theme.Theme, r row, cursor theme.Cursor, inset []string, origin theme.Change) string {
 	width := m.boxRow(r.side)
 	left := cursor.Sign() + strings.Repeat(" ", m.gutter())
 	if r.kind == rowInset {
@@ -100,6 +100,7 @@ func (m *Model) box(t theme.Theme, r row, cursor theme.Cursor, inset []string) s
 	if r.card.comment == nil && style.GetBold() {
 		style = t.Quiet
 	}
+	border, style = t.Underlined(border, origin), t.Underlined(style, origin)
 	left += edge
 	room := width - t.Meter.Width(left)
 	if room <= 0 {
@@ -156,16 +157,17 @@ func (m *Model) half(t theme.Theme, side Side, y int, cursor theme.Cursor, inset
 	} else {
 		cursor = m.mark(i, cursor)
 	}
+	origin := m.originOn(i, side)
 	if r.box() {
-		return m.box(t, r, cursor, inset)
+		return m.box(t, r, cursor, inset, origin)
 	}
 	switch r.kind {
 	case rowNote, rowGap, rowHidden:
-		return text(t, r.text, t.Quiet, 0, width, cursor)
+		return text(t, r.text, t.Underlined(t.Quiet, origin), 0, width, cursor)
 	case rowHunk:
-		return text(t, r.text, t.Hunk, 0, width, cursor)
+		return text(t, r.text, t.Underlined(t.Hunk, origin), 0, width, cursor)
 	case rowNoEOL:
-		return text(t, noEOL, t.Quiet, 0, width, cursor)
+		return text(t, noEOL, t.Underlined(t.Quiet, origin), 0, width, cursor)
 	case rowLine, rowWrap, rowCardHead, rowCardText, rowCardEnd, rowInset:
 	}
 	// A pane lives for one layout. Scrolling reuses only the overlapping rows.
@@ -179,13 +181,22 @@ func (m *Model) half(t theme.Theme, side Side, y int, cursor theme.Cursor, inset
 		line = r.old
 	}
 	n := r.lines(side).Start
-	origin := theme.Unchanged
-	for j := i + 1; j < len(m.rows) && origin == theme.Unchanged && !m.rows[j].visibleOn(side); j++ {
-		origin = m.rows[j].paint(side)
-	}
 	drawn := m.code(t, line, theme.Number(n, m.numbers-1), r.paint(side), r.part, width, cursor, side, origin)
 	*slot = codeRow{key: key, text: drawn}
 	return drawn
+}
+
+// originOn returns the change that the other side has alone right after row i.
+func (m *Model) originOn(i int, side Side) theme.Change {
+	for _, r := range m.rows[i+1:] {
+		if r.visibleOn(side) {
+			break
+		}
+		if change := r.paint(side); change != theme.Unchanged {
+			return change
+		}
+	}
+	return theme.Unchanged
 }
 
 // text draws a row that is not code, below the text of the code.

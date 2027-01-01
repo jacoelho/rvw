@@ -32,11 +32,12 @@ func (m *Model) visibleBands() []int {
 			if i >= len(m.rows) {
 				break
 			}
+			next := m.at(y+1, s)
 			k := sort.Search(len(m.bands), func(k int) bool { return m.bands[k].end > i })
 			if k == len(m.bands) {
 				break
 			}
-			for ; k < len(m.bands) && m.bands[k].start <= i+1; k++ {
+			for ; k < len(m.bands) && m.bands[k].start <= next; k++ {
 				found = append(found, k)
 			}
 		}
@@ -57,15 +58,9 @@ func (m *Model) bridge(t theme.Theme) []string {
 		case theme.SplitDeleted:
 			right--
 		case theme.ModifiedOld, theme.ModifiedNew, theme.Unchanged, theme.Added, theme.Deleted:
-			height := b.end - b.start
-			if max(left, right) < min(left, right)+height {
-				grid.fill(max(left, right), min(left, right)+height)
+			if left == right {
+				grid.fill(left, left+b.end-b.start)
 				continue
-			}
-			if left < right {
-				left += height - 1
-			} else {
-				right += height - 1
 			}
 		}
 		grid.link(b.change, left, right, &lanes)

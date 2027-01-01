@@ -2311,40 +2311,47 @@ change rows. Pairing has no effect on comment coordinates or the review result.
 
 Pairing by offset let a single insertion shift all subsequent highlights. Matching arbitrary lines
 across hunks would contradict Git's context. Comparing every possible pair with Myers would make
-large rewrites expensive. Instead, `worddiff.Align` finds the highest scoring sequence of pairs
-in source order within a block. It favours earlier matches on ties. Each line contributes up to
-16 words at either end, counting distinct words and Unicode symbols in category So. Common words
-contribute to at most 32 nearby occurrences on the added side. Whitespace and punctuation alone
-provide no evidence. A pair normally needs 40% Dice similarity. Matching text through the second
-word, ignoring leading whitespace, admits a score down to 33% without raising it. A rewritten
-call can then match its original without outranking a closer match. When a blank line separates
-the competing offsets on the longer prefix, a score below 67% also needs that matching prefix
-or a shared word present on at most two added lines. Repeated field tags alone otherwise pair
-fields across declarations. Comparing offsets locally avoids penalising every later paragraph
-after a blank line is inserted. These are text heuristics and do not identify declarations.
+large rewrites expensive. Instead, `worddiff.Align` finds the highest scoring sequence of pairs in
+source order within a block. It favours earlier matches on ties. Each line contributes up to 16
+words at either end, counting distinct words and Unicode symbols in category So. A shared word
+counts for every added line that contains it. Counting only the occurrences nearest the deleted
+line's offset would be about four times as fast on the largest block, but many similar insertions
+above a rewrite then hide its real peer. Whitespace and punctuation alone provide no evidence. A
+pair normally needs 40% Dice similarity. Matching text through the second word, ignoring leading
+whitespace, admits a score down to 33% without raising it. A rewritten call can then match its
+original without outranking a closer match. When a blank line separates the competing offsets on the
+longer prefix, a score below 67% also needs that matching prefix or a shared word present on at most
+two added lines. Repeated field tags alone otherwise pair fields across declarations. Comparing
+offsets locally avoids penalising every later paragraph after a blank line is inserted. A short run
+rewritten below an insertion that contains a blank line can still stay unpaired. These are text
+heuristics and do not identify declarations.
 
 Split view puts the line numbers next to the centre gutter. Paired edits share a neutral background
 and stronger neutral word highlights. Additions and deletions have green and muted red backgrounds,
-respectively. Paired runs overlap in a solid band where they share screen rows. Separated runs
-connect at their nearest edges with small wedges and thin right-angle paths. Filled diagonals
-obscured nearby changes in dense hunks. A one-sided run has a wedge at its start and an underline
-at its origin in the other pane. Overlapping paths use ordered lanes. When the gutter runs out
-of room, keep the endpoints and omit the excess paths. Connectors stand on the terminal's own
-background, so the light palette gives them darker colours than the lines they join. The signs,
-wedges and paths remain in monochrome. Terminal cells keep these marks available without a graphics protocol.
+respectively. A solid band joins paired runs at the same height, and only there, because it reads as
+joining the lines level with each other. At different heights a path joins the first lines of both
+runs, with small wedges and thin right angles. Joining the nearest edges would be shorter but would
+point at two lines that are not a pair. Filled diagonals obscured nearby changes in dense hunks. A
+one-sided run has a wedge at its start and an underline at its origin in the other pane. Overlapping
+paths use ordered lanes. When the gutter runs out of room, keep the endpoints and omit the excess
+paths. Connectors stand on the terminal's own background, so they take the colours of additions,
+deletions and line numbers, which are stronger than the backgrounds of the lines they join. The
+signs, wedges and paths remain in monochrome. Terminal cells keep these marks available without a
+graphics protocol.
 
 Each pane advances through its own lines and comments. An empty half for every one-sided change
-would push actual code off the screen. This amends Q-51 for one-sided changes only. A wrapped
-pair still takes the height of its taller half. A common logical scroll position keeps the panes
+would push actual code off the screen. This amends Q-51 for one-sided changes only. A wrapped pair
+still takes the height of its taller half. A common logical scroll position keeps the panes
 together, with each stopping at its own last page. A line at the same screen height in the other
-pane may belong to a different change. Switching sides follows the server pair when present. From a line
-that the other side does not have, the cursor goes to the next row there, and switching back before the cursor
-moves returns to that line. Going to a hunk shows its header in both panes, because its changes may be on one side only.
-Moving to a row that its pane already shows moves neither pane. When the rows change, the first logical
-row stays, because the cursor's height does not say how far the other pane has scrolled. Focus does not
-rest on a side without code, where the cursor could not reach the rest of an added or deleted file. The next
-file shows the chosen side again.
-Hiding the file list gives both panes more room. Focusing the list restores it.
+pane may belong to a different change. Switching sides follows the server pair when present. From a
+line that the other side does not have, the cursor goes to the next row there, and switching back
+before the cursor moves returns to that line. Going to a hunk puts its header at the top unless both
+panes show the whole hunk, because its changes may be on one side only. Moving to a row that its
+pane already shows moves neither pane. When the rows change, the first logical row stays, because
+the cursor's height does not say how far the other pane has scrolled. Focus does not rest on a side
+without code, where the cursor could not reach the rest of an added or deleted file. The next file
+shows the chosen side again, which only the human changes: going to a comment or a line on the other
+side does not. Hiding the file list gives both panes more room. Focusing the list restores it.
 
 Squaring the similarity percentage gives
 strong matches more weight. Exclude pairs whose token counts already differ by more than the edit

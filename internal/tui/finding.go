@@ -28,7 +28,6 @@ type seek struct {
 func (m *root) openAt(file int, at diffview.Lines) tea.Cmd {
 	rows := m.reveal(file)
 	m.view, m.focus = viewFiles, panelDiff
-	m.diff.SetSide(at.Side)
 	if at.Side == diffview.Old && m.scopeOf(file) == reviewapi.ScopeSince {
 		// The old side of the changes since a review is the reviewed version, which has other lines.
 		m.scope = reviewapi.ScopeAll

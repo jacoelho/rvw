@@ -49,3 +49,17 @@ func BenchmarkDiff(b *testing.B) {
 		})
 	}
 }
+
+// BenchmarkAlign covers the largest block that is aligned, where every line shares 31 words with every other.
+func BenchmarkAlign(b *testing.B) {
+	common := words("w", 31)
+	var old, added []string
+	for i := range worddiff.MaxLines / 2 {
+		old = append(old, fmt.Sprintf("%s a%d", common, i))
+		added = append(added, fmt.Sprintf("%s b%d", common, i))
+	}
+	b.ReportAllocs()
+	for b.Loop() {
+		worddiff.Align(b.Context(), old, added)
+	}
+}
