@@ -82,18 +82,11 @@ type evidence struct {
 	distinctive bool
 }
 
-// votes counts distinct shared words. A common word votes only for its nearest
-// occurrences so repeated boilerplate cannot generate a quadratic list of candidates.
-func votes(shared []evidence, index map[string][]int, words []string, i int) {
+// votes counts the distinct words that each added line shares with words.
+func votes(shared []evidence, index map[string][]int, words []string) {
 	clear(shared)
 	for _, w := range words {
 		js := index[w]
-		const limit = 32
-		if len(js) > limit {
-			pos, _ := slices.BinarySearch(js, i)
-			start := max(0, min(pos-limit/2, len(js)-limit))
-			js = js[start : start+limit]
-		}
 		for _, j := range js {
 			shared[j].common++
 			if len(js) <= 2 {
@@ -178,7 +171,7 @@ func Align(ctx context.Context, old, added []string) []Pair {
 			if ctx.Err() != nil {
 				return nil
 			}
-			votes(shared, index, a[i].words, i)
+			votes(shared, index, a[i].words)
 			alignRow(path[i*m:(i+1)*m], best, shared, i, &a[i], b)
 		}
 		pairs, lost := trace(ctx, path, a, b)

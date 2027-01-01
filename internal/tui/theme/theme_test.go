@@ -96,6 +96,9 @@ func TestSplitColours(t *testing.T) {
 				t.Errorf("palette %v: gutter and code differ for change %v", p, change)
 			}
 		}
+		if got := contrast(word(theme.ModifiedOld), bg(theme.ModifiedOld)); got < 1.7 {
+			t.Errorf("palette %v: the contrast of a changed word with its line is %.2f, want at least 1.7", p, got)
+		}
 	}
 }
 
@@ -116,7 +119,7 @@ func TestSplitWithoutColour(t *testing.T) {
 
 func TestConnectorsShowOnTheTerminalBackground(t *testing.T) {
 	t.Parallel()
-	const least = 2
+	const least = 3
 	for name, terminal := range map[string]struct {
 		background color.Color
 		palette    theme.Palette

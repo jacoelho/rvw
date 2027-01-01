@@ -45,6 +45,8 @@ type card struct {
 
 func (r row) commentHead() bool { return r.kind == rowCardHead && r.card.comment != nil }
 
+func (r row) startsHunk() bool { return r.kind == rowHunk || r.kind == rowHidden }
+
 // box reports whether the row is not part of the diff itself.
 func (r row) box() bool { return r.kind >= rowCardHead }
 

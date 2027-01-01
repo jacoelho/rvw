@@ -291,3 +291,17 @@ func TestSymbolsPageUsesRowsBelowExplanation(t *testing.T) {
 	press(m, tea.KeyPgUp)
 	wantText(t, m, "▸ one")
 }
+
+func TestOpeningAnOldLineKeepsTheSideOfTheNextFile(t *testing.T) {
+	t.Parallel()
+	m := started(t, 160, 24, "a.go", "b.go")
+	loadShown(m, diffOf("x"))
+	m.diff.ToggleSplit()
+	m.diff.SetSide(diffview.New)
+	m.openAt(0, diffview.Lines{Start: 1, End: 1, Side: diffview.Old})
+	same := reviewapi.Line{Old: 1, New: 1, Text: "same"}
+	m.diff.Show(reviewapi.File{}, reviewapi.FileDiff{Kind: reviewapi.KindText, Hunks: []reviewapi.Hunk{{Blocks: []reviewapi.Block{{Context: []reviewapi.Line{same}}}}}})
+	if m.diff.Side() != diffview.New {
+		t.Error("the next file has the cursor on the old side")
+	}
+}
